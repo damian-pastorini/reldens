@@ -6,14 +6,181 @@
  * owner and members player ids), the session id of the owner client a team sends its owner messages to, the team
  * record a scene change leaves for a player seeded for a logged out group player (the state a disconnection during a
  * scene change leaves, so its next login joins that team again; the players reset deletes it), the pending invites (by the inviting player id, the invited players ids) and the
- * loaded clans (each clan by its id with its owner, members, connected players and pending invites players ids).
+ * loaded clans (each clan by its id with its owner, members, connected players and pending invites players ids). Its
+ * fake servers play other game servers on the teams or the clans sync route, so a live team or clan has remote members
+ * on several other servers at once: every fake server is a path of this server (its address joins the other servers of
+ * that sync for the spec group, restored by the group reset) with one remote member put in the group; it records every signed
+ * request it gets (the action and the team id) and answers the way its mode says: "answer" (success with its member),
+ * "fail" (an error status, like a server that does not answer) or "hold" (an update answer waits until the release, the
+ * leaves are answered at once, so a spec acts while the update waits for it; the servers request timeout is raised for
+ * the spec group, so only the release ends a held answer); every answer carries the member data of
+ * the moment it was asked, the member name of a fake server can change, the held answers are released all at once or
+ * only the newest one; a new setup releases the answers still held, and their state is read with the unanswered
+ * servers, remote members and remote members names of the group.
  *
  */
 
+const { LiveObjectsOverrides } = require('./live-objects-overrides');
+const { TeamsConst } = require('../../../lib/teams/constants');
+const { GameConst } = require('../../../lib/game/constants');
 const { Logger, sc } = require('@reldens/utils');
 
 class TeamsProbe
 {
+
+    static FAKE_SERVER_PATH = '/api/e2e/teams/fake-server/';
+    static FAKE_SERVER_MODES = ['answer', 'fail', 'hold'];
+    static HELD_ANSWER_TIMEOUT_MS = 60000;
+    static FAKE_GROUP_KINDS = {
+        teams: {groupsKey: 'teams', syncKey: 'teamCrossServerStateSync', routePath: TeamsConst.SYNC.TEAMS_ROUTE},
+        clans: {groupsKey: 'clans', syncKey: 'clanCrossServerStateSync', routePath: TeamsConst.SYNC.CLANS_ROUTE}
+    };
+    static fakeServers = {};
+    static fakeGroupKind = TeamsProbe.FAKE_GROUP_KINDS.teams;
+
+    static fetchGroup(serverManager, groupId)
+    {
+        return sc.getByPath(
+            serverManager.featuresManager.featuresList,
+            ['teams', 'package', TeamsProbe.fakeGroupKind.groupsKey, groupId],
+            false
+        );
+    }
+
+    static releaseHeldAnswers(fakeServer)
+    {
+        for(let respond of fakeServer.heldResponses.splice(0)){
+            respond();
+        }
+    }
+
+    static setupFakeServers(serverManager, groupKey, kind, groupId, fakeServers)
+    {
+        for(let key of Object.keys(TeamsProbe.fakeServers)){
+            TeamsProbe.releaseHeldAnswers(TeamsProbe.fakeServers[key]);
+        }
+        TeamsProbe.fakeServers = {};
+        TeamsProbe.fakeGroupKind = sc.get(TeamsProbe.FAKE_GROUP_KINDS, kind, TeamsProbe.FAKE_GROUP_KINDS.teams);
+        let group = TeamsProbe.fetchGroup(serverManager, groupId);
+        if(!group){
+            return {error: 'Group '+kind+' '+groupId+' not found.'};
+        }
+        let sync = sc.getByPath(serverManager.featuresManager.featuresList, ['teams', 'package', TeamsProbe.fakeGroupKind.syncKey]);
+        let serversUrls = [];
+        for(let fakeServer of fakeServers){
+            let serverUrl = serverManager.serverToServerMessengerProps.serverSelfAddress+TeamsProbe.FAKE_SERVER_PATH+fakeServer.key;
+            let member = {name: String(fakeServer.playerName), player_id: Number(fakeServer.playerId), sessionId: '', sharedProperties: {}};
+            TeamsProbe.fakeServers[fakeServer.key] = {serverUrl, member, mode: 'answer', requests: [], heldResponses: []};
+            group.remotePlayers[member.player_id] = {serverUrl, data: {...member}};
+            serversUrls.push(serverUrl);
+        }
+        LiveObjectsOverrides.changeProperty(groupKey, sync, 'otherServersUrls', [...sync.otherServersUrls, ...serversUrls], false);
+        LiveObjectsOverrides.changeProperty(
+            groupKey,
+            GameConst.SERVERS_SYNC,
+            'REQUEST_TIMEOUT_MS',
+            TeamsProbe.HELD_ANSWER_TIMEOUT_MS,
+            false
+        );
+        return {serversUrls};
+    }
+
+    static answerAsFakeServer(request, response)
+    {
+        let fakeServer = sc.get(TeamsProbe.fakeServers, String(request.params.key), false);
+        if(!fakeServer){
+            return response.status(404).json({isSuccess: false});
+        }
+        let action = String(sc.get(request.body, 'action', ''));
+        fakeServer.requests.push({action, targetId: String(sc.get(request.body, 'targetId', ''))});
+        if('fail' === fakeServer.mode){
+            return response.status(500).json({isSuccess: false});
+        }
+        let answer = {
+            isSuccess: true,
+            players: {[fakeServer.member.player_id]: {serverUrl: fakeServer.serverUrl, data: {...fakeServer.member}}}
+        };
+        if('hold' === fakeServer.mode && TeamsConst.SYNC.UPDATE === action){
+            fakeServer.heldResponses.push(() => response.json(answer));
+            return false;
+        }
+        return response.json(answer);
+    }
+
+    static fetchFakeServersState(serverManager, groupId)
+    {
+        let team = TeamsProbe.fetchGroup(serverManager, groupId);
+        let servers = {};
+        for(let key of Object.keys(TeamsProbe.fakeServers)){
+            let fakeServer = TeamsProbe.fakeServers[key];
+            servers[key] = {serverUrl: fakeServer.serverUrl, requests: [...fakeServer.requests], held: fakeServer.heldResponses.length};
+        }
+        let teamState = false;
+        let remoteNames = {};
+        if(team){
+            teamState = {unansweredServersUrls: [...team.unansweredServersUrls], remotePlayersIds: []};
+            for(let playerId of Object.keys(team.remotePlayers)){
+                teamState.remotePlayersIds.push(Number(playerId));
+                remoteNames[playerId] = team.remotePlayers[playerId].data.name;
+            }
+        }
+        return {servers, team: teamState, remoteNames};
+    }
+
+    static registerFakeServersEndpoints(serverManager)
+    {
+        let app = serverManager.app;
+        for(let kind of Object.keys(TeamsProbe.FAKE_GROUP_KINDS)){
+            app.post(TeamsProbe.FAKE_SERVER_PATH+':key'+TeamsProbe.FAKE_GROUP_KINDS[kind].routePath, (request, response) => {
+                TeamsProbe.answerAsFakeServer(request, response);
+            });
+        }
+        app.post('/api/e2e/teams/fake-servers', (request, response) => {
+            response.json(TeamsProbe.setupFakeServers(
+                serverManager,
+                sc.get(request.body, 'group', ''),
+                String(sc.get(request.body, 'kind', 'teams')),
+                String(sc.get(request.body, 'groupId', sc.get(request.body, 'teamId', ''))),
+                sc.get(request.body, 'servers', [])
+            ));
+        });
+        app.post('/api/e2e/teams/fake-servers/mode', (request, response) => {
+            let fakeServer = sc.get(TeamsProbe.fakeServers, String(sc.get(request.body, 'key', '')), false);
+            let mode = String(sc.get(request.body, 'mode', ''));
+            if(!fakeServer || -1 === TeamsProbe.FAKE_SERVER_MODES.indexOf(mode)){
+                return response.json({error: 'Fake server or mode not found.'});
+            }
+            fakeServer.mode = mode;
+            return response.json({mode});
+        });
+        app.post('/api/e2e/teams/fake-servers/release', (request, response) => {
+            let fakeServer = sc.get(TeamsProbe.fakeServers, String(sc.get(request.body, 'key', '')), false);
+            if(!fakeServer){
+                return response.json({error: 'Fake server not found.'});
+            }
+            if(true === sc.get(request.body, 'newest', false)){
+                let newestResponse = fakeServer.heldResponses.pop();
+                if(!newestResponse){
+                    return response.json({error: 'No held answer to release.'});
+                }
+                newestResponse();
+                return response.json({released: true});
+            }
+            TeamsProbe.releaseHeldAnswers(fakeServer);
+            return response.json({released: true});
+        });
+        app.post('/api/e2e/teams/fake-servers/member-name', (request, response) => {
+            let fakeServer = sc.get(TeamsProbe.fakeServers, String(sc.get(request.body, 'key', '')), false);
+            if(!fakeServer){
+                return response.json({error: 'Fake server not found.'});
+            }
+            fakeServer.member.name = String(sc.get(request.body, 'name', fakeServer.member.name));
+            return response.json({name: fakeServer.member.name});
+        });
+        app.get('/api/e2e/teams/fake-servers/state', (request, response) => {
+            response.json(TeamsProbe.fetchFakeServersState(serverManager, String(sc.get(request.query, 'teamId', ''))));
+        });
+    }
 
     static fetchTeamsState(serverManager)
     {
@@ -70,6 +237,7 @@ class TeamsProbe
             let team = sc.get(teams || {}, sc.get(request.query, 'ownerId', ''), false);
             response.json({ownerSessionId: team ? String(sc.get(team.ownerClient, 'sessionId', '')) : ''});
         });
+        TeamsProbe.registerFakeServersEndpoints(serverManager);
         Logger.info('[teams-probe] Teams endpoints registered.');
     }
 
