@@ -11,7 +11,11 @@
  * team messages a client sends
  * (the player ids as strings like the target and request boxes send them, the accept value "1" and the decline value
  * "2"), a team formed by an invite and its accept; the team messages a
- * client received; and the live teams and pending invites of the server (TeamsProbe).
+ * client received; and the live teams and pending invites of the server (TeamsProbe); the TeamsProbe fake servers B and
+ * C set up with one remote member each in a team or a clan, the answer mode of one of them, its member renamed, the
+ * release of its held update answers (all or only the newest one), the wait for its held answers count and their state
+ * (the requests they got, the unanswered servers, remote members and their names of the group), and a town player life
+ * lowered so its group update is queued.
  *
  */
 
@@ -22,6 +26,7 @@ const { RoomMessagesRecorder } = require('./room-messages-recorder');
 const { E2eSeedAndRestoreApi } = require('./e2e-seed-and-restore-api');
 const { SecurityApi } = require('./security-api');
 const { GameplayE2eStateApi } = require('./gameplay-e2e-state-api');
+const { RoomObjectsApi } = require('./room-objects-api');
 const { TimeConstants } = require('./time-constants');
 const { TeamsConst } = require('../../../lib/teams/constants');
 const { GameConst } = require('../../../lib/game/constants');
@@ -32,6 +37,10 @@ class TeamSteps
     static ACCEPT = '1';
     static DECLINE = '2';
     static USER_SUFFIXES = ['', '2', '3'];
+    static FAKE_MEMBERS = [
+        {key: 'b', playerId: 900001, playerName: 'E2E Remote B'},
+        {key: 'c', playerId: 900002, playerName: 'E2E Remote C'}
+    ];
     static waitForScenePreloader = (page, roomName) => page.waitForFunction(
         (preloaderName) => Boolean(window.reldens.gameEngine.scene.getScene(preloaderName)?.sys.isActive()),
         GameConst.SCENE_PRELOADER+roomName,
@@ -156,6 +165,62 @@ class TeamSteps
             ),
             {message, timeout: TimeConstants.SERVER_RESPONSE}
         ).toBe(true);
+    }
+
+    static async setupFakeServers(context, kind, groupId)
+    {
+        let setup = await SecurityApi.request(context.gameConfig, 'POST', '/api/e2e/teams/fake-servers', {
+            group: context.e2eGroup,
+            kind,
+            groupId,
+            servers: TeamSteps.FAKE_MEMBERS
+        });
+        expect(setup.serversUrls, 'The '+kind+' group has one remote member on each fake server: '+setup.error).toHaveLength(2);
+        return setup.serversUrls;
+    }
+
+    static async setFakeServerMode(gameConfig, key, mode)
+    {
+        let changed = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/mode', {key, mode});
+        expect(changed.mode, 'The fake server '+key+' answers in the '+mode+' mode: '+changed.error).toBe(mode);
+    }
+
+    static async releaseFakeServer(gameConfig, key, isNewestOnly = false)
+    {
+        let released = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/release', {
+            key,
+            newest: isNewestOnly
+        });
+        expect(released.released, 'The held update answer of '+key+' is released: '+released.error).toBe(true);
+    }
+
+    static async renameFakeServerMember(gameConfig, key, name)
+    {
+        let renamed = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/member-name', {key, name});
+        expect(renamed.name, 'The member of the fake server '+key+' is renamed: '+renamed.error).toBe(name);
+    }
+
+    static async fetchFakeServersState(gameConfig, groupId)
+    {
+        return await SecurityApi.request(
+            gameConfig,
+            'GET',
+            '/api/e2e/teams/fake-servers/state?teamId='+encodeURIComponent(String(groupId))
+        );
+    }
+
+    static async expectHeldAnswers(gameConfig, groupId, key, heldCount, message)
+    {
+        await expect.poll(
+            async () => (await TeamSteps.fetchFakeServersState(gameConfig, groupId)).servers[key].held,
+            {message, timeout: TimeConstants.SERVER_RESPONSE}
+        ).toBe(heldCount);
+    }
+
+    static async lowerTownLife(gameConfig, player, life)
+    {
+        let lowered = await RoomObjectsApi.setPlayerAffectedProperty(gameConfig, Login.TOWN_ROOM_NAME, player.playerName, life);
+        expect(lowered.value, 'The life of '+player.playerName+' is lowered, so its group update is queued').toBe(life);
     }
 
     static async expectMemberBox(member, owner)
