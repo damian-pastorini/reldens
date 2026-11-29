@@ -50,7 +50,11 @@ A guest scene join is accepted only when the guest is active on this server or a
   by the `LoginManager`, only with other servers): an account whose stored `users.login_count` (shared database,
   raised on every new login, never on a continued one, and kept in the session user by `LoginManager.updateLastLogin()`)
   is higher than the one of its newest session here logged in again elsewhere, so its sessions here end like on a new
-  login of the account (the "session ended" alert).
+  login of the account (the "session ended" alert) but without saving their player data (`isOutdatedSession` of
+  `disconnectUserFromEveryRoom()` and `RoomScene.disconnectBySessionId()`, also given to the
+  `reldens.removePlayerBefore` event, where `OfflinePlayerDeaths.keepDeath()` drops the death of the outdated session
+  instead of keeping its offline revive), so the older state and stats never overwrite the newer session ones. The sessions are read again after the stored counts load, so a login on this
+  server during that load is never ended.
 - `0`: the servers never disconnect a user from the other servers. The login server acts as the main server that keeps
   the user game room while the user plays on other servers. A new login sends nothing; a scene join sends the
   `checkOnly` action to learn whether the user is logged elsewhere, so the server change is a continued login and
