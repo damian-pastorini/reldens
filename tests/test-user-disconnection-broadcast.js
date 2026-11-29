@@ -4,11 +4,12 @@
  *
  * Tests the disconnect messages a server sends to the other servers, which the login manager takes from the rooms
  * servers config (normalized and grouped by address, unparsable ones skipped, never the own server): a login asks
- * every other server to disconnect the user and fails when one does not confirm it; with the disconnection disabled a
- * login asks nothing and a server change only checks the user presence, where a server that fails the check counts as
- * not logged and the next servers are still checked (ISSUE #479), while with it enabled a failed server refuses the
- * server change after every server was requested; a timed out or failed request refuses the login;
- * the answer keeps the logged user only from a success; and the message is valid only on its target server.
+ * every other server to disconnect the user and fails when one refuses it (a Reldens answer that is not a success);
+ * with the disconnection disabled a login asks nothing and a server change only checks the user presence, where a
+ * server that fails the check counts as not logged and the next servers are still checked (ISSUE #479), while with it
+ * enabled a refusal refuses the server change after every server was requested; a down server (a timed out or failed
+ * request, an answer that is not a Reldens one) counts as not logged and never refuses the login; the answer keeps
+ * the logged user only from a success; and the message is valid only on its target server.
  *
  */
 
@@ -35,7 +36,7 @@ class TestUserDisconnectionBroadcast extends BaseTest
         let userDisconnection = UserDisconnectionBuilder.createForServer(this.victimUserModel, [], roomsServers);
         userDisconnection.sendRequest = async (serverUrl, action, username, payload) => {
             requestedServers.push({serverUrl, action, username, payload});
-            return isDisconnectConfirmed ? {isSuccess: true, wasLogged: true} : false;
+            return {response: isDisconnectConfirmed ? {isSuccess: true, wasLogged: true} : false, isServerDown: false};
         };
         return userDisconnection;
     }
@@ -93,16 +94,21 @@ class TestUserDisconnectionBroadcast extends BaseTest
 
     async testAFailedServerCheckRefusesTheServerChangeOnlyWithTheDisconnectionEnabled()
     {
-        await this.test('with the disconnection disabled a failed server check never refuses the server change, with it enabled it does after every server was requested', async () => {
+        await this.test('a refusal never refuses the server change with the disconnection disabled and does with it enabled, a down server never does, every server requested', async () => {
             let secondServerUrl = 'http://server-b:8080';
-            let loggedAnswer = {isSuccess: true, wasLogged: true};
+            let refused = {response: false, isServerDown: false};
+            let down = {response: false, isServerDown: true};
+            let logged = {response: {isSuccess: true, wasLogged: true}, isServerDown: false};
             let results = [];
             for(let [disconnectUsersOnServerChange, serversAnswers] of [
-                [false, [false, loggedAnswer]],
-                [false, [loggedAnswer, false]],
-                [false, [false, false]],
-                [true, [false, loggedAnswer]],
-                [true, [loggedAnswer, false]]
+                [false, [refused, logged]],
+                [false, [logged, refused]],
+                [false, [refused, refused]],
+                [true, [refused, logged]],
+                [true, [logged, refused]],
+                [true, [down, logged]],
+                [true, [down, down]],
+                [true, [down, refused]]
             ]){
                 let requestedServers = [];
                 let userDisconnection = UserDisconnectionBuilder.createForServer(
@@ -126,6 +132,9 @@ class TestUserDisconnectionBroadcast extends BaseTest
                 [{isSuccess: true, wasLogged: true}, bothServers],
                 [{isSuccess: true, wasLogged: false}, bothServers],
                 [this.failedAnswer, bothServers],
+                [this.failedAnswer, bothServers],
+                [{isSuccess: true, wasLogged: true}, bothServers],
+                [{isSuccess: true, wasLogged: false}, bothServers],
                 [this.failedAnswer, bothServers]
             ]);
         });
@@ -149,7 +158,7 @@ class TestUserDisconnectionBroadcast extends BaseTest
 
     async testTheDisconnectRequestIsAbortedOnItsTimeout()
     {
-        await this.test('the disconnect message carries the timeout signal and a timed out or failed request refuses the login', async () => {
+        await this.test('the disconnect message carries the timeout signal and a timed out or failed request is a down server that never refuses the login', async () => {
             let requestErrors = [
                 new DOMException('The operation was aborted due to timeout', 'TimeoutError'),
                 new TypeError('fetch failed')
@@ -167,13 +176,13 @@ class TestUserDisconnectionBroadcast extends BaseTest
                 });
             }
             let expectedRequest = [this.otherServerUrl+GameConst.ROUTE_PATHS.DISCONNECT_USER, true, false];
-            this.assert.deepStrictEqual([results, requests], [[false, false], [expectedRequest, expectedRequest]]);
+            this.assert.deepStrictEqual([results, requests], [[true, true], [expectedRequest, expectedRequest]]);
         });
     }
 
     async testTheDisconnectRequestAnswerIsReadFromTheOtherServer()
     {
-        await this.test('the disconnect result keeps the logged user only from a successful answer', async () => {
+        await this.test('the disconnect result keeps the logged user only from a success, a refusal fails and a not Reldens answer is a down server', async () => {
             let serverAnswers = [
                 {isSuccess: true, wasLogged: true},
                 {isSuccess: true, wasLogged: 'yes'},
@@ -191,7 +200,7 @@ class TestUserDisconnectionBroadcast extends BaseTest
                 {isSuccess: true, wasLogged: true},
                 {isSuccess: true, wasLogged: false},
                 this.failedAnswer,
-                this.failedAnswer
+                {isSuccess: true, wasLogged: false}
             ]);
         });
     }
