@@ -199,9 +199,9 @@ class TeamSteps
         expect(released.released, 'The held update answers of '+key+' are released: '+released.error).toBeGreaterThan(0);
     }
 
-    static async sendAsFakeServer(gameConfig, key, action, groupId)
+    static async sendAsFakeServer(gameConfig, key, action, groupId, leave = {})
     {
-        let sent = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/send', {key, action, groupId});
+        let sent = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/send', {key, action, groupId, leave});
         expect(sent.sent, 'The fake server '+key+' sends its '+action+' to this server: '+sent.error).toBe(true);
     }
 
