@@ -53,9 +53,14 @@ Clans are stored rows, so the clan sync expects the servers to share the databas
   join (`ClanJoin`) and a disconnect (`ClanDisconnect`), queued on a stats change. Each server answers with its own
   online members, each answer applied right after it; the group (team or clan) is sent again to the local clients only
   when those answers changed the remote members, and a server that does not answer gets its members dropped from the
-  group (logged) and stays one of the group servers (`unansweredServersUrls`) until it answers, so the next update asks it again
+  group (logged) and stays one of the group servers (`unansweredServersUrls`, recorded right when its answer fails, so
+  a leave or disband sent while the update still waits for the next servers reaches it) until it answers, so the next
+  update asks it again
   and its answer adds them back, also when both servers dropped each other members. A received update replaces the
   members of its sender and is sent to the local clients.
+- Overlapping updates: every update gets a growing ID (`lastUpdateId`) and the group keeps the ID of the last update
+  each server answered (`lastAnsweredUpdateIds`), so the late answer or failure of an older update that arrives after
+  the answer of a newer update of that server is skipped and never puts back older member data.
 - Queued updates (`queueUpdate()`): one update per group and per `TeamsConst.SYNC.UPDATE_INTERVAL_MS` (1 second), sent
   with the data of that moment, only when the group has servers to update; a fight never sends a request per hit and a
   received arrival never waits for the other servers.
