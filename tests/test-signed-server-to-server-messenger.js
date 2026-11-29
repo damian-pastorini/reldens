@@ -9,8 +9,10 @@
  * request, one signed for another server or received by a server without own address is rejected and never marks the
  * token used, while one signed for the public or the base URL of the receiving server is accepted; an error on the
  * received action answers a failed route result; the received action answer is returned as is and only a success
- * answer counts as sent; a failed status, a rejected fetch or a missing secret send nothing; and the servers are sent
- * one after the other with their own results.
+ * answer counts as sent; a Reldens answer that is not a success (also with an error status) is a refusal, while no
+ * answer (a rejected fetch) or one that is not a Reldens answer (an error page, a body that is not JSON or JSON
+ * without a boolean isSuccess) is a down server; a missing secret sends nothing; and the servers are sent one after
+ * the other with their own results.
  *
  */
 
@@ -101,8 +103,8 @@ class TestSignedServerToServerMessenger extends BaseTest
             let second = this.createMessenger(this.secondServerUrl, received);
             let results = [];
             let requests = await this.sendTo(second, async () => {
-                results.push(await first.sendRequest(this.secondServerUrl, 'sync', 7, {hp: 5}));
-                results.push(await first.sendRequest(this.secondServerUrl, 'sync', 7, {hp: 5}));
+                results.push((await first.sendRequest(this.secondServerUrl, 'sync', 7, {hp: 5})).response);
+                results.push((await first.sendRequest(this.secondServerUrl, 'sync', 7, {hp: 5})).response);
             });
             let [firstBody, secondBody] = requests.map(request => request.body);
             let replayed = await second.receiveRequest({body: firstBody});
@@ -202,7 +204,7 @@ class TestSignedServerToServerMessenger extends BaseTest
 
     async testTheReceivedAnswerIsReturnedAsIs()
     {
-        await this.test('the received action answer is returned as is and only a success answer counts as sent', async () => {
+        await this.test('the received action answer is returned as is, a false isSuccess is a refusal and a not boolean one a down server', async () => {
             let first = this.createMessenger(this.firstServerUrl, []);
             let answers = [
                 {isSuccess: true, toPlayerId: 4},
@@ -216,23 +218,35 @@ class TestSignedServerToServerMessenger extends BaseTest
                     results.push(await first.sendRequest(this.secondServerUrl, 'sync', 7, {}));
                 });
             }
-            this.assert.deepStrictEqual(results, [answers[0], false, false]);
+            this.assert.deepStrictEqual(results, [
+                {response: answers[0], isServerDown: false},
+                {response: false, isServerDown: true},
+                {response: false, isServerDown: false}
+            ]);
         });
     }
 
     async testAFailedRequestCountsAsNotSent()
     {
-        await this.test('a failed status, a rejected fetch or a missing secret send nothing and every server gets its result', async () => {
+        await this.test('a Reldens answer with an error status is a refusal, no answer or a not Reldens one is a down server, a missing secret sends nothing', async () => {
             let second = this.createMessenger(this.secondServerUrl, []);
             let first = this.createMessenger(this.firstServerUrl, []);
             let failedStatus = false;
             await this.sendTo(second, async () => {
                 failedStatus = await first.sendRequest(this.secondServerUrl, 'sync', 7, {});
-            }, {ok: false, status: 503});
-            let rejectedFetch = false;
-            await GlobalFetchStub.withFetch(() => Promise.reject({message: 'Network.'}), async () => {
-                rejectedFetch = await first.sendRequest(this.secondServerUrl, 'sync', 7, {});
-            });
+            }, {ok: false, status: 500});
+            let downResults = [];
+            let notReldensAnswers = [
+                () => Promise.reject({message: 'Network.'}),
+                async () => ({ok: false, status: 404, json: async () => Promise.reject({message: 'Unexpected token <'})}),
+                async () => ({ok: false, status: 502}),
+                async () => ({ok: true, status: 200, json: async () => ({players: {}})})
+            ];
+            for(let notReldensAnswer of notReldensAnswers){
+                await GlobalFetchStub.withFetch(notReldensAnswer, async () => {
+                    downResults.push(await first.sendRequest(this.secondServerUrl, 'sync', 7, {}));
+                });
+            }
             let noSecret = this.createMessenger(this.firstServerUrl, [], {isSuccess: true}, '');
             let noSecretResult = true;
             let noSecretRequests = await this.sendTo(second, async () => {
@@ -240,13 +254,19 @@ class TestSignedServerToServerMessenger extends BaseTest
             });
             let serversResults = [];
             await this.sendTo(second, async () => {
-                await first.sendToServers(first.otherServersUrls, 'sync', 7, {}, (response, serverUrl) => {
-                    serversResults.push({serverUrl, response});
+                await first.sendToServers(first.otherServersUrls, 'sync', 7, {}, (response, serverUrl, isServerDown) => {
+                    serversResults.push({serverUrl, response, isServerDown});
                 });
             });
             this.assert.deepStrictEqual(
-                [failedStatus, rejectedFetch, noSecretResult, noSecretRequests, serversResults],
-                [false, false, false, [], [{serverUrl: this.secondServerUrl, response: {isSuccess: true}}]]
+                [failedStatus, downResults, noSecretResult, noSecretRequests, serversResults],
+                [
+                    {response: false, isServerDown: false},
+                    new Array(notReldensAnswers.length).fill({response: false, isServerDown: true}),
+                    {response: false, isServerDown: false},
+                    [],
+                    [{serverUrl: this.secondServerUrl, response: {isSuccess: true}, isServerDown: false}]
+                ]
             );
         });
     }
