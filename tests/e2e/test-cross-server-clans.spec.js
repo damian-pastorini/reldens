@@ -9,14 +9,19 @@
  * member that leaves the clan on server-2 loses its stored membership and the owner on server-1 stops
  * listing it; a member logging in again on server-1 after that leave gets the stored members (the owner, not the member
  * that left); an owner that disbands the clan on server-2 sends the member on server-1 back to the create form with the
- * clan modifier reverted; and a clan invite sent on server-1 with the player id of a player that moved to server-2 is
- * rejected (no pending invite).
+ * clan modifier reverted; a clan update to several other servers (TeamsProbe fake servers B and C on the clans sync
+ * route, each with one remote member put in the clan of two players in the town) whose first server fails still
+ * reaches the next one, drops only the member of the failed server and its next answer adds it again; a clan disbanded
+ * while its update waits for the held answer of C sends its members change to B, that failed, and to C, and the late
+ * answer of C does not bring the clan back; and a clan invite sent on server-1 with the player id of a player that
+ * moved to server-2 is rejected (no pending invite).
  *
  */
 
 const { BaseE2eTest } = require('./base-e2e-test');
 const { CrossServerHouseAssignment } = require('./helpers/cross-server-house-assignment');
 const { ClanSteps } = require('./helpers/clan-steps');
+const { TeamSteps } = require('./helpers/team-steps');
 const { Login } = require('./helpers/login');
 const { TimeConstants } = require('./helpers/time-constants');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
@@ -148,6 +153,66 @@ class TestCrossServerClans
         );
     }
 
+    static async enterClanWithFakeServers(context)
+    {
+        let {players, clanId} = await ClanSteps.enterWithClan(context, 2, 1);
+        await TeamSteps.setupFakeServers(context, 'clans', clanId);
+        let owner = players[0];
+        owner.life = (await GameplayE2eStateApi.fetchPlayer(context.gameConfig, Login.TOWN_ROOM_NAME, owner.playerName)).life;
+        return {owner, clanId};
+    }
+
+    static async runFailedServerClanUpdateTest(context)
+    {
+        let gameConfig = context.gameConfig;
+        let {owner, clanId} = await TestCrossServerClans.enterClanWithFakeServers(context);
+        let [bMember, cMember] = TeamSteps.FAKE_MEMBERS;
+        await TeamSteps.setFakeServerMode(gameConfig, 'b', 'fail');
+        await TeamSteps.lowerTownLife(gameConfig, owner, owner.life - 1);
+        await expect.poll(async () => {
+            let {servers, team: fakeClan} = await TeamSteps.fetchFakeServersState(gameConfig, clanId);
+            return [servers.c.requests.map(request => request.action), fakeClan.remotePlayersIds];
+        }, {
+            message: 'The clan update the first server fails reaches the next one, only the member of the failed one is dropped',
+            timeout: TimeConstants.SERVER_RESPONSE
+        }).toEqual([[TeamsConst.SYNC.UPDATE], [cMember.playerId]]);
+        await TeamSteps.setFakeServerMode(gameConfig, 'b', 'answer');
+        await TeamSteps.lowerTownLife(gameConfig, owner, owner.life - 2);
+        await expect.poll(
+            async () => [...(await TeamSteps.fetchFakeServersState(gameConfig, clanId)).team.remotePlayersIds].sort(
+                (idA, idB) => idA - idB
+            ),
+            {message: 'The next clan update answered by B adds its member again', timeout: TimeConstants.SERVER_RESPONSE}
+        ).toEqual([bMember.playerId, cMember.playerId]);
+    }
+
+    static async runDisbandWhileClanUpdateWaitsTest(context)
+    {
+        let gameConfig = context.gameConfig;
+        let {owner, clanId} = await TestCrossServerClans.enterClanWithFakeServers(context);
+        await TeamSteps.setFakeServerMode(gameConfig, 'b', 'fail');
+        await TeamSteps.setFakeServerMode(gameConfig, 'c', 'hold');
+        await TeamSteps.lowerTownLife(gameConfig, owner, owner.life - 1);
+        await TeamSteps.expectHeldAnswers(gameConfig, clanId, 'c', 1, 'The clan update waits for the held answer of C after B failed it');
+        await ClanSteps.leave(owner, clanId);
+        await expect.poll(async () => {
+            let {servers, team: fakeClan} = await TeamSteps.fetchFakeServersState(gameConfig, clanId);
+            return [fakeClan, servers.b.requests.map(request => request.action), servers.c.requests.map(request => request.action)];
+        }, {
+            message: 'The owner disband removes the clan and its members change reaches B, that failed, and C, that holds the update',
+            timeout: TimeConstants.SERVER_RESPONSE
+        }).toEqual([false, [TeamsConst.SYNC.UPDATE, TeamsConst.SYNC.MEMBERS], [TeamsConst.SYNC.UPDATE, TeamsConst.SYNC.MEMBERS]]);
+        await TeamSteps.releaseFakeServer(gameConfig, 'c');
+        await owner.page.waitForTimeout(CrossServerHouseAssignment.QUIET_MS);
+        expect(
+            [
+                (await TeamSteps.fetchFakeServersState(gameConfig, clanId)).team,
+                Object.keys(await ClanSteps.fetchClans(gameConfig)).includes(String(clanId))
+            ],
+            'The late update answer of C does not bring the removed clan back'
+        ).toEqual([false, false]);
+    }
+
     static async runForgedInviteTest(context)
     {
         let {clanId, mover, stayer} = await TestCrossServerClans.enterAndMove(context, 0, 1);
@@ -176,6 +241,12 @@ class TestCrossServerClans
             });
             test('a clan disbanded by its owner on server-2 sends the member on server-1 back to the create form', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerClans.runOwnerDisbandsTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('a clan update whose first other server fails still reaches the next one and the failed server members come back on its next answer', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerClans.runFailedServerClanUpdateTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('a clan disbanded while its update waits for one server reaches every server and the late answer changes nothing', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerClans.runDisbandWhileClanUpdateWaitsTest({page, secondPage, gameConfig, e2eGroup, longRun});
             });
             test('a clan invite on server-1 for a player that moved to server-2 is rejected', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerClans.runForgedInviteTest({page, secondPage, gameConfig, e2eGroup, longRun});
