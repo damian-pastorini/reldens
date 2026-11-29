@@ -58,9 +58,11 @@ Clans are stored rows, so the clan sync expects the servers to share the databas
   update asks it again
   and its answer adds them back, also when both servers dropped each other members. A received update replaces the
   members of its sender and is sent to the local clients.
-- Overlapping updates: every update gets a growing ID (`lastUpdateId`) and the group keeps the ID of the last update
-  each server answered (`lastAnsweredUpdateIds`), so the late answer or failure of an older update that arrives after
-  the answer of a newer update of that server is skipped and never puts back older member data.
+- Outdated answers: every update gets a growing ID (`lastUpdateId`) and the group keeps, for each server, the newest
+  update ID whose answers are outdated (`outdatedUpdateIds`): an applied answer outdates the older updates answers,
+  and any newer change of that server members (its received update, a member of that server removed or left with
+  `dropRemotePlayer()`, a member moving there, a clan members change) outdates every update already sent, so a late
+  answer or failure never puts back removed members nor older member data.
 - Queued updates (`queueUpdate()`): one update per group and per `TeamsConst.SYNC.UPDATE_INTERVAL_MS` (1 second), sent
   with the data of that moment, only when the group has servers to update; a fight never sends a request per hit and a
   received arrival never waits for the other servers.
