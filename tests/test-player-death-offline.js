@@ -6,7 +6,7 @@
  * session, revive time, base life and town room default state (none with the death teleport disabled), replacing the
  * previous record, the recorded session of a dead player leaving the game keeps its death with its offline timer (an
  * alive player or a player with life drops it, a death never recorded or the leave of an older session keeps nothing,
- * the disabled auto revive keeps it without timer), once its game over time passes the auto revive stores the base life
+ * the disabled auto revive keeps it without timer, the leave of an outdated session drops it), once its game over time passes the auto revive stores the base life
  * and the town state when there is one, and a storage error drops the death answering false. Once the client of a dead player
  * tells it joined the scene it gets the game over and the revive message again (the ones sent while it was joining are
  * never shown), another message or an alive player gets nothing. The joins are tested in TestPlayerDeathOfflineJoins.
@@ -103,6 +103,20 @@ class TestPlayerDeathOffline extends BaseTest
                 [olderSession.player_id, record.sessionId, record.timer],
                 [setup.playerSchema.player_id, setup.playerSchema.sessionId, false]
             );
+        });
+    }
+
+    async testAnOutdatedSessionLeaveDropsItsDeath()
+    {
+        await this.test('the leave of an outdated session drops its death, so its offline revive never stores anything', async () => {
+            let setup = await this.deathBuilder.createOfflineDeathsSetup();
+            let playerId = setup.playerSchema.player_id;
+            setup.playerSchema.setPrivate(this.privateData.REVIVE_AT, Date.now() + this.offlineReviveMs);
+            setup.offlineDeaths.recordDeath({room: setup.room, targetSchema: setup.playerSchema});
+            setup.offlineDeaths.keepDeath({room: setup.room, playerSchema: setup.playerSchema, isOutdatedSession: true});
+            await waitMs(this.offlineReviveMs * 10);
+            await setup.offlineDeaths.resolveDeath(playerId);
+            this.assert.deepStrictEqual([setup.offlineDeaths.deathsByPlayerId, setup.storedUpdates], [{}, []]);
         });
     }
 
