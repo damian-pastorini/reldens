@@ -13,8 +13,10 @@
  * route, each with one remote member put in the clan of two players in the town) whose first server fails still
  * reaches the next one, drops only the member of the failed server and its next answer adds it again; a clan disbanded
  * while its update waits for the held answer of C sends its members change to B, that failed, and to C, and the late
- * answer of C does not bring the clan back; and a clan invite sent on server-1 with the player id of a player that
- * moved to server-2 is rejected (no pending invite).
+ * answer of C does not bring the clan back; a clan invite sent on server-1 with the player id of a player that moved to
+ * server-2 is rejected (no pending invite); two clan updates in flight at once keep the newer member data of C when the
+ * first answer arrives after the second one; and a player dropped by the members change C sends while the clan update
+ * waits for C stays out once the late answer of C arrives.
  *
  */
 
@@ -213,6 +215,32 @@ class TestCrossServerClans
         ).toEqual([false, false]);
     }
 
+    static async runOverlappingClanUpdatesTest(context)
+    {
+        let {owner, clanId} = await TestCrossServerClans.enterClanWithFakeServers(context);
+        await TeamSteps.expectNewerAnswerKept(context.gameConfig, owner, owner.life, clanId);
+    }
+
+    static async runMembersChangeWhileClanUpdateWaitsTest(context)
+    {
+        let gameConfig = context.gameConfig;
+        let {owner, clanId} = await TestCrossServerClans.enterClanWithFakeServers(context);
+        await TeamSteps.setFakeServerMode(gameConfig, 'c', 'hold');
+        await TeamSteps.lowerTownLife(gameConfig, owner, owner.life - 1);
+        await TeamSteps.expectHeldAnswers(gameConfig, clanId, 'c', 1, 'The clan update waits for the held answer of C');
+        await TeamSteps.sendAsFakeServer(gameConfig, 'c', TeamsConst.SYNC.MEMBERS, clanId);
+        await expect.poll(
+            async () => (await TeamSteps.fetchFakeServersState(gameConfig, clanId)).team.remotePlayersIds,
+            {message: 'The members change C sends drops the remote players that are not stored clan members', timeout: TimeConstants.SERVER_RESPONSE}
+        ).toEqual([]);
+        await TeamSteps.releaseFakeServer(gameConfig, 'c');
+        await owner.page.waitForTimeout(TeamSteps.SETTLE_MS);
+        expect(
+            (await TeamSteps.fetchFakeServersState(gameConfig, clanId)).team.remotePlayersIds,
+            'The late clan update answer of C does not bring back a player the members change removed'
+        ).toEqual([]);
+    }
+
     static async runForgedInviteTest(context)
     {
         let {clanId, mover, stayer} = await TestCrossServerClans.enterAndMove(context, 0, 1);
@@ -250,6 +278,12 @@ class TestCrossServerClans
             });
             test('a clan invite on server-1 for a player that moved to server-2 is rejected', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerClans.runForgedInviteTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('the late answer of an older clan update never replaces the newer member data of a later update', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerClans.runOverlappingClanUpdatesTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('a player removed by a members change while the clan update waits stays out after that server answers', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerClans.runMembersChangeWhileClanUpdateWaitsTest({page, secondPage, gameConfig, e2eGroup, longRun});
             });
         });
     }
