@@ -14,7 +14,7 @@
  * client received; and the live teams and pending invites of the server (TeamsProbe); the TeamsProbe fake servers B and
  * C set up with one remote member each in a team or a clan, the answer mode of one of them, its member renamed, the
  * release of its held update answers (all, the oldest or the newest one, as answers or failures), its own signed
- * update, leave or clan members change sent to this server, the wait for its held answers count, the wait for the name
+ * update, leave or clan members change sent to this server, a team player moved to it, the wait for its held answers count, the wait for the name
  * of the member of C and their state (the requests they got, the unanswered servers, remote members, their names and
  * the outdated update ids of the group); two updates held by C with its member renamed between them, the late
  * answer of the first one checked against the newer data of the second one; and a town player life lowered so its
@@ -203,6 +203,16 @@ class TeamSteps
     {
         let sent = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/send', {key, action, groupId});
         expect(sent.sent, 'The fake server '+key+' sends its '+action+' to this server: '+sent.error).toBe(true);
+    }
+
+    static async moveToFakeServer(gameConfig, key, teamId, player)
+    {
+        let moved = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/move', {
+            key,
+            groupId: teamId,
+            playerId: player.playerId
+        });
+        expect(moved.moved, player.playerName+' moves to the fake server '+key+': '+moved.error).toBe(true);
     }
 
     static async holdTwoUpdates(gameConfig, owner, ownerLife, groupId)
