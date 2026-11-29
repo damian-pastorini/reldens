@@ -14,8 +14,8 @@
  * update of a team disbanded before its interval ends is never sent (B and C only get the leave); a B that failed an
  * update leaves the unanswered servers with its member back in the team once it answers the next update, while C kept
  * its member; and while the update waits for C, the member of C removed by the owner (its leave reaches B and C), the
- * member of C that C reports as gone (its signed leave) and the newer member data C sends in its own signed update are
- * all kept once the late answer of C arrives.
+ * member of C that C reports as gone (its signed leave), the newer member data C sends in its own signed update and a
+ * local member moved to C are all kept once the late answer of C arrives (ISSUES #507 to #510).
  *
  */
 
@@ -258,6 +258,26 @@ class TestTeamUpdateMultiServerAnswers
         );
     }
 
+    static async runMemberMovedWhileUpdateWaitsTest(context)
+    {
+        let gameConfig = context.gameConfig;
+        let team = await TestTeamUpdateMultiServerAnswers.holdUpdateOfC(context);
+        let remoteIds = [team.member.playerId, ...TeamSteps.FAKE_MEMBERS.map(fakeMember => fakeMember.playerId)].sort(
+            (idA, idB) => idA - idB
+        );
+        await TeamSteps.moveToFakeServer(gameConfig, 'c', team.teamId, team.member);
+        await expect.poll(
+            async () => (await TeamSteps.fetchFakeServersState(gameConfig, team.teamId)).team.remotePlayersIds,
+            {message: 'The member that moved to C is a remote member on C', timeout: TimeConstants.SERVER_RESPONSE}
+        ).toEqual(remoteIds);
+        await TestTeamUpdateMultiServerAnswers.expectRemoteMembersAfterLateAnswer(
+            context,
+            team,
+            remoteIds,
+            'The late update answer of C, given before the move, does not drop the member that moved to C'
+        );
+    }
+
     static async runReceivedUpdateWhileUpdateWaitsTest(context)
     {
         let gameConfig = context.gameConfig;
@@ -303,6 +323,9 @@ class TestTeamUpdateMultiServerAnswers
             });
             test('a member its server reports as gone while the update waits stays out after that server answers', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestTeamUpdateMultiServerAnswers.runReceivedLeaveWhileUpdateWaitsTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('a member moved to a server while the update waits for it stays after that server answers', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestTeamUpdateMultiServerAnswers.runMemberMovedWhileUpdateWaitsTest({page, secondPage, gameConfig, e2eGroup, longRun});
             });
             test('the newer member data a server sends while the update waits is kept after that server answers', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestTeamUpdateMultiServerAnswers.runReceivedUpdateWhileUpdateWaitsTest({page, secondPage, gameConfig, e2eGroup, longRun});
