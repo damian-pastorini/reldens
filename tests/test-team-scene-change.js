@@ -217,9 +217,49 @@ class TestTeamSceneChange extends BaseTest
             };
             updatesResults.push(await team.serversSync.sendUpdate(team, 1));
             this.assert.deepStrictEqual(
-                [updatesResults, team.remotePlayers[3].data.name, team.lastAnsweredUpdateIds],
+                [updatesResults, team.remotePlayers[3].data.name, team.outdatedUpdateIds],
                 [[true, true], 'player3 newer', {[serversUrls.b]: 2, [serversUrls.c]: 2}]
             );
+        });
+    }
+
+    async updateWithAChangeWhileCIsPending(serversUrls, applyChange)
+    {
+        let team = this.createTeamOnThreeServers(serversUrls, []);
+        let lateAnswer = {isSuccess: true, players: {3: {serverUrl: serversUrls.c, data: {name: 'player3', player_id: 3}}}};
+        team.serversSync.sendRequest = async (serverUrl) => {
+            if(serversUrls.c !== serverUrl){
+                return {isSuccess: true, players: {2: team.remotePlayers[2]}};
+            }
+            applyChange(team);
+            return lateAnswer;
+        };
+        await team.serversSync.sendUpdate(team, 1);
+        return Object.keys(team.remotePlayers).map(playerId => team.remotePlayers[playerId].data.name);
+    }
+
+    async testANewerMembersChangeOutdatesTheUpdateAnswersStillPending()
+    {
+        await this.test('a received update or a removed member of a server outdates the update answers that server still owes (ISSUES #507 to #510)', async () => {
+            let serversUrls = {self: 'http://self:8080', b: 'http://server-b:8080', c: 'http://server-c:8080'};
+            let changesWhilePending = {
+                receivedUpdate: (team) => team.serversSync.receiveUpdate(1, {
+                    serverUrl: serversUrls.c,
+                    players: {3: {serverUrl: serversUrls.c, data: {name: 'player3 newer', player_id: 3}}}
+                }),
+                removedMember: (team) => team.serversSync.dropRemotePlayer(team, '3')
+            };
+            let membersAfterLateAnswer = {};
+            for(let changeKey of Object.keys(changesWhilePending)){
+                membersAfterLateAnswer[changeKey] = await this.updateWithAChangeWhileCIsPending(
+                    serversUrls,
+                    changesWhilePending[changeKey]
+                );
+            }
+            this.assert.deepStrictEqual(membersAfterLateAnswer, {
+                receivedUpdate: ['player2', 'player3 newer'],
+                removedMember: ['player2']
+            });
         });
     }
 
