@@ -15,12 +15,14 @@
  * status) set as the other servers of the user disconnection, after its current ones or alone (restored by the
  * LoginServerState reset), counting the requests of each mode and recording the errors logged for the spec group; and
  * the sessions check (closeStaleSessions) held for the spec group, so its interval never runs during a test, and run
- * on request. The reset restores all of them before every test and clears the loopback addresses counters of every
+ * on request, also with its stored users load failing or held until the release (so a spec acts while the check waits
+ * on that load). The reset restores all of them before every test and clears the loopback addresses counters of every
  * route limiter, since the other servers of a test run call the limited routes (disconnect user, server status) from
  * the loopback address.
  *
  */
 
+const { EventEmitter, once } = require('events');
 const { ipKeyGenerator } = require('express-rate-limit');
 const { ServerUrlMatcher } = require('../../../lib/game/server-url-matcher');
 const { GameConst } = require('../../../lib/game/constants');
@@ -59,6 +61,8 @@ class ServersSignedRequestsState
         'refused-500': {status: 500, json: {isSuccess: false}}
     };
     static fakeDisconnectHits = {};
+    static heldStaleSessionsCheck = false;
+    static staleSessionsLoadRelease = new EventEmitter();
     static loggedErrors = [];
     static errorsRecorder = false;
 
@@ -109,12 +113,41 @@ class ServersSignedRequestsState
         return respond();
     }
 
-    static async checkStaleSessions(serverManager, groupKey, isRun)
+    static async checkStaleSessions(serverManager, groupKey, run)
     {
         let userDisconnection = serverManager.loginManager.userDisconnection;
         let closeStaleSessions = Object.getPrototypeOf(userDisconnection).closeStaleSessions;
         LiveObjectsOverrides.changeProperty(groupKey, userDisconnection, 'closeStaleSessions', async () => [], false);
-        return {closedUsernames: isRun ? await closeStaleSessions.call(userDisconnection) : []};
+        let usersRepository = userDisconnection.usersManager.usersRepository;
+        let load = usersRepository.load;
+        if('failedLoad' === run){
+            LiveObjectsOverrides.overrideMethod(groupKey, usersRepository, 'load', {
+                callsKey: 'staleSessionsUsersLoad',
+                failuresCount: 1,
+                rejects: true,
+                delayMs: 0
+            });
+        }
+        if('heldLoad' === run){
+            LiveObjectsOverrides.changeProperty(groupKey, usersRepository, 'load', async (...loadArguments) => {
+                await once(ServersSignedRequestsState.staleSessionsLoadRelease, 'release');
+                return await load.apply(usersRepository, loadArguments);
+            }, false);
+            ServersSignedRequestsState.heldStaleSessionsCheck = closeStaleSessions.call(userDisconnection);
+            return {closedUsernames: [], isHeld: true};
+        }
+        return {closedUsernames: false === run ? [] : await closeStaleSessions.call(userDisconnection)};
+    }
+
+    static async releaseStaleSessionsCheck()
+    {
+        if(!ServersSignedRequestsState.heldStaleSessionsCheck){
+            return {error: 'No held sessions check.'};
+        }
+        ServersSignedRequestsState.staleSessionsLoadRelease.emit('release');
+        let closedUsernames = await ServersSignedRequestsState.heldStaleSessionsCheck;
+        ServersSignedRequestsState.heldStaleSessionsCheck = false;
+        return {closedUsernames};
     }
 
     static registerFakeDisconnectEndpoints(serverManager)
@@ -139,8 +172,11 @@ class ServersSignedRequestsState
             response.json(await ServersSignedRequestsState.checkStaleSessions(
                 serverManager,
                 sc.get(request.body, 'group', ''),
-                true === sc.get(request.body, 'run', false)
+                sc.get(request.body, 'run', false)
             ));
+        });
+        app.post('/api/e2e/login-server/stale-sessions-check/release', async (request, response) => {
+            response.json(await ServersSignedRequestsState.releaseStaleSessionsCheck());
         });
     }
 
