@@ -5,8 +5,11 @@
  * Tests the team state a scene change relies on: the owner joining its team again (after a scene change) replaces the
  * owner player and client of the team while a member join keeps them; the changing room record rejoins the team once
  * and is consumed, so a member that left after its scene change is not added again, and the record of a deleted team
- * leaves the player with no team; and the owner disband sends the disbanded line to a removed member through its team
- * client, also when that member plays in another scene than the owner.
+ * leaves the player with no team; the owner disband sends the disbanded line to a removed member through its team
+ * client, also when that member plays in another scene than the owner; and a team with members on two other servers
+ * keeps a server that did not answer its update as a team server from that failed answer on, while the update still
+ * waits for the next server (so a leave or disband sent meanwhile reaches it), until that server answers again, and
+ * the late answer of an older update that arrives after the answer of a newer update is skipped (ISSUE #506).
  *
  */
 
@@ -16,6 +19,9 @@ const { ChatMessageActions } = require('../lib/teams/server/message-actions/chat
 const { CreatePlayerTeamHandler } = require('../lib/teams/server/event-handlers/create-player-team-handler');
 const { TeamsConst } = require('../lib/teams/constants');
 const { ChatConst } = require('../lib/chat/constants');
+const { Team } = require('../lib/teams/server/team');
+const { TeamCrossServerStateSync } = require('../lib/teams/server/team-cross-server-state-sync');
+const { ServerMessengerPropsBuilder } = require('./fixtures/server-messenger-props-builder');
 
 class TestTeamSceneChange extends BaseTest
 {
@@ -128,6 +134,91 @@ class TestTeamSceneChange extends BaseTest
             this.assert.deepStrictEqual(
                 [outOfTeamResult, outOfTeamMessages, await leaveListener(Object.assign({playerId: 2}, leaveProps)), memberMessages.length],
                 [false, 0, true, 1]
+            );
+        });
+    }
+
+    createTeamOnThreeServers(serversUrls, ownerMessages)
+    {
+        let teams = {};
+        let serversSync = new TeamCrossServerStateSync(Object.assign(
+            ServerMessengerPropsBuilder.create(
+                serversUrls.self,
+                {town: serversUrls.self, house: serversUrls.b, forest: serversUrls.c},
+                'test-secret',
+                TeamsConst.SYNC.TEAMS_ROUTE
+            ),
+            {teamsPlugin: {teams}, sharedProperties: {}}
+        ));
+        teams[1] = new Team({
+            owner: {player_id: 1, playerName: 'player1', sessionId: 's1'},
+            ownerClient: {send: (type, message) => ownerMessages.push(Object.keys(message.players))},
+            remotePlayers: {
+                2: {serverUrl: serversUrls.b, data: {name: 'player2', player_id: 2}},
+                3: {serverUrl: serversUrls.c, data: {name: 'player3', player_id: 3}}
+            },
+            sharedProperties: {},
+            serversSync
+        });
+        return teams[1];
+    }
+
+    async testAServerThatFailedTheUpdateIsATeamServerWhileTheUpdateWaits()
+    {
+        await this.test('a server that did not answer is a team server while the update waits for the next servers and leaves the unanswered servers once it answers', async () => {
+            let serversUrls = {self: 'http://self:8080', b: 'http://server-b:8080', c: 'http://server-c:8080'};
+            let ownerMessages = [];
+            let team = this.createTeamOnThreeServers(serversUrls, ownerMessages);
+            let teamServersOnEachRequest = [];
+            let answers = {[serversUrls.b]: false, [serversUrls.c]: {isSuccess: true, players: {3: team.remotePlayers[3]}}};
+            team.serversSync.sendRequest = async (serverUrl) => {
+                teamServersOnEachRequest.push(team.serversSync.fetchGroupServersUrls(team));
+                return answers[serverUrl];
+            };
+            let updatesResults = [await team.serversSync.sendUpdate(team, 1)];
+            let afterFailedUpdate = [team.serversSync.fetchGroupServersUrls(team), [...team.unansweredServersUrls]];
+            answers[serversUrls.b] = {isSuccess: true, players: {}};
+            updatesResults.push(await team.serversSync.sendUpdate(team, 1));
+            let bothServers = [serversUrls.b, serversUrls.c];
+            this.assert.deepStrictEqual(
+                [updatesResults, teamServersOnEachRequest, afterFailedUpdate, team.unansweredServersUrls, ownerMessages],
+                [
+                    [false, true],
+                    [bothServers, bothServers, bothServers, [serversUrls.c]],
+                    [bothServers, [serversUrls.b]],
+                    [],
+                    [['3']]
+                ]
+            );
+        });
+    }
+
+    async testTheLateAnswerOfAnOlderUpdateNeverReplacesNewerMemberData()
+    {
+        await this.test('the late answer of an older team update never replaces the newer member data of a later update (ISSUE #506)', async () => {
+            let serversUrls = {self: 'http://self:8080', b: 'http://server-b:8080', c: 'http://server-c:8080'};
+            let team = this.createTeamOnThreeServers(serversUrls, []);
+            let memberBAnswer = {isSuccess: true, players: {2: team.remotePlayers[2]}};
+            let memberCAnswers = ['player3', 'player3 newer'].map(name => ({
+                isSuccess: true,
+                players: {3: {serverUrl: serversUrls.c, data: {name, player_id: 3}}}
+            }));
+            let updatesResults = [];
+            team.serversSync.sendRequest = async (serverUrl) => {
+                if(serversUrls.b === serverUrl){
+                    return memberBAnswer;
+                }
+                if(1 === memberCAnswers.length){
+                    return memberCAnswers.pop();
+                }
+                let olderAnswer = memberCAnswers.shift();
+                updatesResults.push(await team.serversSync.sendUpdate(team, 1));
+                return olderAnswer;
+            };
+            updatesResults.push(await team.serversSync.sendUpdate(team, 1));
+            this.assert.deepStrictEqual(
+                [updatesResults, team.remotePlayers[3].data.name, team.lastAnsweredUpdateIds],
+                [[true, true], 'player3 newer', {[serversUrls.b]: 2, [serversUrls.c]: 2}]
             );
         });
     }
