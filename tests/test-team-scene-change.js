@@ -173,7 +173,7 @@ class TestTeamSceneChange extends BaseTest
             let answers = {[serversUrls.b]: false, [serversUrls.c]: {isSuccess: true, players: {3: team.remotePlayers[3]}}};
             team.serversSync.sendRequest = async (serverUrl) => {
                 teamServersOnEachRequest.push(team.serversSync.fetchGroupServersUrls(team));
-                return answers[serverUrl];
+                return {response: answers[serverUrl], isServerDown: false === answers[serverUrl]};
             };
             let updatesResults = [await team.serversSync.sendUpdate(team, 1)];
             let afterFailedUpdate = [team.serversSync.fetchGroupServersUrls(team), [...team.unansweredServersUrls]];
@@ -206,14 +206,14 @@ class TestTeamSceneChange extends BaseTest
             let updatesResults = [];
             team.serversSync.sendRequest = async (serverUrl) => {
                 if(serversUrls.b === serverUrl){
-                    return memberBAnswer;
+                    return {response: memberBAnswer, isServerDown: false};
                 }
                 if(1 === memberCAnswers.length){
-                    return memberCAnswers.pop();
+                    return {response: memberCAnswers.pop(), isServerDown: false};
                 }
                 let olderAnswer = memberCAnswers.shift();
                 updatesResults.push(await team.serversSync.sendUpdate(team, 1));
-                return olderAnswer;
+                return {response: olderAnswer, isServerDown: false};
             };
             updatesResults.push(await team.serversSync.sendUpdate(team, 1));
             this.assert.deepStrictEqual(
@@ -229,10 +229,10 @@ class TestTeamSceneChange extends BaseTest
         let lateAnswer = {isSuccess: true, players: {3: {serverUrl: serversUrls.c, data: {name: 'player3', player_id: 3}}}};
         team.serversSync.sendRequest = async (serverUrl) => {
             if(serversUrls.c !== serverUrl){
-                return {isSuccess: true, players: {2: team.remotePlayers[2]}};
+                return {response: {isSuccess: true, players: {2: team.remotePlayers[2]}}, isServerDown: false};
             }
             applyChange(team);
-            return lateAnswer;
+            return {response: lateAnswer, isServerDown: false};
         };
         await team.serversSync.sendUpdate(team, 1);
         return Object.keys(team.remotePlayers).map(playerId => team.remotePlayers[playerId].data.name);
