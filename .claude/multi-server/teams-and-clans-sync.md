@@ -40,7 +40,11 @@ integer player ID that is not local and a server URL of the configured other ser
   (`TeamJoin`, `CreatePlayerTeamHandler`), queued on a stats change and on an arrival (see below). The update flow is
   the same as the clans one, both are `GroupCrossServerStateSync.sendUpdate()`, `queueUpdate()` and `receiveUpdate()`.
 - Leave and disband (`TeamLeave`): a removed remote member is dropped here and the `leave` is sent to the team servers
-  (`sendLeave()`); a disband sends a `leave` with an empty player ID, which removes the whole team copy there.
+  (`sendLeave()`, with the server the removed player plays on as this server knows it and this server address); a
+  disband sends a `leave` with an empty player ID, which removes the whole team copy there. A received leave of
+  another session is ignored (`isLeaveOfAnotherSession()`), so the end of an outdated session on another server never
+  touches the session playing here: the leave of a player playing here that the sender had on another server, and the
+  disband of a team whose owner plays here and that has no member on the sender.
 
 ## Clans
 
