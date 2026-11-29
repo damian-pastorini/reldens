@@ -131,6 +131,7 @@ module.exports.ParallelSpecGroupsList = {
             'test-authentication-access.spec.js',
             'test-authentication-server-guards.spec.js',
             'test-other-servers-disconnect-down-and-refusal-answers.spec.js',
+            'test-stale-sessions-check.spec.js',
             'test-server-blocking.spec.js',
             'test-authentication-double-login.spec.js',
             'test-authentication-guests.spec.js',
