@@ -322,7 +322,7 @@ class TestTeamCrossServerStateSync extends BaseTest
             });
             this.assert.deepStrictEqual(
                 [forgedResult, misdirectedResult, teamsPlugin.teams, teamsPlugin.teamChangingRoomPlayers],
-                [{isSuccess: false}, false, {}, {}]
+                [{isSuccess: false}, {response: false, isServerDown: false}, {}, {}]
             );
         });
     }
