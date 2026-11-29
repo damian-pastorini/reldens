@@ -16,7 +16,8 @@
  * the spec group, so only the release ends a held answer); every answer carries the member data of
  * the moment it was asked, the member name of a fake server can change, the held answers are released all at once, only
  * the oldest or only the newest one, as answers or as failures; a fake server also sends its own signed update, member
- * leave or clan members change to this server; a new setup releases the answers still held, and their state is read
+ * leave or clan members change to this server, and a local team player is moved to a fake server (the team move a room
+ * change on that server starts); a new setup releases the answers still held, and their state is read
  * with the unanswered servers, remote members, remote members names and outdated update ids of the group.
  *
  */
@@ -208,6 +209,15 @@ class TeamsProbe
                     String(sc.get(request.body, 'groupId', ''))
                 ))
             });
+        });
+        app.post('/api/e2e/teams/fake-servers/move', async (request, response) => {
+            let fakeServer = sc.get(TeamsProbe.fakeServers, String(sc.get(request.body, 'key', '')), false);
+            let team = TeamsProbe.fetchGroup(serverManager, String(sc.get(request.body, 'groupId', '')));
+            let playerSchema = sc.get(team ? team.players : {}, String(sc.get(request.body, 'playerId', '')), false);
+            if(!fakeServer || !playerSchema){
+                return response.json({error: 'Fake server or team player not found.'});
+            }
+            return response.json({moved: await team.serversSync.moveMemberToServer(playerSchema, fakeServer.serverUrl)});
         });
         app.post('/api/e2e/teams/fake-servers/member-name', (request, response) => {
             let fakeServer = sc.get(TeamsProbe.fakeServers, String(sc.get(request.body, 'key', '')), false);
