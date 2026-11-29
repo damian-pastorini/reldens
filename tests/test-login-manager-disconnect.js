@@ -5,8 +5,10 @@
  * Tests the disconnect messages a server receives: the message must be signed for the username, the action and this
  * server, it is accepted once, a check only message answers the logged user without disconnecting it, a signed message
  * of this same server instance is answered with no disconnection, and a failed disconnection answers a failed result
- * (an error a failed route answer). The messages sent to the other servers are tested in
- * TestUserDisconnectionBroadcast.
+ * (an error a failed route answer). The periodic stale sessions check ends the sessions of an account whose stored
+ * login count is higher than the newest one of its sessions here (it logged in again on another server), only with
+ * the disconnection on and other servers, and a storage error ends nothing; a login keeps the stored login count in
+ * its session user. The messages sent to the other servers are tested in TestUserDisconnectionBroadcast.
  *
  */
 
@@ -178,6 +180,63 @@ class TestLoginManagerDisconnect extends BaseTest
                     false
                 ]
             );
+        });
+    }
+
+    createStaleSessionsCheck(disconnectUsersOnServerChange, roomsServers, storedLoginCount, loadedFilters)
+    {
+        let disconnectedUsers = [];
+        let userDisconnection = UserDisconnectionBuilder.createForServer(this.victimUserModel, disconnectedUsers, roomsServers);
+        userDisconnection.disconnectUsersOnServerChange = disconnectUsersOnServerChange;
+        userDisconnection.activePlayers = new ActivePlayers();
+        userDisconnection.activePlayers.add({id: 7, username: 'victim', login_count: 3}, {sessionId: 's1'}, {roomId: 'room-1'});
+        userDisconnection.activePlayers.add({id: 7, username: 'victim', login_count: 2}, {sessionId: 's2'}, {roomId: 'room-2'});
+        userDisconnection.usersManager = {usersRepository: {load: async (filters) => {
+            loadedFilters.push(filters);
+            return 'error' === storedLoginCount ? Promise.reject(new Error('Storage.')) : [{id: 7, login_count: storedLoginCount}];
+        }}};
+        return {userDisconnection, disconnectedUsers};
+    }
+
+    async testAStaleSessionEndsOnlyWhenItsAccountLoggedInAgainElsewhere()
+    {
+        await this.test('a session ends when its account logged in again on another server, never with the disconnection off, without other servers or on a storage error', async () => {
+            let otherServers = {town: 'http://server-a:8080'};
+            let results = [];
+            for(let [disconnectUsersOnServerChange, roomsServers, storedLoginCount] of [
+                [true, otherServers, 4],
+                [true, otherServers, 3],
+                [false, otherServers, 4],
+                [true, {}, 4],
+                [true, otherServers, 'error']
+            ]){
+                let loadedFilters = [];
+                let check = this.createStaleSessionsCheck(disconnectUsersOnServerChange, roomsServers, storedLoginCount, loadedFilters);
+                results.push([await check.userDisconnection.closeStaleSessions(), check.disconnectedUsers, loadedFilters]);
+            }
+            let usersFilter = [{id: {operator: 'IN', value: [7]}}];
+            this.assert.deepStrictEqual(results, [
+                [['victim'], ['victim'], usersFilter],
+                [[], [], usersFilter],
+                [[], [], []],
+                [[], [], []],
+                [[], [], usersFilter]
+            ]);
+        });
+    }
+
+    async testALoginKeepsItsNewLoginCountInTheSession()
+    {
+        await this.test('a login keeps the stored login count in its session user, a failed update keeps the previous one', async () => {
+            let loginManager = UserDisconnectionBuilder.createLoginManager({});
+            let loginCounts = [];
+            for(let updatedUser of [{login_count: 5}, false]){
+                let userModel = {id: 7, login_count: 4};
+                loginManager.usersManager = {updateUserLastLogin: async () => updatedUser};
+                await loginManager.updateLastLogin(userModel);
+                loginCounts.push(userModel.login_count);
+            }
+            this.assert.deepStrictEqual(loginCounts, [5, 4]);
         });
     }
 
