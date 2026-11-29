@@ -13,9 +13,12 @@
  * "2"), a team formed by an invite and its accept; the team messages a
  * client received; and the live teams and pending invites of the server (TeamsProbe); the TeamsProbe fake servers B and
  * C set up with one remote member each in a team or a clan, the answer mode of one of them, its member renamed, the
- * release of its held update answers (all or only the newest one), the wait for its held answers count and their state
- * (the requests they got, the unanswered servers, remote members and their names of the group), and a town player life
- * lowered so its group update is queued.
+ * release of its held update answers (all, the oldest or the newest one, as answers or failures), its own signed
+ * update, leave or clan members change sent to this server, the wait for its held answers count, the wait for the name
+ * of the member of C and their state (the requests they got, the unanswered servers, remote members, their names and
+ * the outdated update ids of the group); two updates held by C with its member renamed between them, the late
+ * answer of the first one checked against the newer data of the second one; and a town player life lowered so its
+ * group update is queued.
  *
  */
 
@@ -37,6 +40,7 @@ class TeamSteps
     static ACCEPT = '1';
     static DECLINE = '2';
     static USER_SUFFIXES = ['', '2', '3'];
+    static SETTLE_MS = 1500;
     static FAKE_MEMBERS = [
         {key: 'b', playerId: 900001, playerName: 'E2E Remote B'},
         {key: 'c', playerId: 900002, playerName: 'E2E Remote C'}
@@ -185,13 +189,53 @@ class TeamSteps
         expect(changed.mode, 'The fake server '+key+' answers in the '+mode+' mode: '+changed.error).toBe(mode);
     }
 
-    static async releaseFakeServer(gameConfig, key, isNewestOnly = false)
+    static async releaseFakeServer(gameConfig, key, pick = 'all', isFailure = false)
     {
         let released = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/release', {
             key,
-            newest: isNewestOnly
+            pick,
+            isFailure
         });
-        expect(released.released, 'The held update answer of '+key+' is released: '+released.error).toBe(true);
+        expect(released.released, 'The held update answers of '+key+' are released: '+released.error).toBeGreaterThan(0);
+    }
+
+    static async sendAsFakeServer(gameConfig, key, action, groupId)
+    {
+        let sent = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/send', {key, action, groupId});
+        expect(sent.sent, 'The fake server '+key+' sends its '+action+' to this server: '+sent.error).toBe(true);
+    }
+
+    static async holdTwoUpdates(gameConfig, owner, ownerLife, groupId)
+    {
+        let newerName = TeamSteps.FAKE_MEMBERS[1].playerName+' Newer';
+        await TeamSteps.setFakeServerMode(gameConfig, 'c', 'hold');
+        await TeamSteps.lowerTownLife(gameConfig, owner, ownerLife - 1);
+        await TeamSteps.expectHeldAnswers(gameConfig, groupId, 'c', 1, 'The first update waits for the held answer of C');
+        await TeamSteps.renameFakeServerMember(gameConfig, 'c', newerName);
+        await TeamSteps.lowerTownLife(gameConfig, owner, ownerLife - 2);
+        await TeamSteps.expectHeldAnswers(gameConfig, groupId, 'c', 2, 'The second update is sent while the first one waits for C');
+        return newerName;
+    }
+
+    static async expectRemoteName(gameConfig, groupId, name, message)
+    {
+        await expect.poll(
+            async () => (await TeamSteps.fetchFakeServersState(gameConfig, groupId)).remoteNames[TeamSteps.FAKE_MEMBERS[1].playerId],
+            {message, timeout: TimeConstants.SERVER_RESPONSE}
+        ).toBe(name);
+    }
+
+    static async expectNewerAnswerKept(gameConfig, owner, ownerLife, groupId)
+    {
+        let newerName = await TeamSteps.holdTwoUpdates(gameConfig, owner, ownerLife, groupId);
+        await TeamSteps.releaseFakeServer(gameConfig, 'c', 'newest');
+        await TeamSteps.expectRemoteName(gameConfig, groupId, newerName, 'The answer of the second update gives the newer member data');
+        await TeamSteps.releaseFakeServer(gameConfig, 'c');
+        await owner.page.waitForTimeout(TeamSteps.SETTLE_MS);
+        expect(
+            (await TeamSteps.fetchFakeServersState(gameConfig, groupId)).remoteNames[TeamSteps.FAKE_MEMBERS[1].playerId],
+            'The late answer of the first update does not replace the newer member data the second update got from C'
+        ).toBe(newerName);
     }
 
     static async renameFakeServerMember(gameConfig, key, name)
