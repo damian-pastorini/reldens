@@ -28,13 +28,16 @@ the names check (`CrossServerNamesCheck`, one per names route). Each one is buil
 - `createRequestBody(serverUrl, action, targetId, payload)` builds `{action, targetId, payload (JSON), nonce, token}`.
   The token signs the route, the destination address, the action, the target, the payload JSON and a random nonce, and
   expires after `GameConst.SIGNED_TOKENS.SERVERS_SYNC_EXPIRATION`; with an empty secret it answers `false`.
-- `sendRequest(serverUrl, action, targetId, payload)` posts that body to `serverUrl + routePath`. It answers the parsed
-  response only when it has `isSuccess: true`, otherwise `false` (no secret, error status, network error, timeout of
-  `GameConst.SERVERS_SYNC.REQUEST_TIMEOUT_MS`).
+- `sendRequest(serverUrl, action, targetId, payload)` posts that body to `serverUrl + routePath` and answers
+  `{response, isServerDown}`. `response` is the parsed answer only when it has `isSuccess: true`, otherwise `false`.
+  `isServerDown` tells why a request failed: `true` when the server gave no Reldens answer (a network error, a timeout
+  of `GameConst.SERVERS_SYNC.REQUEST_TIMEOUT_MS`, or any status whose body is not JSON with a boolean `isSuccess`, like
+  a 404 or a proxy error page), `false` for a Reldens refusal (`isSuccess: false`, also with an error status like the
+  500 of a failed `receiveAction()`) and for a missing secret. Both failures are logged with the server URL.
 - `sendToServers(serversUrls, action, targetId, payload, processResponse)` sends to every server, one after the other
-  (each unreachable server costs its own timeout), and gives each answer (`false` when not confirmed) and its server
-  URL to `processResponse` (when it is a function) right after it, so a failed server never stops the next ones. It is
-  the only place that sends a signed message to several servers.
+  (each unreachable server costs its own timeout), and gives each `response`, its server URL and `isServerDown` to
+  `processResponse` (when it is a function) right after it, so a failed server never stops the next ones. It is the
+  only place that sends a signed message to several servers.
 - `receiveRequest(req)` validates the token against every address of this server (public or base URL) and marks it
   used before calling the subclass `receiveAction(action, targetId, payload)`. A server without a valid
   `server/publicUrl` nor `server/baseUrl` rejects every request. An error in `receiveAction()` answers
@@ -55,10 +58,12 @@ the names check (`CrossServerNamesCheck`, one per names route). Each one is buil
 
 ## Rate limits
 
-Every messenger registers its route with `SignedServerToServerMessenger.registerRoute()`, which sends to the home
-limiter every request that is not an unused valid signed one (`isUnusedSignedRequest()`), so the other servers are
-never limited and a flood of invalid requests is limited before it reaches the handler and its log line. The status
-route is behind the home limiter (`ServerManager`, `limitedRoutes`).
+Every messenger registers its route with `SignedServerToServerMessenger.registerRoute()`, which sends to a limiter
+(`rateLimitConfigurer.createLimiter()` with the home limits) every request that is not an unused valid signed one
+(`isUnusedSignedRequest()`), so the other servers are never limited and a flood of invalid requests is limited before
+it reaches the handler and its log line. That limiter answers the Reldens refusal `{isSuccess: false}`, so a server
+that keeps rejecting our requests is never taken as down once it trips. The status route is behind the home limiter
+(`ServerManager`, `limitedRoutes`).
 
 ## Failure rules
 

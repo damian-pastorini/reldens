@@ -4,10 +4,13 @@ Back to the [overview](overview.md). The requests used here are described in [Si
 
 ## One session per user
 
-A user keeps one session. Every room join (`RoomLogin.onAuth()`, `lib/rooms/server/login.js`) calls
+A user keeps one session. A room join (`RoomLogin.onAuth()`, `lib/rooms/server/login.js`) calls
 `UserDisconnection.broadcastDisconnectionMessage(user, isSceneChange)` (`lib/game/server/user-disconnection.js`, a
 signed messenger of the `/reldens-disconnect-user` route), which sends the username to every other server with
-`sendToServers()`, one server after the other (each unreachable server costs its own timeout):
+`sendToServers()`, one server after the other (each unreachable server costs its own timeout). A new login always
+asks; a scene change join (`isSceneChange`) asks only when the user has no room on this server yet
+(`RoomLogin.disconnectFromOtherServers()`), so a server change sends one request to each other server (its first join
+there, the game, feature and scene rooms after it ask nothing) and a scene change on the same server sends none:
 
 - A new login (`isSceneChange` not set) sends the `disconnect` action. Each server closes every room of that user (game
   room included) with the consented close code, so the old client shows the "session ended" alert.
@@ -19,8 +22,11 @@ signed messenger of the `/reldens-disconnect-user` route), which sends the usern
   disconnected like on a new login (`UserDisconnection.isSettledInScene()`), so a join that only claims a scene change
   never leaves the other client frozen.
 - The answer `{isSuccess, wasLogged}`: `wasLogged` is true when the user was present there and not settled in a scene.
-  Every server is asked: a server that does not confirm the disconnection (with it enabled) is logged and refuses the
-  login or join, a failed presence check (with it disabled) counts as not logged.
+  Every server is asked. A down server (no Reldens answer: a network error, a timeout or an answer that is not a
+  Reldens one) is logged and counts as "user not logged there", so a down server never blocks the logins. With the
+  disconnection enabled, a Reldens refusal (`isSuccess: false`: that server could not end the user session, rejected
+  the signed request or failed inside) is logged and refuses the login or join; a failed presence check (with it
+  disabled) counts as not logged.
   A message carrying this server own instance ID in its payload (an alias of this same server) answers
   `wasLogged: false` and disconnects nothing.
 - `RoomLogin.disconnectFromOtherServers()` refuses the join ("Could not connect to the game.") when a disconnection
@@ -38,8 +44,13 @@ A guest scene join is accepted only when the guest is active on this server or a
 
 ## `server/players/disconnectUsersOnServerChange`
 
-- `1` (default): the behaviour above. A failed disconnection (server down, error status, timeout) refuses the login or
-  the scene join, so a second session can never stay open on an unreachable server.
+- `1` (default): the behaviour above. A Reldens refusal refuses the login or the scene join, a down server does not.
+  So a second session never stays open on a server that was not reachable at the login, every server checks its
+  sessions every `GameConst.DISCONNECTION.STALE_SESSIONS_CHECK_MS` (`UserDisconnection.closeStaleSessions()`, started
+  by the `LoginManager`, only with other servers): an account whose stored `users.login_count` (shared database,
+  raised on every new login, never on a continued one, and kept in the session user by `LoginManager.updateLastLogin()`)
+  is higher than the one of its newest session here logged in again elsewhere, so its sessions here end like on a new
+  login of the account (the "session ended" alert).
 - `0`: the servers never disconnect a user from the other servers. The login server acts as the main server that keeps
   the user game room while the user plays on other servers. A new login sends nothing; a scene join sends the
   `checkOnly` action to learn whether the user is logged elsewhere, so the server change is a continued login and
