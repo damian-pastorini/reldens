@@ -3,10 +3,11 @@
  * Reldens - Test Authentication Server Guards
  *
  * Tests the login guards that depend on the server state: the signed disconnect route with bad, expired, server status,
- * used and valid tokens, the other servers of a multi-server setup unavailable, answering an error (with two other
+ * used and valid tokens, the other servers of a multi-server setup unavailable (a down server lets the login
+ * continue), answering an error (with two other
  * servers, the first one answering an error refuses the login and the second one is still asked) or switched off
- * (with it off a scene change sends a check only request to the other server and its error refuses nothing, ISSUE
- * #479), the overloaded
+ * (with it off a scene change on the same server asks the other server nothing and goes on, ISSUE #479 and #511; the
+ * check only request of a server change is in the other servers disconnect answers spec), the overloaded
  * server on the login and on the scene join, the single player mode with the player room unavailable, the rooms origin
  * validation and the terms and conditions route with an unknown language.
  *
@@ -127,10 +128,8 @@ class TestAuthenticationServerGuards
     static async runOtherServerUnavailableTest(page, screenshots, gameConfig, longRun)
     {
         await LoginServerApi.setOtherServer(gameConfig, TestAuthenticationServerGuards.UNAVAILABLE_SERVER_URL, true);
-        expect(await TestAuthenticationServerGuards.fetchRejectedLoginText(gameConfig, page, longRun)).toBe(
-            GameConst.JOIN_GAME_ERROR_MESSAGE
-        );
-        await screenshots.capture(page, 'other-server-unavailable-login-rejected');
+        await Login.loginToSelection(page, gameConfig.e2eUsername, gameConfig.e2ePassword, longRun);
+        await screenshots.capture(page, 'other-server-unavailable-login-continues');
     }
 
     static async runOtherServerErrorTest(page, screenshots, gameConfig, longRun)
@@ -198,8 +197,8 @@ class TestAuthenticationServerGuards
         );
         expect(
             await LoginServerApi.fetchOtherServerHits(gameConfig),
-            'The scene change sends the other server one check only request and its error refuses nothing'
-        ).toBe(hitsBefore + 1);
+            'A scene change on the same server asks the other server nothing, so its error can not refuse it'
+        ).toBe(hitsBefore);
         await TestAuthenticationServerGuards.expectSessionKept(page, 'The session stays in '+nextRoomName);
         await screenshots.capture(page, 'other-server-check-error-scene-change');
     }
@@ -306,7 +305,7 @@ class TestAuthenticationServerGuards
             test('disconnect route handles a missing username and valid tokens', async ({ page, screenshots, gameConfig, longRun }) => {
                 await TestAuthenticationServerGuards.runDisconnectRequestsTest(page, screenshots, gameConfig, longRun);
             });
-            test('other server unavailable rejects the login', async ({ page, screenshots, gameConfig, longRun }) => {
+            test('other server unavailable lets the login continue', async ({ page, screenshots, gameConfig, longRun }) => {
                 await TestAuthenticationServerGuards.runOtherServerUnavailableTest(page, screenshots, gameConfig, longRun);
             });
             test('other server answering an error rejects the login', async ({ page, screenshots, gameConfig, longRun }) => {
@@ -318,7 +317,7 @@ class TestAuthenticationServerGuards
             test('disconnect on server change off sends no request', async ({ page, screenshots, gameConfig, longRun }) => {
                 await TestAuthenticationServerGuards.runOtherServerSwitchedOffTest(page, screenshots, gameConfig, longRun);
             });
-            test('disconnect on server change off: a scene change checks the other server and its error refuses nothing', async ({ page, screenshots, gameConfig, longRun }) => {
+            test('disconnect on server change off: a scene change on the same server asks the other server nothing and goes on', async ({ page, screenshots, gameConfig, longRun }) => {
                 await TestAuthenticationServerGuards.runOtherServerCheckErrorSceneChangeTest(page, screenshots, gameConfig, longRun);
             });
             test('login is rejected while the server is overloaded', async ({ page, screenshots, gameConfig, longRun }) => {
