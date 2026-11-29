@@ -4,7 +4,7 @@
  *
  * Tests the signed routes of the login manager: only a disconnect message with a valid token not used yet skips the
  * address limiter, and the disconnect and both names check routes limit only the requests that are not signed, never
- * through the home limited routes.
+ * through the home limited routes, with a limiter that answers the Reldens refusal {isSuccess: false}.
  *
  */
 
@@ -62,8 +62,11 @@ class TestDisconnectRouteLimiter extends BaseTest
             let userDisconnection = UserDisconnectionBuilder.create(loginManager, this.victimUserModel, []);
             let postedRoutes = {};
             let limitedRequests = [];
+            let limitersParams = [];
+            let limiter = (req) => limitedRequests.push(sc.get(req.body, 'targetId', 'no-body'));
             let appServerFactory = {rateLimitConfigurer: {
-                createHomeLimiter: () => (req) => limitedRequests.push(sc.get(req.body, 'targetId', 'no-body'))
+                createHomeLimiter: () => limiter,
+                createLimiter: (params) => limitersParams.push(params) && limiter
             }};
             let app = {post: (path, ...handlers) => postedRoutes[path] = handlers, get: () => true, use: () => true};
             await listeners['reldens.serverBeforeListen']({serverManager: {app, appServerFactory}});
@@ -84,9 +87,10 @@ class TestDisconnectRouteLimiter extends BaseTest
                     limitedRequests,
                     'function' === typeof routeHandler,
                     this.signedRoutes.map(routePath => sc.get(postedRoutes, routePath, []).length),
-                    this.signedRoutes.filter(routePath => homeLimitedRoutes.includes(routePath))
+                    this.signedRoutes.filter(routePath => homeLimitedRoutes.includes(routePath)),
+                    limitersParams
                 ],
-                [['victim'], ['visitor', 'no-body'], true, [2, 2, 2], []]
+                [['victim'], ['visitor', 'no-body'], true, [2, 2, 2], [], this.signedRoutes.map(() => ({message: {isSuccess: false}}))]
             );
         });
     }
