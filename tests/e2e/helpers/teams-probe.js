@@ -16,7 +16,8 @@
  * the spec group, so only the release ends a held answer); every answer carries the member data of
  * the moment it was asked, the member name of a fake server can change, the held answers are released all at once, only
  * the oldest or only the newest one, as answers or as failures; a fake server also sends its own signed update, member
- * leave or clan members change to this server, and a local team player is moved to a fake server (the team move a room
+ * leave (its member by default, or the given player id, removed player server, "self" for this server, and sender)
+ * or clan members change to this server, and a local team player is moved to a fake server (the team move a room
  * change on that server starts); a new setup releases the answers still held, and their state is read
  * with the unanswered servers, remote members, remote members names and outdated update ids of the group.
  *
@@ -68,17 +69,22 @@ class TeamsProbe
         return heldAnswers.length;
     }
 
-    static async sendAsFakeServer(serverManager, fakeServer, action, groupId)
+    static async sendAsFakeServer(serverManager, fakeServer, action, groupId, leave)
     {
+        let serverSelfAddress = serverManager.serverToServerMessengerProps.serverSelfAddress;
+        let leavePayload = Object.assign({playerId: String(fakeServer.member.player_id)}, leave);
+        if('self' === leavePayload.playerServerUrl){
+            leavePayload.playerServerUrl = serverSelfAddress;
+        }
         return await sc.getByPath(
             serverManager.featuresManager.featuresList,
             ['teams', 'package', TeamsProbe.fakeGroupKind.syncKey]
-        ).sendRequest(serverManager.serverToServerMessengerProps.serverSelfAddress, action, groupId, sc.get({
+        ).sendRequest(serverSelfAddress, action, groupId, sc.get({
             [TeamsConst.SYNC.UPDATE]: {
                 serverUrl: fakeServer.serverUrl,
                 players: {[fakeServer.member.player_id]: {serverUrl: fakeServer.serverUrl, data: {...fakeServer.member}}}
             },
-            [TeamsConst.SYNC.LEAVE]: {playerId: String(fakeServer.member.player_id)},
+            [TeamsConst.SYNC.LEAVE]: leavePayload,
             [TeamsConst.SYNC.MEMBERS]: {isDisbanded: false}
         }, action, {}));
     }
@@ -206,7 +212,8 @@ class TeamsProbe
                     serverManager,
                     fakeServer,
                     String(sc.get(request.body, 'action', '')),
-                    String(sc.get(request.body, 'groupId', ''))
+                    String(sc.get(request.body, 'groupId', '')),
+                    sc.get(request.body, 'leave', {})
                 ))
             });
         });
