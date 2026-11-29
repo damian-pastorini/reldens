@@ -2,7 +2,8 @@
  *
  * Reldens - Test Double Login Sessions
  *
- * Tests the double login sessions: the old lobby, scene and chat sessions closed and removed, and the session ended
+ * Tests the double login sessions: the old lobby, scene and chat sessions closed and removed, an outdated scene session
+ * (its account logged in again on another server) ended without saving its player data, and the session ended
  * message shown once on the old tab.
  *
  */
@@ -170,6 +171,27 @@ class TestDoubleLoginSessions extends BaseTest
             this.assert.deepStrictEqual(
                 [setup.removedPlayers, setup.closedSessions],
                 [['old-scene'], [['old-scene', GameConst.DISCONNECTION.SERVER_CHANGE_CLOSE_CODE]]]
+            );
+        });
+    }
+
+    async testAnOutdatedSceneSessionEndsWithoutSavingItsPlayerData()
+    {
+        await this.test('an outdated scene session is removed and closed without saving its player data', async () => {
+            let setup = ActiveSessionsBuilder.createSetup();
+            let oldSceneClient = this.prepareSceneDisconnection(setup, true);
+            let savedData = [];
+            setup.sceneRoom.savePlayedTime = async () => savedData.push('playedTime');
+            setup.sceneRoom.savePlayerStats = async () => savedData.push('stats');
+            setup.sceneRoom.savePlayerState = async () => savedData.push('state');
+            this.assert.deepStrictEqual(
+                [
+                    await setup.sceneRoom.disconnectBySessionId('old-scene', oldSceneClient, this.userModel, false, true),
+                    savedData,
+                    setup.removedPlayers,
+                    setup.closedSessions
+                ],
+                [true, [], ['old-scene'], [['old-scene', this.consentedCode]]]
             );
         });
     }
