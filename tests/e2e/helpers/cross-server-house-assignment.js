@@ -100,6 +100,19 @@ class CrossServerHouseAssignment
         return houseArrival;
     }
 
+    static async storePlayerInTown(context)
+    {
+        let {gameConfig, e2eGroup} = context;
+        let townArrival = ChangePointsSteps.fetchArrival(
+            await ChangePointsSteps.loadTopology(gameConfig),
+            Login.TOWN_ROOM_NAME,
+            CrossServerHouseAssignment.SECOND_HOUSE
+        );
+        await E2eSeedAndRestoreApi.updateWithPreserve(gameConfig, e2eGroup, 'playersState', {
+            player_id: await E2eSeedAndRestoreApi.fetchRowId(gameConfig, 'players', {name: gameConfig.e2ePlayerName})
+        }, {room_id: townArrival.roomId, x: townArrival.x, y: townArrival.y});
+    }
+
     static async loginHouseObserver(context, offsetX)
     {
         let {page, gameConfig} = context;
