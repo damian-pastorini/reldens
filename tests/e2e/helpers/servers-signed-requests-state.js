@@ -8,15 +8,24 @@
  * shared rooms servers addresses and the other servers of the user disconnection and of those messengers listed again
  * from the reloaded rooms servers, the other servers the rooms availability asks for their status (listed again from the
  * current rooms servers like the server start does, with the cached statuses dropped) and the cached statuses (their
- * cache time, the cached ones expired, a status requested so it is cached). The reset restores all of them before every
- * test and clears the loopback addresses counters of every route limiter, since the other servers of a test run call
- * the limited routes (disconnect user, server status) from the loopback address.
+ * cache time, the cached ones expired, a status requested so it is cached); the fake servers a login or a room join
+ * asks to disconnect the user, one route of this server per answer mode (a refused connection on a closed port, a
+ * timeout, a 404 page, a 502 and a 503 proxy page, a 403 IP guard text, a 429 limiter text, a 2xx not JSON, a 2xx JSON
+ * without a boolean isSuccess, the Reldens not logged, logged out and refused answers, the refusal also with a 500
+ * status) set as the other servers of the user disconnection, after its current ones or alone (restored by the
+ * LoginServerState reset), counting the requests of each mode and recording the errors logged for the spec group; and
+ * the sessions check (closeStaleSessions) held for the spec group, so its interval never runs during a test, and run
+ * on request. The reset restores all of them before every test and clears the loopback addresses counters of every
+ * route limiter, since the other servers of a test run call the limited routes (disconnect user, server status) from
+ * the loopback address.
  *
  */
 
 const { ipKeyGenerator } = require('express-rate-limit');
 const { ServerUrlMatcher } = require('../../../lib/game/server-url-matcher');
-const { sc } = require('@reldens/utils');
+const { GameConst } = require('../../../lib/game/constants');
+const { LiveObjectsOverrides } = require('./live-objects-overrides');
+const { Logger, sc } = require('@reldens/utils');
 
 class ServersSignedRequestsState
 {
@@ -31,6 +40,109 @@ class ServersSignedRequestsState
     static signedTokensSecret = '';
     static remoteServersUrls = [];
     static statusCacheMs = 0;
+    static FAKE_DISCONNECT_PATH = '/api/e2e/security/fake-disconnect/';
+    static REFUSED_CONNECTION_MODE = 'refused-connection';
+    static REFUSED_CONNECTION_URL = 'http://127.0.0.1:9';
+    static FAKE_DISCONNECT_ANSWERS = {
+        'timeout': {status: 200, json: {isSuccess: true, wasLogged: false}, delayMs: GameConst.SERVERS_SYNC.REQUEST_TIMEOUT_MS * 3},
+        'not-found-page': {status: 404, type: 'html', body: 'Not Found'},
+        'proxy-502': {status: 502, type: 'html', body: '502 Bad Gateway'},
+        'proxy-503': {status: 503, type: 'html', body: '503 Service Unavailable'},
+        'ip-guard-403': {status: 403, type: 'text', body: 'Forbidden'},
+        'limiter-429': {status: 429, type: 'text', body: 'Too many requests, please try again later.'},
+        'ok-not-json': {status: 200, type: 'text', body: 'OK'},
+        'ok-string-success': {status: 200, json: {isSuccess: 'true', wasLogged: false}},
+        'ok-missing-success': {status: 200, json: {wasLogged: false}},
+        'not-logged': {status: 200, json: {isSuccess: true, wasLogged: false}},
+        'logged-out': {status: 200, json: {isSuccess: true, wasLogged: true}},
+        'refused': {status: 200, json: {isSuccess: false}},
+        'refused-500': {status: 500, json: {isSuccess: false}}
+    };
+    static fakeDisconnectHits = {};
+    static loggedErrors = [];
+    static errorsRecorder = false;
+
+    static recordLoggedErrors(groupKey)
+    {
+        ServersSignedRequestsState.loggedErrors = [];
+        if(ServersSignedRequestsState.errorsRecorder === Logger.error){
+            return true;
+        }
+        let loggerError = Logger.error;
+        ServersSignedRequestsState.errorsRecorder = (...logArguments) => {
+            ServersSignedRequestsState.loggedErrors.push(logArguments.map(logArgument => String(logArgument)).join(' '));
+            return loggerError.apply(Logger, logArguments);
+        };
+        return LiveObjectsOverrides.changeProperty(groupKey, Logger, 'error', ServersSignedRequestsState.errorsRecorder, false);
+    }
+
+    static setFakeDisconnectServers(serverManager, groupKey, modes, keepCurrentServers, disconnectUsersOnServerChange)
+    {
+        let userDisconnection = serverManager.loginManager.userDisconnection;
+        let fakeBaseUrl = serverManager.serverToServerMessengerProps.serverSelfAddress+ServersSignedRequestsState.FAKE_DISCONNECT_PATH;
+        let fakeServersUrls = modes.map(mode => ServersSignedRequestsState.REFUSED_CONNECTION_MODE === mode
+            ? ServersSignedRequestsState.REFUSED_CONNECTION_URL
+            : fakeBaseUrl+mode
+        );
+        userDisconnection.otherServersUrls = [...(keepCurrentServers ? userDisconnection.otherServersUrls : []), ...fakeServersUrls];
+        userDisconnection.disconnectUsersOnServerChange = disconnectUsersOnServerChange;
+        ServersSignedRequestsState.fakeDisconnectHits = {};
+        ServersSignedRequestsState.recordLoggedErrors(groupKey);
+        return {serversUrls: fakeServersUrls, otherServersUrls: [...userDisconnection.otherServersUrls]};
+    }
+
+    static answerAsFakeDisconnectServer(request, response)
+    {
+        let mode = String(request.params.mode);
+        let fakeAnswer = sc.get(ServersSignedRequestsState.FAKE_DISCONNECT_ANSWERS, mode, false);
+        if(!fakeAnswer){
+            return response.status(404).json({error: 'Unknown fake disconnect mode.'});
+        }
+        ServersSignedRequestsState.fakeDisconnectHits[mode] = sc.get(ServersSignedRequestsState.fakeDisconnectHits, mode, 0) + 1;
+        let respond = () => fakeAnswer.json
+            ? response.status(fakeAnswer.status).json(fakeAnswer.json)
+            : response.status(fakeAnswer.status).type(fakeAnswer.type).send(fakeAnswer.body);
+        if(fakeAnswer.delayMs){
+            setTimeout(respond, fakeAnswer.delayMs);
+            return false;
+        }
+        return respond();
+    }
+
+    static async checkStaleSessions(serverManager, groupKey, isRun)
+    {
+        let userDisconnection = serverManager.loginManager.userDisconnection;
+        let closeStaleSessions = Object.getPrototypeOf(userDisconnection).closeStaleSessions;
+        LiveObjectsOverrides.changeProperty(groupKey, userDisconnection, 'closeStaleSessions', async () => [], false);
+        return {closedUsernames: isRun ? await closeStaleSessions.call(userDisconnection) : []};
+    }
+
+    static registerFakeDisconnectEndpoints(serverManager)
+    {
+        let app = serverManager.app;
+        app.post(ServersSignedRequestsState.FAKE_DISCONNECT_PATH+':mode'+GameConst.ROUTE_PATHS.DISCONNECT_USER, (request, response) => {
+            ServersSignedRequestsState.answerAsFakeDisconnectServer(request, response);
+        });
+        app.post('/api/e2e/login-server/fake-disconnect-servers', (request, response) => {
+            response.json(ServersSignedRequestsState.setFakeDisconnectServers(
+                serverManager,
+                sc.get(request.body, 'group', ''),
+                sc.get(request.body, 'modes', []),
+                true === sc.get(request.body, 'keepCurrentServers', false),
+                true === sc.get(request.body, 'disconnectUsersOnServerChange', true)
+            ));
+        });
+        app.get('/api/e2e/login-server/fake-disconnect-state', (request, response) => {
+            response.json({hits: ServersSignedRequestsState.fakeDisconnectHits, loggedErrors: ServersSignedRequestsState.loggedErrors});
+        });
+        app.post('/api/e2e/login-server/stale-sessions-check', async (request, response) => {
+            response.json(await ServersSignedRequestsState.checkStaleSessions(
+                serverManager,
+                sc.get(request.body, 'group', ''),
+                true === sc.get(request.body, 'run', false)
+            ));
+        });
+    }
 
     static setRemoteServersUrls(serverManager, remoteServersUrls)
     {
@@ -112,6 +224,7 @@ class ServersSignedRequestsState
         ServersSignedRequestsState.signedTokensSecret = serverManager.loginManager.expiringHmacToken.secret;
         ServersSignedRequestsState.remoteServersUrls = [...serverManager.roomsAvailability.remoteServersUrls];
         ServersSignedRequestsState.statusCacheMs = serverManager.roomsAvailability.remoteServersStatus.cacheMs;
+        ServersSignedRequestsState.registerFakeDisconnectEndpoints(serverManager);
         let app = serverManager.app;
         app.post('/api/e2e/login-server/signed-tokens-secret', (request, response) => {
             ServersSignedRequestsState.setSignedTokensSecret(
