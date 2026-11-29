@@ -8,11 +8,15 @@
  * (another one set, the server one restored) and the signed disconnection
  * (the disconnect route path, the address of the server under test and the username) and server status tokens, and the
  * server usage report read from the e2e endpoint (the rate limited server status route is exhausted by the route limits
- * spec on the same address); the fake disconnect servers set by their answer modes and the sessions check held for the spec group or run (ServersSignedRequestsState).
+ * spec on the same address); the fake disconnect servers set by their answer modes and the sessions check (held on several servers, run, with its
+ * users load failing or held, the held one released and its logged errors read), and the stored login count of the
+ * user raised by one (a newer login elsewhere) held for the spec group or run (ServersSignedRequestsState).
  *
  */
 
+const { expect } = require('@playwright/test');
 const { SecurityApi } = require('./security-api');
+const { E2eSeedAndRestoreApi } = require('./e2e-seed-and-restore-api');
 
 class LoginServerApi
 {
@@ -110,12 +114,44 @@ class LoginServerApi
         });
     }
 
-    static async checkStaleSessions(serverConfig, group, isRun)
+    static async checkStaleSessions(serverConfig, group, run)
     {
         return (await SecurityApi.request(serverConfig, 'POST', '/api/e2e/login-server/stale-sessions-check', {
             group,
-            run: isRun
+            run
         })).closedUsernames;
+    }
+
+    static async holdStaleSessionsChecks(serversConfigs, group)
+    {
+        for(let serverConfig of serversConfigs){
+            await LoginServerApi.checkStaleSessions(serverConfig, group, false);
+        }
+    }
+
+    static async raiseStoredLoginCount(gameConfig, group)
+    {
+        let [storedUser] = await E2eSeedAndRestoreApi.loadRows(gameConfig, 'users', {username: gameConfig.e2eUsername});
+        await E2eSeedAndRestoreApi.updateWithPreserve(
+            gameConfig,
+            group,
+            'users',
+            {username: gameConfig.e2eUsername},
+            {login_count: Number(storedUser.login_count) + 1}
+        );
+    }
+
+    static async fetchStaleSessionsCheckErrors(gameConfig)
+    {
+        let {loggedErrors} = await SecurityApi.request(gameConfig, 'GET', '/api/e2e/login-server/fake-disconnect-state');
+        return loggedErrors.filter(loggedError => loggedError.includes('Stale sessions check error.'));
+    }
+
+    static async releaseStaleSessionsCheck(serverConfig)
+    {
+        let released = await SecurityApi.request(serverConfig, 'POST', '/api/e2e/login-server/stale-sessions-check/release', {});
+        expect(released.closedUsernames, 'The held sessions check is released: '+released.error).toBeDefined();
+        return released.closedUsernames;
     }
 
     static async fetchActiveSessionsCount(gameConfig, username)
