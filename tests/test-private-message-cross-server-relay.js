@@ -255,7 +255,10 @@ class TestPrivateMessageCrossServerRelay extends BaseTest
                 postedRoutes.push([routePath, typeof routeHandler]);
                 routeMiddlewares.push(routeMiddleware);
             }};
-            let rateLimitConfigurer = {createHomeLimiter: () => (req) => limitedRequests.push(req.body)};
+            let limiterMessages = [];
+            let rateLimitConfigurer = {
+                createLimiter: (params) => limiterMessages.push(params.message) && ((req) => limitedRequests.push(req.body))
+            };
             listeners['reldens.serverBeforeListen']({serverManager: {app, appServerFactory: {rateLimitConfigurer}}});
             let relay = plugin.privateMessageRelay;
             let signedBody = await this.fetchSignedBodyForFirstServer();
@@ -274,7 +277,8 @@ class TestPrivateMessageCrossServerRelay extends BaseTest
                     relay.otherServersUrls,
                     postedRoutes,
                     passedRequests,
-                    limitedRequests
+                    limitedRequests,
+                    limiterMessages
                 ],
                 [
                     [[false, []], [false, []], [false, []]],
@@ -284,7 +288,8 @@ class TestPrivateMessageCrossServerRelay extends BaseTest
                     [this.secondServerUrl],
                     [[ChatConst.SYNC.ROUTE, 'function']],
                     ['signed'],
-                    [{action: 'e2e', targetId: 'ImRoot'}, signedBody]
+                    [{action: 'e2e', targetId: 'ImRoot'}, signedBody],
+                    [{isSuccess: false}]
                 ]
             );
         });
