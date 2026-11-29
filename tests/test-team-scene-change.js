@@ -22,6 +22,7 @@ const { ChatConst } = require('../lib/chat/constants');
 const { Team } = require('../lib/teams/server/team');
 const { TeamCrossServerStateSync } = require('../lib/teams/server/team-cross-server-state-sync');
 const { ServerMessengerPropsBuilder } = require('./fixtures/server-messenger-props-builder');
+const { sc } = require('@reldens/utils');
 
 class TestTeamSceneChange extends BaseTest
 {
@@ -220,6 +221,42 @@ class TestTeamSceneChange extends BaseTest
                 [updatesResults, team.remotePlayers[3].data.name, team.outdatedUpdateIds],
                 [[true, true], 'player3 newer', {[serversUrls.b]: 2, [serversUrls.c]: 2}]
             );
+        });
+    }
+
+    async receiveLeaveOnALocalMemberTeam(serversUrls, leavePayload)
+    {
+        let team = this.createTeamOnThreeServers(serversUrls, []);
+        team.join({player_id: 4, playerName: 'player4', sessionId: 's4'}, {send: () => true});
+        return [
+            await team.serversSync.receiveLeave(1, leavePayload),
+            Object.keys(team.players),
+            Object.keys(team.remotePlayers),
+            sc.hasOwn(team.serversSync.teamsPlugin.teams, 1)
+        ];
+    }
+
+    async testALeaveOfAnotherSessionOfAPlayerPlayingHereIsIgnored()
+    {
+        await this.test('a team leave of another session of a player playing here or a disband of a team owned here with no member on the sender is ignored (ISSUE #515)', async () => {
+            let serversUrls = {self: 'http://self:8080', b: 'http://server-b:8080', c: 'http://server-c:8080'};
+            let results = [];
+            for(let leavePayload of [
+                {playerId: '4', playerServerUrl: serversUrls.b, serverUrl: serversUrls.b},
+                {playerId: '4', playerServerUrl: serversUrls.self, serverUrl: serversUrls.b},
+                {playerId: '2', playerServerUrl: serversUrls.b, serverUrl: serversUrls.b},
+                {playerId: '', playerServerUrl: '', serverUrl: 'http://server-d:8080'},
+                {playerId: '', playerServerUrl: '', serverUrl: serversUrls.b}
+            ]){
+                results.push(await this.receiveLeaveOnALocalMemberTeam(serversUrls, leavePayload));
+            }
+            this.assert.deepStrictEqual(results, [
+                [true, ['1', '4'], ['2', '3'], true],
+                [true, ['1'], ['2', '3'], true],
+                [true, ['1', '4'], ['3'], true],
+                [true, ['1', '4'], ['2', '3'], true],
+                [true, [], ['2', '3'], false]
+            ]);
         });
     }
 
