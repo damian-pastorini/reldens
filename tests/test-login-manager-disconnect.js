@@ -183,43 +183,66 @@ class TestLoginManagerDisconnect extends BaseTest
         });
     }
 
-    createStaleSessionsCheck(disconnectUsersOnServerChange, roomsServers, storedLoginCount, loadedFilters)
+    createStaleSessionsCheck(disconnectUsersOnServerChange, roomsServers, storedLoginCount, loadedFilters, isLoginDuringLoad)
     {
         let disconnectedUsers = [];
-        let userDisconnection = UserDisconnectionBuilder.createForServer(this.victimUserModel, disconnectedUsers, roomsServers);
+        let userDisconnection = UserDisconnectionBuilder.createForServer(this.victimUserModel, [], roomsServers);
         userDisconnection.disconnectUsersOnServerChange = disconnectUsersOnServerChange;
         userDisconnection.activePlayers = new ActivePlayers();
         userDisconnection.activePlayers.add({id: 7, username: 'victim', login_count: 3}, {sessionId: 's1'}, {roomId: 'room-1'});
         userDisconnection.activePlayers.add({id: 7, username: 'victim', login_count: 2}, {sessionId: 's2'}, {roomId: 'room-2'});
-        userDisconnection.usersManager = {usersRepository: {load: async (filters) => {
-            loadedFilters.push(filters);
-            return 'error' === storedLoginCount ? Promise.reject(new Error('Storage.')) : [{id: 7, login_count: storedLoginCount}];
-        }}};
+        userDisconnection.disconnectUserFromEveryRoom = async (userModel, avoidGameRoom, isServerChange, isOutdatedSession) => {
+            return 0 < disconnectedUsers.push([userModel.username, isOutdatedSession]);
+        };
+        userDisconnection.usersManager = {
+            usersRepository: this.createStoredUsers(userDisconnection, storedLoginCount, loadedFilters, isLoginDuringLoad)
+        };
         return {userDisconnection, disconnectedUsers};
+    }
+
+    createStoredUsers(userDisconnection, storedLoginCount, loadedFilters, isLoginDuringLoad)
+    {
+        let usersRepository = {load: false};
+        usersRepository.load = async (filters) => {
+            loadedFilters.push(filters);
+            if(isLoginDuringLoad){
+                userDisconnection.activePlayers.add({id: 7, username: 'victim', login_count: 4}, {sessionId: 's3'}, {roomId: 'room-1'});
+            }
+            return 'error' === storedLoginCount ? Promise.reject(new Error('Storage.')) : [{id: 7, login_count: storedLoginCount}];
+        };
+        return usersRepository;
     }
 
     async testAStaleSessionEndsOnlyWhenItsAccountLoggedInAgainElsewhere()
     {
-        await this.test('a session ends when its account logged in again on another server, never with the disconnection off, without other servers or on a storage error', async () => {
+        await this.test('a session ends without saving when its account logged in again elsewhere, never with the disconnection off, without other servers, on a storage error or for a login here during the load', async () => {
             let otherServers = {town: 'http://server-a:8080'};
             let results = [];
-            for(let [disconnectUsersOnServerChange, roomsServers, storedLoginCount] of [
-                [true, otherServers, 4],
-                [true, otherServers, 3],
-                [false, otherServers, 4],
-                [true, {}, 4],
-                [true, otherServers, 'error']
+            for(let [disconnectUsersOnServerChange, roomsServers, storedLoginCount, isLoginDuringLoad] of [
+                [true, otherServers, 4, false],
+                [true, otherServers, 3, false],
+                [false, otherServers, 4, false],
+                [true, {}, 4, false],
+                [true, otherServers, 'error', false],
+                [true, otherServers, 4, true]
             ]){
                 let loadedFilters = [];
-                let check = this.createStaleSessionsCheck(disconnectUsersOnServerChange, roomsServers, storedLoginCount, loadedFilters);
+                let check = this.createStaleSessionsCheck(
+                    disconnectUsersOnServerChange,
+                    roomsServers,
+                    storedLoginCount,
+                    loadedFilters,
+                    isLoginDuringLoad
+                );
                 results.push([await check.userDisconnection.closeStaleSessions(), check.disconnectedUsers, loadedFilters]);
             }
             let usersFilter = [{id: {operator: 'IN', value: [7]}}];
             this.assert.deepStrictEqual(results, [
-                [['victim'], ['victim'], usersFilter],
+                [['victim'], [['victim', true]], usersFilter],
                 [[], [], usersFilter],
                 [[], [], []],
                 [[], [], []],
+                [[], [], usersFilter],
                 [[], [], usersFilter]
             ]);
         });
