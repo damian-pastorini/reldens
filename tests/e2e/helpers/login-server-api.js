@@ -8,7 +8,7 @@
  * (another one set, the server one restored) and the signed disconnection
  * (the disconnect route path, the address of the server under test and the username) and server status tokens, and the
  * server usage report read from the e2e endpoint (the rate limited server status route is exhausted by the route limits
- * spec on the same address).
+ * spec on the same address); the fake disconnect servers set by their answer modes and the sessions check held for the spec group or run (ServersSignedRequestsState).
  *
  */
 
@@ -98,6 +98,24 @@ class LoginServerApi
     {
         let {hits, answerHits} = await SecurityApi.request(gameConfig, 'GET', '/api/e2e/login-server/other-server-hits');
         return {hits, answerHits};
+    }
+
+    static async setFakeDisconnectServers(serverConfig, group, modes, keepCurrentServers, disconnectUsersOnServerChange = true)
+    {
+        return await SecurityApi.request(serverConfig, 'POST', '/api/e2e/login-server/fake-disconnect-servers', {
+            group,
+            modes,
+            keepCurrentServers,
+            disconnectUsersOnServerChange
+        });
+    }
+
+    static async checkStaleSessions(serverConfig, group, isRun)
+    {
+        return (await SecurityApi.request(serverConfig, 'POST', '/api/e2e/login-server/stale-sessions-check', {
+            group,
+            run: isRun
+        })).closedUsernames;
     }
 
     static async fetchActiveSessionsCount(gameConfig, username)
