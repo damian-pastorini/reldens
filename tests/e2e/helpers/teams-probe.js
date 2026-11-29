@@ -14,9 +14,10 @@
  * "fail" (an error status, like a server that does not answer) or "hold" (an update answer waits until the release, the
  * leaves are answered at once, so a spec acts while the update waits for it; the servers request timeout is raised for
  * the spec group, so only the release ends a held answer); every answer carries the member data of
- * the moment it was asked, the member name of a fake server can change, the held answers are released all at once or
- * only the newest one; a new setup releases the answers still held, and their state is read with the unanswered
- * servers, remote members and remote members names of the group.
+ * the moment it was asked, the member name of a fake server can change, the held answers are released all at once, only
+ * the oldest or only the newest one, as answers or as failures; a fake server also sends its own signed update, member
+ * leave or clan members change to this server; a new setup releases the answers still held, and their state is read
+ * with the unanswered servers, remote members, remote members names and outdated update ids of the group.
  *
  */
 
@@ -47,17 +48,44 @@ class TeamsProbe
         );
     }
 
-    static releaseHeldAnswers(fakeServer)
+    static pickHeldAnswers(fakeServer, pick)
     {
-        for(let respond of fakeServer.heldResponses.splice(0)){
-            respond();
+        return 'newest' === pick
+            ? fakeServer.heldResponses.splice(-1, 1)
+            : fakeServer.heldResponses.splice(0, 'oldest' === pick ? 1 : fakeServer.heldResponses.length);
+    }
+
+    static releaseHeldAnswers(heldAnswers, isFailure)
+    {
+        for(let heldAnswer of heldAnswers){
+            if(isFailure){
+                heldAnswer.response.status(500).json({isSuccess: false});
+                continue;
+            }
+            heldAnswer.response.json(heldAnswer.answer);
         }
+        return heldAnswers.length;
+    }
+
+    static async sendAsFakeServer(serverManager, fakeServer, action, groupId)
+    {
+        return await sc.getByPath(
+            serverManager.featuresManager.featuresList,
+            ['teams', 'package', TeamsProbe.fakeGroupKind.syncKey]
+        ).sendRequest(serverManager.serverToServerMessengerProps.serverSelfAddress, action, groupId, sc.get({
+            [TeamsConst.SYNC.UPDATE]: {
+                serverUrl: fakeServer.serverUrl,
+                players: {[fakeServer.member.player_id]: {serverUrl: fakeServer.serverUrl, data: {...fakeServer.member}}}
+            },
+            [TeamsConst.SYNC.LEAVE]: {playerId: String(fakeServer.member.player_id)},
+            [TeamsConst.SYNC.MEMBERS]: {isDisbanded: false}
+        }, action, {}));
     }
 
     static setupFakeServers(serverManager, groupKey, kind, groupId, fakeServers)
     {
         for(let key of Object.keys(TeamsProbe.fakeServers)){
-            TeamsProbe.releaseHeldAnswers(TeamsProbe.fakeServers[key]);
+            TeamsProbe.releaseHeldAnswers(TeamsProbe.fakeServers[key].heldResponses.splice(0), false);
         }
         TeamsProbe.fakeServers = {};
         TeamsProbe.fakeGroupKind = sc.get(TeamsProbe.FAKE_GROUP_KINDS, kind, TeamsProbe.FAKE_GROUP_KINDS.teams);
@@ -101,7 +129,7 @@ class TeamsProbe
             players: {[fakeServer.member.player_id]: {serverUrl: fakeServer.serverUrl, data: {...fakeServer.member}}}
         };
         if('hold' === fakeServer.mode && TeamsConst.SYNC.UPDATE === action){
-            fakeServer.heldResponses.push(() => response.json(answer));
+            fakeServer.heldResponses.push({response, answer});
             return false;
         }
         return response.json(answer);
@@ -117,14 +145,16 @@ class TeamsProbe
         }
         let teamState = false;
         let remoteNames = {};
+        let outdatedUpdateIds = {};
         if(team){
+            outdatedUpdateIds = {...team.outdatedUpdateIds};
             teamState = {unansweredServersUrls: [...team.unansweredServersUrls], remotePlayersIds: []};
             for(let playerId of Object.keys(team.remotePlayers)){
                 teamState.remotePlayersIds.push(Number(playerId));
                 remoteNames[playerId] = team.remotePlayers[playerId].data.name;
             }
         }
-        return {servers, team: teamState, remoteNames};
+        return {servers, team: teamState, remoteNames, outdatedUpdateIds};
     }
 
     static registerFakeServersEndpoints(serverManager)
@@ -158,16 +188,26 @@ class TeamsProbe
             if(!fakeServer){
                 return response.json({error: 'Fake server not found.'});
             }
-            if(true === sc.get(request.body, 'newest', false)){
-                let newestResponse = fakeServer.heldResponses.pop();
-                if(!newestResponse){
-                    return response.json({error: 'No held answer to release.'});
-                }
-                newestResponse();
-                return response.json({released: true});
+            return response.json({
+                released: TeamsProbe.releaseHeldAnswers(
+                    TeamsProbe.pickHeldAnswers(fakeServer, String(sc.get(request.body, 'pick', 'all'))),
+                    true === sc.get(request.body, 'isFailure', false)
+                )
+            });
+        });
+        app.post('/api/e2e/teams/fake-servers/send', async (request, response) => {
+            let fakeServer = sc.get(TeamsProbe.fakeServers, String(sc.get(request.body, 'key', '')), false);
+            if(!fakeServer){
+                return response.json({error: 'Fake server not found.'});
             }
-            TeamsProbe.releaseHeldAnswers(fakeServer);
-            return response.json({released: true});
+            return response.json({
+                sent: Boolean(await TeamsProbe.sendAsFakeServer(
+                    serverManager,
+                    fakeServer,
+                    String(sc.get(request.body, 'action', '')),
+                    String(sc.get(request.body, 'groupId', ''))
+                ))
+            });
         });
         app.post('/api/e2e/teams/fake-servers/member-name', (request, response) => {
             let fakeServer = sc.get(TeamsProbe.fakeServers, String(sc.get(request.body, 'key', '')), false);
