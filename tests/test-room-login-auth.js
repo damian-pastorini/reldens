@@ -47,7 +47,10 @@ class TestRoomLoginAuth extends BaseTest
                 fetchByUserNameInAnyRoom: () => sc.get(loginResult, 'isActiveHere', false)
             },
             userDisconnection: {
-                broadcastDisconnectionMessage: async () => sc.get(loginResult, 'disconnectAnswer', {isSuccess: true, wasLogged: false})
+                broadcastDisconnectionMessage: async (userModel, isServerChange) => {
+                    sc.get(loginResult, 'broadcasts', []).push(isServerChange);
+                    return sc.get(loginResult, 'disconnectAnswer', {isSuccess: true, wasLogged: false});
+                }
             }
         };
         return roomLogin;
@@ -114,6 +117,21 @@ class TestRoomLoginAuth extends BaseTest
             }
             let stringSceneChangeFlag = 'true';
             this.assert.deepStrictEqual(checks, [false, true, stringSceneChangeFlag, true, true, stringSceneChangeFlag]);
+        });
+    }
+
+    async testAServerChangeJoinOfAUserActiveHereAsksNoOtherServer()
+    {
+        await this.test('a server change join of a user active here asks no other server, its first join and a new login do (ISSUE #511)', async () => {
+            let askedServers = [];
+            for(let [isSceneChange, isActiveHere] of [[true, true], [true, false], [false, true], [false, false]]){
+                let broadcasts = [];
+                let loadedUser = {id: 1, username: 'victim', email: 'victim@reldens.com', related_players: []};
+                let roomLogin = this.createRoomLogin({user: loadedUser, isActiveHere, broadcasts}, []);
+                await roomLogin.onAuth({}, {username: 'victim', password: 'valid', isSceneChange}, this.request);
+                askedServers.push(broadcasts);
+            }
+            this.assert.deepStrictEqual(askedServers, [[], [true], [false], [false]]);
         });
     }
 
