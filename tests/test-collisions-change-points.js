@@ -41,10 +41,11 @@ class TestCollisionsChangePoints extends BaseTest
                 return setup.roomAllowed;
             },
             state: {positionPlayer: (playerId, position) => setup.positions.push({playerId, position})},
-            nextSceneInitialPosition: async (client, changeData, playerBody) => setup.sceneChanges.push({
+            nextSceneInitialPosition: async (client, changeData, playerBody, changePointEvent) => setup.sceneChanges.push({
                 sessionId: client.sessionId,
                 changeData,
-                isChangingScene: playerBody.isChangingScene
+                isChangingScene: playerBody.isChangingScene,
+                changePointEvent: [changePointEvent.changeData, changePointEvent.changePoint, changePointEvent.playerSchema]
             })
         };
         return setup;
@@ -58,15 +59,14 @@ class TestCollisionsChangePoints extends BaseTest
             this.assert.strictEqual(setup.playerBody.isChangingScene, true);
             this.assert.deepStrictEqual(setup.validatedRooms, [['reldens-house-1', false, true]]);
             this.assert.deepStrictEqual(setup.positions, [{playerId: 'session-a', position: {x: 320, y: 480}}]);
+            let changeData = {prev: 'reldens-town', next: 'reldens-house-1'};
             this.assert.deepStrictEqual(setup.sceneChanges, [{
                 sessionId: 'session-a',
-                changeData: {prev: 'reldens-town', next: 'reldens-house-1'},
-                isChangingScene: true
+                changeData,
+                isChangingScene: true,
+                changePointEvent: [changeData, setup.changePoint, setup.playerSchema]
             }]);
-            this.assert.deepStrictEqual(
-                setup.emittedEvents,
-                ['reldens.startPlayerHitChangePoint', 'reldens.endPlayerHitChangePoint']
-            );
+            this.assert.deepStrictEqual(setup.emittedEvents, ['reldens.startPlayerHitChangePoint']);
             this.assert.strictEqual(setup.resetAutoCalls, 1);
         });
     }
@@ -86,7 +86,6 @@ class TestCollisionsChangePoints extends BaseTest
             this.assert.strictEqual(setup.validatedRooms.length, 1);
             this.assert.deepStrictEqual(setup.emittedEvents, [
                 'reldens.startPlayerHitChangePoint',
-                'reldens.endPlayerHitChangePoint',
                 'reldens.startPlayerHitChangePoint'
             ]);
             this.assert.strictEqual(setup.resetAutoCalls, 2);
