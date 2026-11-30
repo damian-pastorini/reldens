@@ -12,8 +12,14 @@ All the servers must use the same secret.
   `<expiresAt>.<hex HMAC>`; with an empty secret it returns `false` and the request is not sent.
 - `validate(values, token, now)` rebuilds the token for the same values and compares it in constant time; an expired or
   malformed token is invalid.
-- `markUsed(token, now)` / `isUsed(token, now)` keep the used tokens until they expire, so a captured request can not be
-  replayed.
+- `markUsed(token, now)` keeps the used tokens (`usedTokens`, a plain object lookup) until they expire, so a captured
+  request can not be replayed; the expired ones are dropped by the next `markUsed()`, never while checking a request.
+- `isWithinLifetime(token, now, lifetimeMs)` tells, before any HMAC work, whether a well formed token expires within the
+  given lifetime.
+- A received servers sync request is checked by its shape first: a payload up to
+  `GameConst.SIGNED_TOKENS.SERVERS_SYNC_MAX_PAYLOAD_LENGTH` characters and a token that expires within
+  `SERVERS_SYNC_MAX_LIFETIME` (the sync expiration plus the clock difference allowed between servers), so a flood of
+  crafted requests costs no HMAC work before the route invalid requests limiter counts it.
 
 ## Feature messenger
 

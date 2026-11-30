@@ -37,22 +37,26 @@ integer player ID that is not local and a server URL of the configured other ser
   arrival for a player already in a team here is refused. A pending arrival is sent as a member of this server in its
   updates and answers (`mapLocalPlayers()`), so the other servers keep this server as a team server and a leave or
   disband sent meanwhile reaches its copy. An arrival never claimed within `TeamsConst.SYNC.ARRIVAL_TIMEOUT_MS`
-  (`dropUnclaimedArrival()`) or whose join is rejected here (`reldens.sceneArrivalRejected`, a busy server, also on the
-  server change game room join, `dropRejectedArrivals()`) drops its record and the team copy without local members, and
-  sends the leave of that player with its session to the team servers (`dropArrival()`), so a team left with one member
-  ends there like on any member leave. A received leave for a pending player drops its record.
+  (`dropUnclaimedArrival()`, its timer drops only the record it was started for, never a newer arrival of the same
+  player) or whose join is rejected here (`reldens.sceneArrivalRejected`, a busy server, also on the server change game
+  room join, `dropRejectedArrivals()`) drops its record and the team copy without local members (kept while another
+  pending arrival still references it, `fetchPendingArrivals()`, also when its last local member moves away), and
+  sends the leave of that player with its login count to the team servers (`dropArrival()`), so a team left with one
+  member ends there like on any member leave. A received leave for a pending player drops its record.
 - Updates: `TeamUpdatesHandler.updateTeamPlayers()` only sends the members to the local clients. The `update` (this
   server local members) goes to the team servers only (the remote members servers and the unanswered ones, listed by
   the sync): right away and awaited on a join
   (`TeamJoin`, `CreatePlayerTeamHandler`), queued on a stats change and on an arrival (see below). The update flow is
   the same as the clans one, both are `GroupCrossServerStateSync.sendUpdate()`, `queueUpdate()` and `receiveUpdate()`.
 - Leave and disband (`TeamLeave`): a removed remote member is dropped here and the `leave` is sent to the team servers
-  (`sendLeave()`, with the session of the removed player as this server knows it); a disband sends a `leave` with an
-  empty player ID and the session of the owner, which removes the whole team copy there. A received leave whose
-  session is not the one the receiver knows for that player (for the owner on a disband) is ignored
-  (`isLeaveOfAnotherSession()`, `fetchMemberSessionId()`), so the end of an outdated session on another server never
-  touches the newer session of the player nor a newer team with the same ID, while a real leave or disband applies
-  also when the receiver dropped the sender members after an unanswered update; an unknown session applies. The leave
+  (`sendLeave()`, with the login count of the removed player as this server knows it); a disband sends a `leave` with
+  an empty player ID and the login count of the owner, which removes the whole team copy there. Every member entry of
+  the sync carries the stored login count of its session (`loginCount`, next to its data, never sent to the clients).
+  A received leave whose login count is lower than the one the receiver knows for that player (for the owner on a
+  disband) is ignored (`isLeaveOfAnOlderLogin()`, `fetchMemberLoginCount()`), so the end of an older login on another
+  server never touches the newer login of the player nor a newer team with the same ID, while the same login after a
+  scene change (a new session ID), a newer login, a real leave or disband after an unanswered update and an unknown
+  count apply. The leave
   or disband is sent also when a `reldens.beforeTeamDisband` listener stops the local disband or update, since the
   members removed here already left.
 
