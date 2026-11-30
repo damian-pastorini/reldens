@@ -12,8 +12,11 @@
  * keeps its server-1 game room session and the dashboard still counts it once (ISSUE #473); a disposable room hosted on
  * server-2 and played there, deleted from the server-1 panel, is sent to server-2 that warns its player with the closing
  * countdown, shows the room closed modal and disposes the room, while a delete that fails on server-1 (the rooms
- * repository delete made to answer false) sends nothing and the server-2 room keeps running (ISSUE #420). The server-1
- * cached statuses are
+ * repository delete made to answer false) sends nothing and the server-2 room keeps running (ISSUE #420); and the
+ * servers statuses of the rooms availability (the administration list, the availability and the counts share the
+ * request) with three silent other servers (SilentStatusServersProbe, 2 s status timeout) request them together: every
+ * silent server gets its request before the first one times out and the whole check takes less than two timeouts
+ * (PR #401 review comment 4685401585). The server-1 cached statuses are
  * expired on every read, so the counts follow the server-2 report of its next health check.
  *
  */
@@ -47,6 +50,8 @@ class TestCrossServerAdminCounts
     static REMOTE_ROOM_NAME = TestDataSetup.disposableRoomName(TestDataSetup.REMOTE_ROOM_KEY);
     static ERROR_NOTIFICATION = '.notification.error .message';
     static STORAGE_FAILURE_RESULT = 'errorStorageFailure';
+    static SILENT_STATUS_TIMEOUT_MS = 2000;
+    static SILENT_SERVERS_COUNT = 3;
 
     static async prepareSecondHousePlayers(context)
     {
@@ -69,6 +74,21 @@ class TestCrossServerAdminCounts
             houseRoomId: houseArrival.roomId,
             reportTimeout: await TestCrossServerAdminCounts.fetchReportTimeout(gameConfig)
         };
+    }
+
+    static async runSilentServersStatusesTest(context)
+    {
+        let timeoutMs = TestCrossServerAdminCounts.SILENT_STATUS_TIMEOUT_MS;
+        let silentServersCount = TestCrossServerAdminCounts.SILENT_SERVERS_COUNT;
+        let fetched = await SecurityApi.request(context.gameConfig, 'POST', '/api/e2e/silent-status-servers/fetch', {
+            serversCount: silentServersCount,
+            timeoutMs
+        });
+        expect(fetched.reachable, 'Every silent server is listed as not reachable').toEqual(new Array(silentServersCount).fill(false));
+        expect(fetched.arrivalsMs.length, 'Every silent server gets its status request').toBe(silentServersCount);
+        expect(Math.max(...fetched.arrivalsMs), 'Every silent server gets its status request before the first one times out')
+            .toBeLessThan(timeoutMs);
+        expect(fetched.elapsedMs, 'The silent servers cost one timeout and not one each').toBeLessThan(2 * timeoutMs);
     }
 
     static async fetchReportTimeout(gameConfig)
@@ -246,6 +266,9 @@ class TestCrossServerAdminCounts
     static run()
     {
         test.describe('Cross Server Admin Counts', () => {
+            test('the servers statuses request every other server together, so silent servers cost one timeout and not one each', async ({ page, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerAdminCounts.runSilentServersStatusesTest({page, gameConfig, e2eGroup, longRun});
+            });
             test('a room hosted on server-2 whose delete failed on server-1 keeps running on server-2', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerAdminCounts.runFailedRemoteDeleteTest({page, secondPage, gameConfig, e2eGroup, longRun});
             });
