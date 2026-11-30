@@ -19,9 +19,6 @@ const { ChatMessageActions } = require('../lib/teams/server/message-actions/chat
 const { CreatePlayerTeamHandler } = require('../lib/teams/server/event-handlers/create-player-team-handler');
 const { TeamsConst } = require('../lib/teams/constants');
 const { ChatConst } = require('../lib/chat/constants');
-const { Team } = require('../lib/teams/server/team');
-const { TeamCrossServerStateSync } = require('../lib/teams/server/team-cross-server-state-sync');
-const { ServerMessengerPropsBuilder } = require('./fixtures/server-messenger-props-builder');
 const { sc } = require('@reldens/utils');
 
 class TestTeamSceneChange extends BaseTest
@@ -139,37 +136,12 @@ class TestTeamSceneChange extends BaseTest
         });
     }
 
-    createTeamOnThreeServers(serversUrls, ownerMessages)
-    {
-        let teams = {};
-        let serversSync = new TeamCrossServerStateSync(Object.assign(
-            ServerMessengerPropsBuilder.create(
-                serversUrls.self,
-                {town: serversUrls.self, house: serversUrls.b, forest: serversUrls.c},
-                'test-secret',
-                TeamsConst.SYNC.TEAMS_ROUTE
-            ),
-            {teamsPlugin: {teams}, sharedProperties: {}}
-        ));
-        teams[1] = new Team({
-            owner: {player_id: 1, playerName: 'player1', sessionId: 's1'},
-            ownerClient: {send: (type, message) => ownerMessages.push(Object.keys(message.players))},
-            remotePlayers: {
-                2: {serverUrl: serversUrls.b, data: {name: 'player2', player_id: 2}},
-                3: {serverUrl: serversUrls.c, data: {name: 'player3', player_id: 3}}
-            },
-            sharedProperties: {},
-            serversSync
-        });
-        return teams[1];
-    }
-
     async testAServerThatFailedTheUpdateIsATeamServerWhileTheUpdateWaits()
     {
         await this.test('a server that did not answer is a team server while the update waits for the next servers and leaves the unanswered servers once it answers', async () => {
             let serversUrls = {self: 'http://self:8080', b: 'http://server-b:8080', c: 'http://server-c:8080'};
             let ownerMessages = [];
-            let team = this.createTeamOnThreeServers(serversUrls, ownerMessages);
+            let team = ClanFixturesBuilder.createTeamOnThreeServers(serversUrls, ownerMessages);
             let teamServersOnEachRequest = [];
             let answers = {[serversUrls.b]: false, [serversUrls.c]: {isSuccess: true, players: {3: team.remotePlayers[3]}}};
             team.serversSync.sendRequest = async (serverUrl) => {
@@ -198,7 +170,7 @@ class TestTeamSceneChange extends BaseTest
     {
         await this.test('the late answer of an older team update never replaces the newer member data of a later update (ISSUE #506)', async () => {
             let serversUrls = {self: 'http://self:8080', b: 'http://server-b:8080', c: 'http://server-c:8080'};
-            let team = this.createTeamOnThreeServers(serversUrls, []);
+            let team = ClanFixturesBuilder.createTeamOnThreeServers(serversUrls, []);
             let memberBAnswer = {isSuccess: true, players: {2: team.remotePlayers[2]}};
             let memberCAnswers = ['player3', 'player3 newer'].map(name => ({
                 isSuccess: true,
@@ -226,7 +198,7 @@ class TestTeamSceneChange extends BaseTest
 
     async receiveLeaveOnALocalMemberTeam(serversUrls, leavePayload)
     {
-        let team = this.createTeamOnThreeServers(serversUrls, []);
+        let team = ClanFixturesBuilder.createTeamOnThreeServers(serversUrls, []);
         team.join({player_id: 4, playerName: 'player4', sessionId: 's4'}, {send: () => true});
         return [
             await team.serversSync.receiveLeave(1, leavePayload),
@@ -238,21 +210,23 @@ class TestTeamSceneChange extends BaseTest
 
     async testALeaveOfAnotherSessionOfAPlayerPlayingHereIsIgnored()
     {
-        await this.test('a team leave of another session of a player playing here or a disband of a team owned here with no member on the sender is ignored (ISSUE #515)', async () => {
+        await this.test('a team leave or disband of another session than the one known here is ignored, the known or an unknown session applies (ISSUE #515)', async () => {
             let serversUrls = {self: 'http://self:8080', b: 'http://server-b:8080', c: 'http://server-c:8080'};
             let results = [];
             for(let leavePayload of [
-                {playerId: '4', playerServerUrl: serversUrls.b, serverUrl: serversUrls.b},
-                {playerId: '4', playerServerUrl: serversUrls.self, serverUrl: serversUrls.b},
-                {playerId: '2', playerServerUrl: serversUrls.b, serverUrl: serversUrls.b},
-                {playerId: '', playerServerUrl: '', serverUrl: 'http://server-d:8080'},
-                {playerId: '', playerServerUrl: '', serverUrl: serversUrls.b}
+                {playerId: '4', sessionId: 's4-old'},
+                {playerId: '4', sessionId: 's4'},
+                {playerId: '2', sessionId: 's2-old'},
+                {playerId: '2', sessionId: ''},
+                {playerId: '', sessionId: 's1-old'},
+                {playerId: '', sessionId: 's1'}
             ]){
                 results.push(await this.receiveLeaveOnALocalMemberTeam(serversUrls, leavePayload));
             }
             this.assert.deepStrictEqual(results, [
                 [true, ['1', '4'], ['2', '3'], true],
                 [true, ['1'], ['2', '3'], true],
+                [true, ['1', '4'], ['2', '3'], true],
                 [true, ['1', '4'], ['3'], true],
                 [true, ['1', '4'], ['2', '3'], true],
                 [true, [], ['2', '3'], false]
@@ -262,7 +236,7 @@ class TestTeamSceneChange extends BaseTest
 
     async updateWithAChangeWhileCIsPending(serversUrls, applyChange)
     {
-        let team = this.createTeamOnThreeServers(serversUrls, []);
+        let team = ClanFixturesBuilder.createTeamOnThreeServers(serversUrls, []);
         let lateAnswer = {isSuccess: true, players: {3: {serverUrl: serversUrls.c, data: {name: 'player3', player_id: 3}}}};
         team.serversSync.sendRequest = async (serverUrl) => {
             if(serversUrls.c !== serverUrl){
