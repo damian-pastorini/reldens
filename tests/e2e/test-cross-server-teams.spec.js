@@ -11,10 +11,8 @@
  * for the group, so every change falls in one interval), and a server-2 that does not answer an update (its signed
  * tokens secret changed) gets its members dropped from the server-1 team until the next answered update adds them
  * again (ISSUE #484); with three players, the owner on server-1 removing the member that moved to server-2, and that
- * member leaving on server-2, drop it from the team on both servers; a received leave (TeamsProbe fake server C) of a
- * member playing on server-1 is ignored with another session of that member and applied with the session known on
- * server-1 or with no session, and a received disband is ignored with another session of the owner playing on
- * server-1 and removes the team with its known session (ISSUES #515 and #517); a two players team whose member on
+ * member leaving on server-2, drop it from the team on both servers (the received leaves by their login count are in
+ * test-cross-server-team-received-leaves.spec.js); a two players team whose member on
  * server-2 server-1 dropped after an unanswered update is removed from server-1 once that member leaves on server-2 (the
  * disband, ISSUE #517); and a team invite
  * sent on server-1 with the player id of a player that already moved to server-2 is rejected (no pending invite), like
@@ -43,34 +41,6 @@ class TestCrossServerTeams
     static TEAMS_SYNC_PATH = 'teams/package/teamCrossServerStateSync';
     static HELD_UPDATE_INTERVAL_MS = 4000;
     static LOWERED_POINTS = [1, 2, 3];
-    static OLD_SESSION_ID = 'e2e-outdated-session';
-    static RECEIVED_LEAVES = [
-        {
-            title: 'a received leave of a member playing here with another session of that member is ignored',
-            fetchLeave: (owner, member) => ({playerId: String(member.playerId), sessionId: TestCrossServerTeams.OLD_SESSION_ID}),
-            fetchKeptIds: (owner, member, fakeIds) => [owner.playerId, member.playerId, ...fakeIds]
-        },
-        {
-            title: 'a received leave of a member playing here with the session known here removes it',
-            fetchLeave: (owner, member) => ({playerId: String(member.playerId), sessionId: member.sessionId}),
-            fetchKeptIds: (owner, member, fakeIds) => [owner.playerId, ...fakeIds]
-        },
-        {
-            title: 'a received leave of a member playing here with no session removes it',
-            fetchLeave: (owner, member) => ({playerId: String(member.playerId)}),
-            fetchKeptIds: (owner, member, fakeIds) => [owner.playerId, ...fakeIds]
-        },
-        {
-            title: 'a received disband with another session of the owner playing here is ignored',
-            fetchLeave: () => ({playerId: '', sessionId: TestCrossServerTeams.OLD_SESSION_ID}),
-            fetchKeptIds: (owner, member, fakeIds) => [owner.playerId, member.playerId, ...fakeIds]
-        },
-        {
-            title: 'a received disband with the owner session known here removes the team',
-            fetchLeave: (owner) => ({playerId: '', sessionId: owner.sessionId}),
-            fetchKeptIds: () => false
-        }
-    ];
 
     static async moveFirstPlayer(context)
     {
@@ -302,17 +272,6 @@ class TestCrossServerTeams
         await TestCrossServerTeams.expectTeamOn(context.secondServerConfig, owner, [third], 'Server-2 removes the mover too');
     }
 
-    static async runReceivedLeaveTest(context, receivedLeave)
-    {
-        let [owner, member] = await TeamSteps.enterPlayers(context, 2);
-        await TeamSteps.formTeam(context.gameConfig, owner, [member]);
-        await TeamSteps.setupFakeServers(context, 'teams', owner.playerId);
-        await TeamSteps.sendAsFakeServer(context.gameConfig, 'c', TeamsConst.SYNC.LEAVE, owner.playerId, receivedLeave.fetchLeave(owner, member));
-        let keptIds = receivedLeave.fetchKeptIds(owner, member, TeamSteps.FAKE_MEMBERS.map(fakeMember => fakeMember.playerId));
-        let expectedTeams = keptIds ? [[owner.playerId, keptIds.sort((idA, idB) => idA - idB)]] : [];
-        await TeamSteps.expectTeams(context.gameConfig, expectedTeams, receivedLeave.title);
-    }
-
     static run()
     {
         test.describe('Cross Server Teams', () => {
@@ -325,11 +284,6 @@ class TestCrossServerTeams
             test('the disband of a two players team on server-2 removes the server-1 team that dropped that member', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerTeams.runDroppedMemberDisbandTest({page, secondPage, gameConfig, e2eGroup, longRun});
             });
-            for(let receivedLeave of TestCrossServerTeams.RECEIVED_LEAVES){
-                test(receivedLeave.title, async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
-                    await TestCrossServerTeams.runReceivedLeaveTest({page, secondPage, gameConfig, e2eGroup, longRun}, receivedLeave);
-                });
-            }
             test('a team member crossing into a server-2 room keeps its team there', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerTeams.runMemberKeepsTeamTest({page, secondPage, gameConfig, e2eGroup, longRun});
             });
