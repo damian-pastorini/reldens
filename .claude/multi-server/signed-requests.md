@@ -58,8 +58,8 @@ the names check (`CrossServerNamesCheck`, one per names route). Each one is buil
 - Names check (`/reldens-check-user-name` and `/reldens-check-player-name`): the target is the hold ID, the action is
   `check` or `release` and the payload carries the values. See [Names check](names-check.md).
 - Server status (`RemoteServersStatus` / `ServerStatusRoute`): not a messenger message, it signs only
-  `GameConst.HEALTH.STATUS_TOKEN_VALUE` and is sent as a query parameter. The statuses of several servers are
-  requested one after the other (`RemoteServersStatus.fetchStatuses()`). See
+  `GameConst.HEALTH.STATUS_TOKEN_VALUE` and is sent as a query parameter. The statuses of several servers are all
+  requested at once (`RemoteServersStatus.fetchStatuses()`), so the silent servers cost one timeout, not one each. See
   [Server health monitor](../server-health-monitor.md).
 
 ## Rate limits
