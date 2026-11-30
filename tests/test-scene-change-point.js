@@ -198,6 +198,29 @@ class TestSceneChangePoint extends BaseTest
         });
     }
 
+    async testTheChangePointEndIsEmittedOnlyForASavedSceneChange()
+    {
+        await this.test('the change point end is emitted only once the scene change state is saved, before the client change (ISSUE #521)', async () => {
+            let changePointEvent = {changeData: {next: this.roomBuilder.forestRoom.roomName}};
+            let emittedEvents = [];
+            for(let [options, nextRoomName] of [
+                [{}, this.roomBuilder.forestRoom.roomName],
+                [{}, 'missing-room'],
+                [{saveResult: false}, this.roomBuilder.forestRoom.roomName]
+            ]){
+                let setup = this.roomBuilder.build(options);
+                await setup.room.nextSceneInitialPosition(
+                    setup.client,
+                    {prev: this.roomBuilder.currentRoomName, next: nextRoomName},
+                    setup.playerBody,
+                    changePointEvent
+                );
+                emittedEvents.push(setup.emittedEvents);
+            }
+            this.assert.deepStrictEqual(emittedEvents, [[['reldens.endPlayerHitChangePoint', changePointEvent, 0]], [], []]);
+        });
+    }
+
     async testMissingPlayerIsNotChanged()
     {
         await this.test('a scene change of a player not in the room loads nothing and sends nothing', async () => {
