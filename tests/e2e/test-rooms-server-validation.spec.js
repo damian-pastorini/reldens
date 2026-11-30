@@ -5,7 +5,9 @@
  * Tests the room server validation of a scene join (exclusive group, the room row and the config value restored by the
  * group reset, which reloads the stored rooms again): the gravity room stored with the server-2 address as its
  * server_url and the stored rooms reloaded like a restart, a join of that room forged on server-1 through the Colyseus
- * client is rejected and creates no instance on server-1 while server/rooms/validateRoomOnServer is on, and with it off
+ * client is rejected and creates no instance on server-1 while server/rooms/validateRoomOnServer is on, also when its
+ * join options forge validateRoomOnServer off and an empty room server URL (the room definition options are applied
+ * over the client options, PR #401 review comment 4730572590 withdrawn by 4731011975), and with it off
  * the same forged join creates the room instance on server-1. A room stored with server-1 own address is created on
  * server-1, and with a trailing slash too.
  *
@@ -26,16 +28,15 @@ class TestRoomsServerValidation
     static ROOM_NAME = 'reldens-gravity';
     static SECOND_SERVER = 'server-2';
 
-    static async forgeJoin(gameConfig)
+    static async forgeJoin(gameConfig, forgedOptions = {})
     {
-        let joinResult = await GameRoomJoin.join(
-            gameConfig,
-            {username: gameConfig.e2eUsername, password: gameConfig.e2ePassword},
-            GameRoomJoin.IPV4_HOST,
-            TestRoomsServerValidation.ROOM_NAME
-        );
         return {
-            joined: joinResult.joined,
+            joined: (await GameRoomJoin.join(
+                gameConfig,
+                Object.assign({username: gameConfig.e2eUsername, password: gameConfig.e2ePassword}, forgedOptions),
+                GameRoomJoin.IPV4_HOST,
+                TestRoomsServerValidation.ROOM_NAME
+            )).joined,
             isCreated: !(await RoomObjectsApi.fetchChangePoints(gameConfig, TestRoomsServerValidation.ROOM_NAME)).error
         };
     }
@@ -63,12 +64,17 @@ class TestRoomsServerValidation
         await TestRoomsServerValidation.storeRoomServerUrl(gameConfig, e2eGroup, secondServerUrl);
         await E2eSeedAndRestoreApi.overrideConfig(gameConfig, e2eGroup, 'server/rooms/validateRoomOnServer', true);
         let validatedJoin = await TestRoomsServerValidation.forgeJoin(gameConfig);
+        let forgedOptionsJoin = await TestRoomsServerValidation.forgeJoin(gameConfig, {
+            validateRoomOnServer: false,
+            roomData: {serverUrl: ''}
+        });
         await E2eSeedAndRestoreApi.overrideConfig(gameConfig, e2eGroup, 'server/rooms/validateRoomOnServer', false);
         let unvalidatedJoin = await TestRoomsServerValidation.forgeJoin(gameConfig);
         expect(
-            [validatedJoin, unvalidatedJoin.isCreated],
-            'The forged join of a server-2 room is rejected with no instance on server-1 only while the validation is on'
-        ).toEqual([{joined: false, isCreated: false}, true]);
+            [validatedJoin, forgedOptionsJoin, unvalidatedJoin.isCreated],
+            'The forged join of a server-2 room is rejected with no instance on server-1 only while the validation is on, also'
+                +' when the client join options try to turn the validation off'
+        ).toEqual([{joined: false, isCreated: false}, {joined: false, isCreated: false}, true]);
     }
 
     static async runOwnUrlJoinTest(context)
