@@ -42,7 +42,7 @@ let expect = BaseE2eTest.expect;
 class TestCrossServerSignedRequests
 {
 
-    static TOKEN_LIFETIME_MS = 60000;
+    static TOKEN_LIFETIME_MS = GameConst.SIGNED_TOKENS.SERVERS_SYNC_EXPIRATION;
     static REFUSAL_TIMEOUT_MS = GameConst.SERVERS_SYNC.REQUEST_TIMEOUT_MS + TimeConstants.SERVER_RESPONSE;
     static LOOPBACK_HOSTS = [GameRoomJoin.IPV4_HOST, GameRoomJoin.IPV6_HOST];
 
