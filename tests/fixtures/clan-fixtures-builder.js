@@ -130,11 +130,11 @@ class ClanFixturesBuilder
             {teamsPlugin: {teams, teamChangingRoomPlayers: {}, events: {emit: async () => true}}, sharedProperties: {}}
         ));
         teams[1] = new Team({
-            owner: {player_id: 1, playerName: 'player1', sessionId: 's1'},
+            owner: {player_id: 1, playerName: 'player1', sessionId: 's1', loginCount: 5},
             ownerClient: {send: (type, message) => ownerMessages.push(Object.keys(message.players))},
             remotePlayers: {
-                2: {serverUrl: serversUrls.b, data: {name: 'player2', player_id: 2, sessionId: 's2'}},
-                3: {serverUrl: serversUrls.c, data: {name: 'player3', player_id: 3, sessionId: 's3'}}
+                2: {serverUrl: serversUrls.b, loginCount: 5, data: {name: 'player2', player_id: 2, sessionId: 's2'}},
+                3: {serverUrl: serversUrls.c, loginCount: 5, data: {name: 'player3', player_id: 3, sessionId: 's3'}}
             },
             sharedProperties: {},
             serversSync
