@@ -8,7 +8,8 @@
  * cancels the mining with no reward; with the hit rule off and the player kept dead (no auto revive and a long game
  * over) the death still cancels the mining with no reward and the rock is free; with the player lock on
  * (server/objects/timing/lockPlayer, ISSUE #70) the killing hit cancels the locked mining with no reward and the miner
- * revived in place can move again; and with the hit rule off and the death teleport on the
+ * revived in place can move again (the forest enemies disabled once it revived, so no roaming enemy blocks the tiles
+ * next to it); and with the hit rule off and the death teleport on the
  * player moved to the town gets no reward and the rock is free.
  *
  */
@@ -117,6 +118,10 @@ class TestTimingObjectsDeaths
         );
         await TestTimingObjectsDeaths.expectCancelledWithNoReward(context, mining, 'The killing hit cancels the locked mining');
         await DeathReviveSteps.expectAliveInForest(context);
+        expect(
+            await RoomObjectsApi.disableEnemies(context.gameConfig, Login.FOREST_ROOM_NAME),
+            'The forest enemies stop roaming, so none blocks the tiles next to the revived miner'
+        ).toBeGreaterThan(0);
         let revivedPosition = await Phaser.getPlayerServerPosition(context.page);
         await TimingObjectSession.sideStep(context.page);
         await expect.poll(
