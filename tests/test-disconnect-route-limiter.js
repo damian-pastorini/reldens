@@ -54,6 +54,27 @@ class TestDisconnectRouteLimiter extends BaseTest
         });
     }
 
+    async testAnOversizedOrFarExpiringRequestCostsNoHmacWork()
+    {
+        await this.test('a request with a payload over the limit or a token expiring past the sync lifetime is refused before any HMAC work', async () => {
+            let userDisconnection = UserDisconnectionBuilder.create(UserDisconnectionBuilder.createLoginManager({}), this.victimUserModel, []);
+            let body = UserDisconnectionBuilder.createRequestBody(userDisconnection, 'victim');
+            let farExpiration = Date.now() + GameConst.SIGNED_TOKENS.SERVERS_SYNC_MAX_LIFETIME + 60000;
+            let validatedTokens = [];
+            let validate = userDisconnection.expiringHmacToken.validate.bind(userDisconnection.expiringHmacToken);
+            userDisconnection.expiringHmacToken.validate = (values, token, now) => validatedTokens.push(token) && validate(values, token, now);
+            let results = [
+                userDisconnection.isUnusedSignedRequest({body: Object.assign({}, body, {
+                    payload: 'x'.repeat(GameConst.SIGNED_TOKENS.SERVERS_SYNC_MAX_PAYLOAD_LENGTH + 1)
+                })}),
+                userDisconnection.isUnusedSignedRequest({body: Object.assign({}, body, {token: farExpiration+'.'+'a'.repeat(64)})}),
+                validatedTokens.length,
+                userDisconnection.isUnusedSignedRequest({body})
+            ];
+            this.assert.deepStrictEqual([results, validatedTokens], [[false, false, 0, true], [body.token]]);
+        });
+    }
+
     async testTheSignedRoutesLimiterSkipsOnlyTheSignedRequests()
     {
         await this.test('the disconnect route skips the address limiter for a signed request, and every signed route limits only the unsigned ones', async () => {
