@@ -26,12 +26,16 @@ const { RoomObjectsApi } = require('./helpers/room-objects-api');
 const { CharacterCreation } = require('./helpers/character-creation');
 const { MovementScenario } = require('./helpers/movement-scenario');
 const { ChatSteps } = require('./helpers/chat-steps');
+const { TeamSteps } = require('./helpers/team-steps');
+const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
+const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
 const { Navigation } = require('./helpers/navigation');
 const { Login } = require('./helpers/login');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
 const { GameConst } = require('../../lib/game/constants');
 const { ChatConst } = require('../../lib/chat/constants');
+const { TeamsConst } = require('../../lib/teams/constants');
 const GameTranslations = require('../../lib/game/client/snippets/en_US');
 let test = BaseE2eTest.test;
 let expect = BaseE2eTest.expect;
@@ -137,6 +141,121 @@ class TestCrossServerAvailability
         await Navigation.waitForRoom(page, CrossServerHouseAssignment.SECOND_HOUSE, TimeConstants.ROOM_TRANSITION);
     }
 
+    static async runRejectedMoveKeepsTeamTest(context)
+    {
+        let {page, gameConfig} = context;
+        await CrossServerHouseAssignment.assignHouseToSecondServer(context);
+        let [mover, owner] = await TeamSteps.enterPlayers(context, 2);
+        await TeamSteps.formTeam(gameConfig, owner, [mover]);
+        await CrossServerHouseAssignment.rejectMoveAsUnreachable(gameConfig, page);
+        await TeamSteps.expectTeams(
+            gameConfig,
+            [[owner.playerId, TeamSteps.sortedIds([owner, mover])]],
+            'The rejected move keeps the player that stays on server-1 in its team'
+        );
+    }
+
+    static async runRefusedTeamArrivalTest(context)
+    {
+        let {page, gameConfig, e2eGroup} = context;
+        let secondServerConfig = await CrossServerHouseAssignment.assignHouseToSecondServer(context);
+        let [mover, owner] = await TeamSteps.enterPlayers(context, 2);
+        await TeamSteps.formTeam(gameConfig, owner, [mover]);
+        let teamBox = page.locator('#box-'+TeamsConst.KEY+owner.playerId);
+        await expect(teamBox, 'The mover shows its team box before the move').toHaveCount(1, {timeout: TimeConstants.SERVER_RESPONSE});
+        await TeamSteps.refuseNextArrival(secondServerConfig, e2eGroup);
+        await CrossServerHouseAssignment.walkFromTown(context, CrossServerHouseAssignment.SECOND_HOUSE);
+        await TeamSteps.expectTeams(gameConfig, [], 'Server-1 drops the mover whose team arrival was refused and the team of one ends');
+        await expect(teamBox, 'The mover whose team arrival was refused is told it left the team').toHaveCount(0, {
+            timeout: TimeConstants.SERVER_RESPONSE
+        });
+    }
+
+    static async updateAfterBusyArrival(context, playersCount)
+    {
+        let {page, gameConfig} = context;
+        let secondServerConfig = await CrossServerHouseAssignment.assignHouseToSecondServer(context);
+        let [mover, owner, ...stayers] = await TeamSteps.enterPlayers(context, playersCount);
+        await TeamSteps.formTeam(gameConfig, owner, [mover, ...stayers]);
+        await LoginServerApi.setServerOverloaded(secondServerConfig, true);
+        await RoomObjectsApi.placePlayerOnChangePoint(page, gameConfig, Login.TOWN_ROOM_NAME, CrossServerHouseAssignment.SECOND_HOUSE);
+        await expect(page.locator(Selectors.reloadModal.message), 'Server-2 rejects the arrival as busy').toHaveText(
+            GameTranslations.game.errors.roomServerBusy,
+            {timeout: TimeConstants.ROOM_TRANSITION}
+        );
+        let ownerLife = (await GameplayE2eStateApi.fetchPlayer(gameConfig, Login.TOWN_ROOM_NAME, owner.playerName)).life;
+        await TeamSteps.lowerTownLife(gameConfig, owner, ownerLife - 1);
+        return {secondServerConfig, owner, stayers};
+    }
+
+    static async runDroppedMoverTeamOfOneTest(context)
+    {
+        let {owner} = await TestCrossServerAvailability.updateAfterBusyArrival(context, 2);
+        await TeamSteps.expectTeams(context.gameConfig, [], 'The update answer drops the mover server-2 never got and the team of one ends');
+        await expect(owner.page.locator('#box-'+TeamsConst.KEY+owner.playerId), 'The owner left alone is told the team ended')
+            .toHaveCount(0, {timeout: TimeConstants.SERVER_RESPONSE});
+    }
+
+    static async runStaleArrivalTeamTest(context)
+    {
+        let {secondServerConfig, owner, stayers} = await TestCrossServerAvailability.updateAfterBusyArrival(context, 3);
+        await TeamSteps.expectTeams(
+            context.gameConfig,
+            [[owner.playerId, TeamSteps.sortedIds([owner, ...stayers])]],
+            'Server-1 drops the mover server-2 rejected as busy'
+        );
+        await LoginServerApi.setServerOverloaded(secondServerConfig, false);
+        await TestCrossServerAvailability.disbandAndLoginOnSecondServer(
+            context,
+            secondServerConfig,
+            owner,
+            'The next login on server-2 never joins the stale copy of the disbanded team the refused arrival left there'
+        );
+    }
+
+    static async disbandAndLoginOnSecondServer(context, secondServerConfig, owner, message)
+    {
+        let {page, gameConfig, longRun} = context;
+        await RoomMessagesRecorder.sendMessage(owner.page, {act: TeamsConst.ACTIONS.TEAM_LEAVE});
+        await TeamSteps.expectTeams(gameConfig, [], 'The owner disbands its team on server-1');
+        await page.reload();
+        await Login.loginRootPlayer(page, gameConfig, longRun);
+        await Navigation.waitForRoom(page, CrossServerHouseAssignment.SECOND_HOUSE, TimeConstants.ROOM_TRANSITION);
+        await page.waitForTimeout(CrossServerHouseAssignment.QUIET_MS);
+        expect(
+            [
+                await page.locator('#box-'+TeamsConst.KEY+owner.playerId).count(),
+                Boolean((await TeamSteps.fetchState(secondServerConfig)).teams?.[owner.playerId])
+            ],
+            message
+        ).toEqual([0, false]);
+    }
+
+    static async runFailedAuthArrivalTest(context)
+    {
+        let {page, gameConfig, e2eGroup} = context;
+        let secondServerConfig = await CrossServerHouseAssignment.assignHouseToSecondServer(context);
+        let [mover, owner, ...stayers] = await TeamSteps.enterPlayers(context, 3);
+        await TeamSteps.formTeam(gameConfig, owner, [mover, ...stayers]);
+        let failure = await SecurityApi.request(secondServerConfig, 'POST', '/api/e2e/live-objects/entity-method-override', {
+            group: e2eGroup,
+            entityKey: 'users',
+            methodKey: 'loadOneByWithRelations',
+            failuresCount: 1,
+            rejects: true
+        });
+        expect(failure.methodKey, 'The next user load of server-2 fails: '+failure.error).toBe('loadOneByWithRelations');
+        await RoomObjectsApi.placePlayerOnChangePoint(page, gameConfig, Login.TOWN_ROOM_NAME, CrossServerHouseAssignment.SECOND_HOUSE);
+        await expect(page.locator(Selectors.reloadModal.container), 'Server-2 rejects the arriving join with an auth error')
+            .toBeVisible({timeout: TimeConstants.ROOM_TRANSITION});
+        await TestCrossServerAvailability.disbandAndLoginOnSecondServer(
+            context,
+            secondServerConfig,
+            owner,
+            'A login on server-2 before the arrival timer ends never joins the team disbanded after the failed arriving join'
+        );
+    }
+
     static async runGuestArrivalTest(context)
     {
         let {page, longRun} = context;
@@ -164,6 +283,21 @@ class TestCrossServerAvailability
             });
             test('an unreachable server-2 stays rejected while its status is cached and is entered once it expired', async ({ page, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerAvailability.runCachedUnreachableTest({page, gameConfig, e2eGroup, longRun});
+            });
+            test('a move rejected by an unreachable server-2 keeps the player that stays on server-1 in its team', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerAvailability.runRejectedMoveKeepsTeamTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('a mover whose team arrival server-2 refuses is told it left the team', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerAvailability.runRefusedTeamArrivalTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('a team arrival accepted for a move server-2 then rejects as busy never leaves a stale team for the next login there', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerAvailability.runStaleArrivalTeamTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('a team left with only its owner after the update answer drops the mover server-2 never got is ended', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerAvailability.runDroppedMoverTeamOfOneTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('a team disbanded after its mover join failed auth on server-2 is never joined by a login there', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerAvailability.runFailedAuthArrivalTest({page, secondPage, gameConfig, e2eGroup, longRun});
             });
             test('a guest crossing into a guest room of server-2 is accepted there with its generated password', async ({ page, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerAvailability.runGuestArrivalTest({page, gameConfig, e2eGroup, longRun});
