@@ -2,6 +2,11 @@
  *
  * Reldens - Test Double Login Sessions
  *
+ * Tests the double login sessions: the old lobby, scene and chat sessions closed and removed, an older session of a
+ * newer login ended as outdated, a login of the same user added meanwhile keeping only the newest login (ISSUE #529),
+ * a failed end of the old session rejecting the login with the join error (ISSUE #534), and the session ended message
+ * shown once on the old tab. The scene session end by session ID is tested in TestSceneSessionEnd.
+ *
  */
 
 const { BaseTest } = require('./base-test');
@@ -44,9 +49,9 @@ class TestDoubleLoginSessions extends BaseTest
             updateLastLogin: async () => true,
             isGuestUser: () => false,
             userDisconnection: {
-                disconnectUserFromEveryRoom: async (userModel, avoidGameRoom) => setup.otherRoomsDisconnections.push(
-                    [userModel.username, avoidGameRoom]
-                )
+                disconnectUserFromEveryRoom: async (userModel, avoidGameRoom, isServerChange, isOutdatedSession) => {
+                    return setup.otherRoomsDisconnections.push([userModel.username, avoidGameRoom, isOutdatedSession]);
+                }
             }
         });
         let newClient = ActiveSessionsBuilder.createClient(setup, 'new-game');
@@ -61,7 +66,7 @@ class TestDoubleLoginSessions extends BaseTest
             this.joinEveryRoom(setup, 'old');
             let newClient = this.prepareLobbyJoin(setup);
             await setup.gameRoom.onJoin(newClient, {}, this.userModel);
-            this.assert.deepStrictEqual(setup.otherRoomsDisconnections, [['root', true]]);
+            this.assert.deepStrictEqual(setup.otherRoomsDisconnections, [['root', true, false]]);
             this.assert.deepStrictEqual(setup.closedSessions, [['old-game', this.consentedCode]]);
             this.assert.strictEqual(
                 setup.gameRoom.activePlayerByUserName('root', ActiveSessionsBuilder.GAME_ROOM_ID, false).client,
@@ -73,6 +78,70 @@ class TestDoubleLoginSessions extends BaseTest
                 'new-game'
             ]);
             this.assert.strictEqual(setup.sentMessages[0][GameConst.ACTION_KEY], GameConst.START_GAME);
+        });
+    }
+
+    async testAnOlderSessionOfANewerLoginEndsAsOutdated()
+    {
+        await this.test('a join with a higher stored login count than the session kept here ends it as outdated, an equal count ends it saving (ISSUE #518)', async () => {
+            let outdatedFlags = [];
+            for(let joiningLoginCount of [4, 3]){
+                let setup = ActiveSessionsBuilder.createSetup();
+                let oldUserModel = Object.assign({}, this.userModel, {login_count: 3});
+                ActiveSessionsBuilder.joinRoom(setup, setup.sceneRoom, 'old-scene', oldUserModel);
+                ActiveSessionsBuilder.joinRoom(setup, setup.gameRoom, 'old-game', oldUserModel);
+                let newClient = this.prepareLobbyJoin(setup);
+                await setup.gameRoom.onJoin(newClient, {}, Object.assign({}, this.userModel, {login_count: joiningLoginCount}));
+                outdatedFlags.push(setup.otherRoomsDisconnections);
+            }
+            this.assert.deepStrictEqual(outdatedFlags, [[['root', true, true]], [['root', true, false]]]);
+        });
+    }
+
+    async testALoginOfTheSameUserJoinedMeanwhileKeepsOnlyTheNewest()
+    {
+        await this.test('a login of the same user added while the join waits for its count update keeps only the newest login (ISSUE #529)', async () => {
+            let results = [];
+            for(let meanwhileLoginCount of [6, 4]){
+                let setup = ActiveSessionsBuilder.createSetup();
+                let newClient = this.prepareLobbyJoin(setup);
+                let joiningUser = Object.assign({}, this.userModel, {login_count: 4});
+                setup.gameRoom.loginManager.updateLastLogin = async (userModel) => {
+                    ActiveSessionsBuilder.joinRoom(setup, setup.gameRoom, 'meanwhile-game', Object.assign({}, this.userModel, {login_count: meanwhileLoginCount}));
+                    userModel.login_count = 5;
+                    return true;
+                };
+                let joinError = '';
+                try {
+                    await setup.gameRoom.onJoin(newClient, {}, joiningUser);
+                } catch (error) {
+                    joinError = error.message;
+                }
+                results.push([joinError, setup.otherRoomsDisconnections, ActiveSessionsBuilder.fetchUserSessions(setup, 1)]);
+            }
+            this.assert.deepStrictEqual(results, [
+                [GameConst.JOIN_GAME_ERROR_MESSAGE, [], ['meanwhile-game']],
+                ['', [['root', true, true]], ['new-game']]
+            ]);
+        });
+    }
+
+    async testAFailedEndOfTheOldSessionRejectsTheLoginWithoutItsError()
+    {
+        await this.test('a login whose old session end throws or answers false is rejected with the join error and keeps the old session (ISSUE #534)', async () => {
+            let results = [];
+            for(let endResult of ['throw', false]){
+                let setup = ActiveSessionsBuilder.createSetup();
+                this.joinEveryRoom(setup, 'old');
+                let newClient = this.prepareLobbyJoin(setup);
+                setup.gameRoom.loginManager.userDisconnection.disconnectUserFromEveryRoom = async () => {
+                    return 'throw' === endResult ? Promise.reject(new Error('Internal storage error.')) : endResult;
+                };
+                await this.assert.rejects(setup.gameRoom.onJoin(newClient, {}, this.userModel), {message: GameConst.JOIN_GAME_ERROR_MESSAGE});
+                results.push([setup.closedSessions, ActiveSessionsBuilder.fetchUserSessions(setup, 1)]);
+            }
+            let keptSessions = [[], ['old-scene', 'old-chat', 'old-game']];
+            this.assert.deepStrictEqual(results, [keptSessions, keptSessions]);
         });
     }
 
@@ -118,57 +187,6 @@ class TestDoubleLoginSessions extends BaseTest
             await setup.gameRoom.onLeave(setup.gameRoom.activePlayerBySessionId('tab-game', 'game-room', false).client);
             await setup.chatRoom.onLeave(setup.chatRoom.activePlayerBySessionId('tab-chat', 'chat-room').client, true);
             this.assert.deepStrictEqual(ActiveSessionsBuilder.fetchUserSessions(setup, 1), []);
-        });
-    }
-
-    prepareSceneDisconnection(setup, savedState)
-    {
-        setup.removedPlayers = [];
-        setup.sceneRoom.events = {emit: async () => true};
-        setup.sceneRoom.playerBySessionIdFromState = (sessionId) => 'old-scene' === sessionId ? {sessionId} : null;
-        setup.sceneRoom.savePlayedTime = async () => true;
-        setup.sceneRoom.savePlayerStats = async () => true;
-        setup.sceneRoom.movementInterval = {};
-        setup.sceneRoom.savePlayerState = async () => savedState;
-        setup.sceneRoom.removePlayer = async (sessionId) => setup.removedPlayers.push(sessionId);
-        return ActiveSessionsBuilder.joinRoom(setup, setup.sceneRoom, 'old-scene', this.userModel);
-    }
-
-    async testTheEndedSceneSessionIsRemovedFromTheActivePlayers()
-    {
-        await this.test('the ended scene session is removed with its player and kept when the save fails', async () => {
-            for(let savedState of [true, false]){
-                let setup = ActiveSessionsBuilder.createSetup();
-                let oldSceneClient = this.prepareSceneDisconnection(setup, savedState);
-                this.assert.strictEqual(
-                    await setup.sceneRoom.disconnectBySessionId('old-scene', oldSceneClient, this.userModel),
-                    true
-                );
-                this.assert.deepStrictEqual(setup.removedPlayers, savedState ? ['old-scene'] : []);
-                this.assert.deepStrictEqual(
-                    ActiveSessionsBuilder.fetchUserSessions(setup, 1),
-                    savedState ? [] : ['old-scene']
-                );
-                this.assert.deepStrictEqual(setup.closedSessions, []);
-            }
-        });
-    }
-
-    async testAMissingScenePlayerIsNotDisconnected()
-    {
-        await this.test('a scene session without player in the room is not disconnected nor removed', async () => {
-            let setup = ActiveSessionsBuilder.createSetup();
-            this.prepareSceneDisconnection(setup, true);
-            let otherClient = ActiveSessionsBuilder.joinRoom(setup, setup.sceneRoom, 'other-scene', this.userModel);
-            this.assert.strictEqual(
-                await setup.sceneRoom.disconnectBySessionId('other-scene', otherClient, this.userModel),
-                false
-            );
-            this.assert.deepStrictEqual(setup.removedPlayers, []);
-            this.assert.deepStrictEqual(
-                ActiveSessionsBuilder.fetchUserSessions(setup, 1),
-                ['old-scene', 'other-scene']
-            );
         });
     }
 

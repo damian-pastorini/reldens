@@ -51,6 +51,8 @@ class GameplayPlayerBuilder
     {
         let playerSchema = {
             player_id: sc.get(props, 'playerId', 7),
+            userId: sc.get(props, 'userId', '1'),
+            loginCount: sc.get(props, 'loginCount', 3),
             sessionId: sc.get(props, 'sessionId', 'session-7'),
             avatarKey: sc.get(props, 'avatarKey', 'journeyman'),
             stats: sc.get(props, 'stats', {hp: 50}),

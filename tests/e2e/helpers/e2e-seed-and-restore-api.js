@@ -113,6 +113,31 @@ class E2eSeedAndRestoreApi
         })].shift();
     }
 
+    static async fetchPlayerData(gameConfig, playerName)
+    {
+        let playerId = await E2eSeedAndRestoreApi.fetchRowId(gameConfig, 'players', {name: playerName});
+        let {room_id, x, y} = await E2eSeedAndRestoreApi.fetchPlayerState(gameConfig, playerName);
+        let stats = {};
+        for(let statRow of await E2eSeedAndRestoreApi.loadRows(gameConfig, 'playersStats', {player_id: playerId})){
+            stats[statRow.stat_id] = Number(statRow.value);
+        }
+        return {playerId, state: {room_id, x, y}, stats};
+    }
+
+    static async updatePlayerStats(gameConfig, group, playerName, valueOfStatRow)
+    {
+        let playerId = await E2eSeedAndRestoreApi.fetchRowId(gameConfig, 'players', {name: playerName});
+        for(let statRow of await E2eSeedAndRestoreApi.loadRows(gameConfig, 'playersStats', {player_id: playerId})){
+            await E2eSeedAndRestoreApi.updateWithPreserve(
+                gameConfig,
+                group,
+                'playersStats',
+                {player_id: playerId, stat_id: Number(statRow.stat_id)},
+                {value: valueOfStatRow(statRow)}
+            );
+        }
+    }
+
     static async fetchInventoryQuantity(gameConfig, playerName, itemKey)
     {
         return (await E2eSeedAndRestoreApi.loadInventoryRows(gameConfig, playerName, itemKey)).reduce(

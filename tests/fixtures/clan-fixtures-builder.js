@@ -2,12 +2,21 @@
  *
  * Reldens - ClanFixturesBuilder
  *
+ * Builds the teams and clans of the teams tests. A synced team or clan gets the real cross server state sync of this
+ * server with no other servers, whose sends are recorded as [action, target id, payload] instead of sent; a team on
+ * three servers has its owner here and a member on each of the two other servers, with the real sync of this server.
+ *
  */
 
 const { Clan } = require('../../lib/teams/server/clan');
+const { Team } = require('../../lib/teams/server/team');
 const { ClanFactory } = require('../../lib/teams/server/clan-factory');
+const { ClanCrossServerStateSync } = require('../../lib/teams/server/clan-cross-server-state-sync');
+const { TeamCrossServerStateSync } = require('../../lib/teams/server/team-cross-server-state-sync');
 const { TeamsPlugin } = require('../../lib/teams/server/plugin');
+const { TeamsConst } = require('../../lib/teams/constants');
 const { ChatConst } = require('../../lib/chat/constants');
+const { ServerMessengerPropsBuilder } = require('./server-messenger-props-builder');
 const { sc } = require('@reldens/utils');
 
 class ClanFixturesBuilder
@@ -40,7 +49,7 @@ class ClanFixturesBuilder
 
     static createClan()
     {
-        return new Clan({
+        return this.createSyncedClan({
             id: 10,
             owner: {player_id: '1', playerName: 'ImRoot'},
             members: {1: {player_id: 1}, 2: {player_id: 2}},
@@ -83,6 +92,80 @@ class ClanFixturesBuilder
             delete: async (filters) => deletedRows.push({entityKey, filters}),
             deleteById: async (id) => deletedRows.push({entityKey, id})
         };
+    }
+
+    /**
+     * @param {Object} SyncClass
+     * @param {string} routePath
+     * @param {Array<Array<string>>} sentSyncs
+     * @returns {Object}
+     */
+    static createServersSync(SyncClass, routePath, sentSyncs)
+    {
+        let serversSync = new SyncClass(Object.assign(
+            ServerMessengerPropsBuilder.create('http://self:8080', {}, 'test-secret', routePath),
+            {teamsPlugin: {teams: {}, clans: {}, teamChangingRoomPlayers: {}}, sharedProperties: {}}
+        ));
+        serversSync.sendToServers = async (serversUrls, action, targetId, payload) => {
+            sentSyncs.push([action, String(targetId), payload]);
+        };
+        return serversSync;
+    }
+
+    /**
+     * @param {Object<string, string>} serversUrls
+     * @param {Array<Array<string>>} ownerMessages
+     * @returns {Team}
+     */
+    static createTeamOnThreeServers(serversUrls, ownerMessages)
+    {
+        let teams = {};
+        let serversSync = new TeamCrossServerStateSync(Object.assign(
+            ServerMessengerPropsBuilder.create(
+                serversUrls.self,
+                {town: serversUrls.self, house: serversUrls.b, forest: serversUrls.c},
+                'test-secret',
+                TeamsConst.SYNC.TEAMS_ROUTE
+            ),
+            {teamsPlugin: {teams, teamChangingRoomPlayers: {}, events: {emit: async () => true}}, sharedProperties: {}}
+        ));
+        teams[1] = new Team({
+            owner: {player_id: 1, playerName: 'player1', sessionId: 's1', loginCount: 5},
+            ownerClient: {send: (type, message) => ownerMessages.push(Object.keys(message.players))},
+            remotePlayers: {
+                2: {serverUrl: serversUrls.b, loginCount: 5, data: {name: 'player2', player_id: 2, sessionId: 's2'}},
+                3: {serverUrl: serversUrls.c, loginCount: 5, data: {name: 'player3', player_id: 3, sessionId: 's3'}}
+            },
+            sharedProperties: {},
+            serversSync
+        });
+        return teams[1];
+    }
+
+    /**
+     * @param {Object} clanProps
+     * @param {Array<Array<string>>} [sentSyncs]
+     * @returns {Clan}
+     */
+    static createSyncedClan(clanProps, sentSyncs = [])
+    {
+        return new Clan(Object.assign(
+            {serversSync: this.createServersSync(ClanCrossServerStateSync, TeamsConst.SYNC.CLANS_ROUTE, sentSyncs)},
+            clanProps
+        ));
+    }
+
+    /**
+     * @param {Object} teamProps
+     * @param {Array<Array<string>>} [sentSyncs]
+     * @returns {Team}
+     */
+    static createSyncedTeam(teamProps, sentSyncs = [])
+    {
+        return new Team(Object.assign(
+            {serversSync: this.createServersSync(TeamCrossServerStateSync, TeamsConst.SYNC.TEAMS_ROUTE, sentSyncs)},
+            teamProps
+        ));
     }
 
     static createTeamsPlugin(teamsPluginData)

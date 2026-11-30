@@ -97,7 +97,9 @@ class SceneChangeRoomBuilder
                 }
             }
         };
+        setup.emittedEvents = [];
         room.events = {
+            emit: async (eventName, eventData) => setup.emittedEvents.push([eventName, eventData, setup.broadcasts.length]),
             emitSync: (eventName, eventData) => {
                 if(sc.get(options, 'skipSave', false)){
                     eventData.updateReady.continueUpdate = false;

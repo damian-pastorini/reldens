@@ -11,7 +11,14 @@
  * team messages a client sends
  * (the player ids as strings like the target and request boxes send them, the accept value "1" and the decline value
  * "2"), a team formed by an invite and its accept; the team messages a
- * client received; and the live teams and pending invites of the server (TeamsProbe).
+ * client received; and the live teams and pending invites of the server (TeamsProbe); the TeamsProbe fake servers B and
+ * C set up with one remote member each in a team or a clan, the answer mode of one of them, its member renamed, the
+ * release of its held update answers (all, the oldest or the newest one, as answers or failures), its own signed
+ * update, leave or clan members change sent to this server, a team player moved to it, the wait for its held answers count, the wait for the name
+ * of the member of C and their state (the requests they got, the unanswered servers, remote members, their names and
+ * the outdated update ids of the group); two updates held by C with its member renamed between them, the late
+ * answer of the first one checked against the newer data of the second one; and a town player life lowered so its
+ * group update is queued.
  *
  */
 
@@ -21,9 +28,8 @@ const { ChatSteps } = require('./chat-steps');
 const { RoomMessagesRecorder } = require('./room-messages-recorder');
 const { E2eSeedAndRestoreApi } = require('./e2e-seed-and-restore-api');
 const { SecurityApi } = require('./security-api');
-const { RoomObjectsApi } = require('./room-objects-api');
 const { GameplayE2eStateApi } = require('./gameplay-e2e-state-api');
-const { Navigation } = require('./navigation');
+const { RoomObjectsApi } = require('./room-objects-api');
 const { TimeConstants } = require('./time-constants');
 const { TeamsConst } = require('../../../lib/teams/constants');
 const { GameConst } = require('../../../lib/game/constants');
@@ -34,6 +40,11 @@ class TeamSteps
     static ACCEPT = '1';
     static DECLINE = '2';
     static USER_SUFFIXES = ['', '2', '3'];
+    static SETTLE_MS = 1500;
+    static FAKE_MEMBERS = [
+        {key: 'b', playerId: 900001, playerName: 'E2E Remote B'},
+        {key: 'c', playerId: 900002, playerName: 'E2E Remote C'}
+    ];
     static waitForScenePreloader = (page, roomName) => page.waitForFunction(
         (preloaderName) => Boolean(window.reldens.gameEngine.scene.getScene(preloaderName)?.sys.isActive()),
         GameConst.SCENE_PRELOADER+roomName,
@@ -68,10 +79,7 @@ class TeamSteps
 
     static async changeScene(context, player, roomName = Login.TOWN_ROOM_NAME, nextRoomName = Login.FOREST_ROOM_NAME)
     {
-        let placed = await RoomObjectsApi.placePlayerOnChangePoint(player.page, context.gameConfig, roomName, nextRoomName);
-        expect(placed.position, player.playerName+' is placed on the change point to '+nextRoomName+': '+placed.error)
-            .toBeTruthy();
-        await Navigation.waitForRoom(player.page, nextRoomName, TimeConstants.ROOM_TRANSITION);
+        await Login.moveThroughChangePoint(player.page, context.gameConfig, roomName, nextRoomName, player.playerName);
         await TeamSteps.waitForScenePreloader(player.page, nextRoomName);
         await RoomMessagesRecorder.start(player.page);
         await ChatSteps.recordChat(player.page);
@@ -161,6 +169,129 @@ class TeamSteps
             ),
             {message, timeout: TimeConstants.SERVER_RESPONSE}
         ).toBe(true);
+    }
+
+    static async setupFakeServers(context, kind, groupId)
+    {
+        let setup = await SecurityApi.request(context.gameConfig, 'POST', '/api/e2e/teams/fake-servers', {
+            group: context.e2eGroup,
+            kind,
+            groupId,
+            servers: TeamSteps.FAKE_MEMBERS
+        });
+        expect(setup.serversUrls, 'The '+kind+' group has one remote member on each fake server: '+setup.error).toHaveLength(2);
+        return setup.serversUrls;
+    }
+
+    static async refuseNextArrival(serverConfig, group)
+    {
+        let failure = await SecurityApi.request(serverConfig, 'POST', '/api/e2e/teams/sync-method-failure', {
+            group,
+            methodKey: 'receiveArrival',
+            failuresCount: 1
+        });
+        expect(failure.methodKey, 'The server refuses the next team arrival: '+failure.error).toBe('receiveArrival');
+    }
+
+    static async setFakeServerMode(gameConfig, key, mode)
+    {
+        let changed = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/mode', {key, mode});
+        expect(changed.mode, 'The fake server '+key+' answers in the '+mode+' mode: '+changed.error).toBe(mode);
+    }
+
+    static async releaseFakeServer(gameConfig, key, pick = 'all', isFailure = false)
+    {
+        let released = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/release', {
+            key,
+            pick,
+            isFailure
+        });
+        expect(released.released, 'The held update answers of '+key+' are released: '+released.error).toBeGreaterThan(0);
+    }
+
+    static async sendAsFakeServer(gameConfig, key, action, groupId, leave = {}, isUnknownSender = false)
+    {
+        let sent = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/send', {
+            key,
+            action,
+            groupId,
+            leave,
+            isUnknownSender
+        });
+        expect(sent.sent, 'The fake server '+key+' sends its '+action+' to this server: '+sent.error).toBe(true);
+    }
+
+    static async moveToServer(gameConfig, target, teamId, player)
+    {
+        let moved = await SecurityApi.request(
+            gameConfig,
+            'POST',
+            '/api/e2e/teams/move-member',
+            Object.assign({groupId: teamId, playerId: player.playerId}, target)
+        );
+        expect(moved.moved, player.playerName+' moves to '+(target.key || target.serverUrl)+': '+moved.error).toBe(true);
+    }
+
+    static async holdTwoUpdates(gameConfig, owner, ownerLife, groupId)
+    {
+        let newerName = TeamSteps.FAKE_MEMBERS[1].playerName+' Newer';
+        await TeamSteps.setFakeServerMode(gameConfig, 'c', 'hold');
+        await TeamSteps.lowerTownLife(gameConfig, owner, ownerLife - 1);
+        await TeamSteps.expectHeldAnswers(gameConfig, groupId, 'c', 1, 'The first update waits for the held answer of C');
+        await TeamSteps.renameFakeServerMember(gameConfig, 'c', newerName);
+        await TeamSteps.lowerTownLife(gameConfig, owner, ownerLife - 2);
+        await TeamSteps.expectHeldAnswers(gameConfig, groupId, 'c', 2, 'The second update is sent while the first one waits for C');
+        return newerName;
+    }
+
+    static async expectRemoteName(gameConfig, groupId, name, message)
+    {
+        await expect.poll(
+            async () => (await TeamSteps.fetchFakeServersState(gameConfig, groupId)).remoteNames[TeamSteps.FAKE_MEMBERS[1].playerId],
+            {message, timeout: TimeConstants.SERVER_RESPONSE}
+        ).toBe(name);
+    }
+
+    static async expectNewerAnswerKept(gameConfig, owner, ownerLife, groupId)
+    {
+        let newerName = await TeamSteps.holdTwoUpdates(gameConfig, owner, ownerLife, groupId);
+        await TeamSteps.releaseFakeServer(gameConfig, 'c', 'newest');
+        await TeamSteps.expectRemoteName(gameConfig, groupId, newerName, 'The answer of the second update gives the newer member data');
+        await TeamSteps.releaseFakeServer(gameConfig, 'c');
+        await owner.page.waitForTimeout(TeamSteps.SETTLE_MS);
+        expect(
+            (await TeamSteps.fetchFakeServersState(gameConfig, groupId)).remoteNames[TeamSteps.FAKE_MEMBERS[1].playerId],
+            'The late answer of the first update does not replace the newer member data the second update got from C'
+        ).toBe(newerName);
+    }
+
+    static async renameFakeServerMember(gameConfig, key, name)
+    {
+        let renamed = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/member-name', {key, name});
+        expect(renamed.name, 'The member of the fake server '+key+' is renamed: '+renamed.error).toBe(name);
+    }
+
+    static async fetchFakeServersState(gameConfig, groupId)
+    {
+        return await SecurityApi.request(
+            gameConfig,
+            'GET',
+            '/api/e2e/teams/fake-servers/state?teamId='+encodeURIComponent(String(groupId))
+        );
+    }
+
+    static async expectHeldAnswers(gameConfig, groupId, key, heldCount, message)
+    {
+        await expect.poll(
+            async () => (await TeamSteps.fetchFakeServersState(gameConfig, groupId)).servers[key].held,
+            {message, timeout: TimeConstants.SERVER_RESPONSE}
+        ).toBe(heldCount);
+    }
+
+    static async lowerTownLife(gameConfig, player, life)
+    {
+        let lowered = await RoomObjectsApi.setPlayerAffectedProperty(gameConfig, Login.TOWN_ROOM_NAME, player.playerName, life);
+        expect(lowered.value, 'The life of '+player.playerName+' is lowered, so its group update is queued').toBe(life);
     }
 
     static async expectMemberBox(member, owner)
