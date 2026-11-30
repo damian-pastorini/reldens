@@ -199,7 +199,7 @@ class TestTeamSceneChange extends BaseTest
     async receiveLeaveOnALocalMemberTeam(serversUrls, leavePayload)
     {
         let team = ClanFixturesBuilder.createTeamOnThreeServers(serversUrls, []);
-        team.join({player_id: 4, playerName: 'player4', sessionId: 's4'}, {send: () => true});
+        team.join({player_id: 4, playerName: 'player4', sessionId: 's4-new-scene', loginCount: 5}, {send: () => true});
         return [
             await team.serversSync.receiveLeave(1, leavePayload),
             Object.keys(team.players),
@@ -210,16 +210,17 @@ class TestTeamSceneChange extends BaseTest
 
     async testALeaveOfAnotherSessionOfAPlayerPlayingHereIsIgnored()
     {
-        await this.test('a team leave or disband of another session than the one known here is ignored, the known or an unknown session applies (ISSUE #515)', async () => {
+        await this.test('a team leave or disband of an older login than the one known here is ignored, the same login after a scene change, a newer or an unknown one applies (ISSUES #515 and #539)', async () => {
             let serversUrls = {self: 'http://self:8080', b: 'http://server-b:8080', c: 'http://server-c:8080'};
             let results = [];
             for(let leavePayload of [
-                {playerId: '4', sessionId: 's4-old'},
-                {playerId: '4', sessionId: 's4'},
-                {playerId: '2', sessionId: 's2-old'},
-                {playerId: '2', sessionId: ''},
-                {playerId: '', sessionId: 's1-old'},
-                {playerId: '', sessionId: 's1'}
+                {playerId: '4', loginCount: 4},
+                {playerId: '4', loginCount: 5},
+                {playerId: '2', loginCount: 4},
+                {playerId: '2', loginCount: 0},
+                {playerId: '2', loginCount: 6},
+                {playerId: '', loginCount: 4},
+                {playerId: '', loginCount: 5}
             ]){
                 results.push(await this.receiveLeaveOnALocalMemberTeam(serversUrls, leavePayload));
             }
@@ -227,6 +228,7 @@ class TestTeamSceneChange extends BaseTest
                 [true, ['1', '4'], ['2', '3'], true],
                 [true, ['1'], ['2', '3'], true],
                 [true, ['1', '4'], ['2', '3'], true],
+                [true, ['1', '4'], ['3'], true],
                 [true, ['1', '4'], ['3'], true],
                 [true, ['1', '4'], ['2', '3'], true],
                 [true, [], ['2', '3'], false]
