@@ -11,7 +11,9 @@
  * global message is sent with no modal and reaches the server-1 player; a global message of the
  * server-2 player reaches the moved player; private messages between the moved player and the server-2 player, both
  * on server-2, are delivered both ways; private messages between the moved player and the server-1 player are
- * delivered both ways; and with the origin server-1 down (the moved player keeps no open server-1 room, and server-1
+ * delivered both ways, each one stored once in the shared database with its sender and its recipient player ids, also
+ * the ones relayed to the other server (PR #401 review comment 4696901205, the shared database the relay expects);
+ * and with the origin server-1 down (the moved player keeps no open server-1 room, and server-1
  * refuses every signed request of server-2 with another signed tokens secret, since a run can not stop server-1) the
  * room, global and private messages of the moved player reach the server-2 player with no connection lost modal.
  *
@@ -23,6 +25,7 @@ const { ChatSteps } = require('./helpers/chat-steps');
 const { ChangePointsSteps } = require('./helpers/change-points-steps');
 const { E2eServerInstances } = require('./helpers/e2e-server-instances');
 const { LoginServerApi } = require('./helpers/login-server-api');
+const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { Navigation } = require('./helpers/navigation');
 const { Login } = require('./helpers/login');
 const { TimeConstants } = require('./helpers/time-constants');
@@ -139,17 +142,30 @@ class TestCrossServerChat
         );
     }
 
+    static async expectStoredPrivate(gameConfig, text, senderName, recipientName)
+    {
+        let senderId = await E2eSeedAndRestoreApi.fetchRowId(gameConfig, 'players', {name: senderName});
+        let recipientId = await E2eSeedAndRestoreApi.fetchRowId(gameConfig, 'players', {name: recipientName});
+        await expect.poll(
+            async () => (await E2eSeedAndRestoreApi.loadRows(gameConfig, 'chat', {player_id: senderId, private_player_id: recipientId}))
+                .filter((chatRow) => text === String(chatRow.message).trim()).length,
+            {message: 'The private message is stored once from '+senderName+' to '+recipientName, timeout: TimeConstants.SERVER_RESPONSE}
+        ).toBe(1);
+    }
+
     static async runPrivatePairTest(context, otherPageKey, otherPlayerName)
     {
+        let moverName = context.gameConfig.e2ePlayerName;
         let chatPages = await TestCrossServerChat.enterChatPlayers(context);
         let toMoverText = 'e2e-to-moved-'+Date.now();
-        await TestCrossServerChat.sendPrivate(chatPages[otherPageKey], context.gameConfig.e2ePlayerName, toMoverText);
+        await TestCrossServerChat.sendPrivate(chatPages[otherPageKey], moverName, toMoverText);
         await TestCrossServerChat.expectReceived(
             chatPages.mover,
             ChatConst.TYPES.PRIVATE,
             toMoverText,
             'The player that moved to server-2 gets the private message of '+otherPlayerName
         );
+        await TestCrossServerChat.expectStoredPrivate(context.gameConfig, toMoverText, otherPlayerName, moverName);
         let answerText = 'e2e-from-moved-'+Date.now();
         await TestCrossServerChat.sendPrivate(chatPages.mover, otherPlayerName, answerText);
         await TestCrossServerChat.expectReceived(
@@ -158,6 +174,7 @@ class TestCrossServerChat
             answerText,
             otherPlayerName+' gets the private answer of the player that moved to server-2'
         );
+        await TestCrossServerChat.expectStoredPrivate(context.gameConfig, answerText, moverName, otherPlayerName);
     }
 
     static async runOriginServerDownTest(context)
