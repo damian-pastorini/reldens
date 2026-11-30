@@ -265,7 +265,7 @@ class TestTeamUpdateMultiServerAnswers
         let remoteIds = [team.member.playerId, ...TeamSteps.FAKE_MEMBERS.map(fakeMember => fakeMember.playerId)].sort(
             (idA, idB) => idA - idB
         );
-        await TeamSteps.moveToFakeServer(gameConfig, 'c', team.teamId, team.member);
+        await TeamSteps.moveToServer(gameConfig, {key: 'c'}, team.teamId, team.member);
         await expect.poll(
             async () => (await TeamSteps.fetchFakeServersState(gameConfig, team.teamId)).team.remotePlayersIds,
             {message: 'The member that moved to C is a remote member on C', timeout: TimeConstants.SERVER_RESPONSE}
