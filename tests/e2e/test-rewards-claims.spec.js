@@ -13,7 +13,9 @@
  * with no accepted reward; a reward with no items is completed with nothing given; a reward with a non stackable item
  * quantity above 1 is completed and gives every unit (ISSUE #150); a claim that fails on one item keeps the given items and a retry does not give
  * them again; a stored partly given item (the units kept from a failed give) gets only its missing units on the next
- * claim, which completes the reward; and a claim sent right before the page reloads is stored and shown claimed on the
+ * claim, which completes the reward, and a claim whose second unit fails while the added unit can not be removed
+ * stores only that kept unit as given, is not accepted and its retry gives only the missing units (PR #401 review
+ * comment 4691537188); and a claim sent right before the page reloads is stored and shown claimed on the
  * next login.
  *
  */
@@ -23,6 +25,8 @@ const { RewardsSteps } = require('./helpers/rewards-steps');
 const { TradeSteps } = require('./helpers/trade-steps');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
+const { TimingObjectSession } = require('./helpers/timing-object-session');
+const { ParallelSpecGroups } = require('./helpers/parallel-spec-groups');
 const { Login } = require('./helpers/login');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
@@ -239,6 +243,30 @@ class TestRewardsClaims
         ).toBe(expectedBranches);
     }
 
+    static async runFailedUnitClaimTest(context)
+    {
+        let {gameConfig, e2eGroup} = context;
+        let dailyReward = await RewardsSteps.fetchRewardEvent(gameConfig, RewardsSteps.DAILY_LOGIN);
+        let rewardQuantity = TestRewardsClaims.PART_GIVEN_REWARD_QUANTITY;
+        await RewardsSteps.changeRewardEvent(context, dailyReward.id, {}, {items: {[TestRewardsClaims.BRANCH]: rewardQuantity}});
+        let {players: [player]} = await TestRewardsClaims.enter(context);
+        let branches = await TradeSteps.fetchQuantity(context, player, TestRewardsClaims.BRANCH);
+        let startRoomName = ParallelSpecGroups.fetchGroup(e2eGroup).startRoomName;
+        await TimingObjectSession.overrideInventoryMethod(gameConfig, e2eGroup, 'addItem', {passesCount: 1, failuresCount: 1}, startRoomName);
+        await TimingObjectSession.overrideInventoryMethod(gameConfig, e2eGroup, 'removeItem', {failuresCount: 1}, startRoomName);
+        await RewardsSteps.claim(player, [dailyReward.id]);
+        await RewardsSteps.expectStoredState(gameConfig, player.playerId, dailyReward.id, {
+            complete: false,
+            givenItems: {[TestRewardsClaims.BRANCH]: TestRewardsClaims.KEPT_BRANCHES_QUANTITY}
+        }, 'Only the unit that could not be removed is stored as given and the reward stays claimable');
+        await TestRewardsClaims.expectNoAccepted(player, 'The claim with a failed unit is not accepted');
+        expect(await TradeSteps.fetchQuantity(context, player, TestRewardsClaims.BRANCH), 'The kept unit stays in the inventory')
+            .toBe(branches + TestRewardsClaims.KEPT_BRANCHES_QUANTITY);
+        await RewardsSteps.claim(player, [dailyReward.id]);
+        await RewardsSteps.expectStoredState(gameConfig, player.playerId, dailyReward.id, {complete: true}, 'The retry completes it');
+        await TradeSteps.expectQuantity(context, player, TestRewardsClaims.BRANCH, branches + rewardQuantity, 'The retry gives only the missing units');
+    }
+
     static async runClaimBeforeReloadTest(context)
     {
         let {players: [player], dailyReward, dailyCoins} = await TestRewardsClaims.enter(context);
@@ -288,6 +316,9 @@ class TestRewardsClaims
             });
             test('a partly given item gives only its missing units on the next claim', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestRewardsClaims.runStoredPartQuantityTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
+            });
+            test('a claim whose failed unit leaves an added unit stores only that unit and the retry gives the missing ones', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
+                await TestRewardsClaims.runFailedUnitClaimTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
             });
             test('claim before a reload is stored and shown claimed', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestRewardsClaims.runClaimBeforeReloadTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
