@@ -7,7 +7,8 @@
  * previous record, the recorded session of a dead player leaving the game keeps its death with its offline timer (an
  * alive player or a player with life drops it, a death never recorded or the leave of an older session keeps nothing,
  * the disabled auto revive keeps it without timer, the leave of an outdated session drops it), once its game over time passes the auto revive stores the base life
- * and the town state when there is one, and a storage error drops the death answering false. Once the client of a dead player
+ * and the town state when there is one (nothing once the stored login count is higher than the one of the dead
+ * session, a newer login of the account), and a storage error drops the death answering false. Once the client of a dead player
  * tells it joined the scene it gets the game over and the revive message again (the ones sent while it was joining are
  * never shown), another message or an alive player gets nothing. The joins are tested in TestPlayerDeathOfflineJoins.
  *
@@ -51,7 +52,9 @@ class TestPlayerDeathOffline extends BaseTest
                 reviveAt: reviveAt + 1000,
                 baseValue: 100,
                 townState: setup.room.loginManager.playerRoomState.getStateObjectFromRoom(setup.relocator.townRoom),
-                timer: false
+                timer: false,
+                userId: setup.playerSchema.userId,
+                loginCount: setup.playerSchema.loginCount
             });
             let noTeleportSetup = await this.deathBuilder.createOfflineDeathsSetup(this.teleportDisabled);
             noTeleportSetup.offlineDeaths.recordDeath({room: noTeleportSetup.room, targetSchema: noTeleportSetup.playerSchema});
@@ -115,6 +118,18 @@ class TestPlayerDeathOffline extends BaseTest
             setup.offlineDeaths.recordDeath({room: setup.room, targetSchema: setup.playerSchema});
             setup.offlineDeaths.keepDeath({room: setup.room, playerSchema: setup.playerSchema, isOutdatedSession: true});
             await waitMs(this.offlineReviveMs * 10);
+            await setup.offlineDeaths.resolveDeath(playerId);
+            this.assert.deepStrictEqual([setup.offlineDeaths.deathsByPlayerId, setup.storedUpdates], [{}, []]);
+        });
+    }
+
+    async testTheOfflineReviveStoresNothingAfterANewerLogin()
+    {
+        await this.test('the offline revive stores nothing once the user logged in again, on this or another server', async () => {
+            let setup = await this.deathBuilder.createOfflineDeathsSetup();
+            let playerId = setup.playerSchema.player_id;
+            this.deathBuilder.keepOfflineDeathWithoutTimer(setup);
+            setup.storedUser = {login_count: setup.playerSchema.loginCount + 1};
             await setup.offlineDeaths.resolveDeath(playerId);
             this.assert.deepStrictEqual([setup.offlineDeaths.deathsByPlayerId, setup.storedUpdates], [{}, []]);
         });
