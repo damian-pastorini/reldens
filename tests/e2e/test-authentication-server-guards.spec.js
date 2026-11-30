@@ -2,7 +2,8 @@
  *
  * Reldens - Test Authentication Server Guards
  *
- * Tests the login guards that depend on the server state: the signed disconnect route with bad, expired, server status,
+ * Tests the login guards that depend on the server state: the signed disconnect route (valid tokens signed with the
+ * sender lifetime) with bad, expired, outliving the max lifetime (ISSUE #538), server status,
  * used and valid tokens, the other servers of a multi-server setup unavailable (a down server lets the login
  * continue), answering an error (with two other
  * servers, the first one answering an error refuses the login and the second one is still asked) or switched off
@@ -35,7 +36,7 @@ class TestAuthenticationServerGuards
     static UNAVAILABLE_SERVER_URL = 'http://127.0.0.1:9';
     static OTHER_ORIGIN = 'https://e2e-other-origin.test';
     static SESSION_ENDED_MESSAGE = 'Your session ended, please login again.';
-    static TOKEN_LIFETIME_MS = 60000;
+    static TOKEN_LIFETIME_MS = GameConst.SIGNED_TOKENS.SERVERS_SYNC_EXPIRATION;
     static TERMS_PATH = GameConst.ROUTE_PATHS.TERMS_AND_CONDITIONS;
 
     static async postDisconnect(page, requestBody)
@@ -71,7 +72,9 @@ class TestAuthenticationServerGuards
             username,
             Date.now() - TestAuthenticationServerGuards.TOKEN_LIFETIME_MS
         );
-        for(let rejectedRequest of [Object.assign({}, validRequest, {token: 'not-a-signed-token'}), expiredRequest]){
+        let overLifetime = Date.now() + GameConst.SIGNED_TOKENS.SERVERS_SYNC_MAX_LIFETIME + TestAuthenticationServerGuards.TOKEN_LIFETIME_MS;
+        let overLifetimeRequest = await LoginServerApi.fetchDisconnectRequest(gameConfig, username, overLifetime);
+        for(let rejectedRequest of [Object.assign({}, validRequest, {token: 'not-a-signed-token'}), expiredRequest, overLifetimeRequest]){
             expect(await TestAuthenticationServerGuards.postDisconnect(page, rejectedRequest), rejectedRequest.token).toBe(false);
         }
         let statusValue = GameConst.HEALTH.STATUS_TOKEN_VALUE;
