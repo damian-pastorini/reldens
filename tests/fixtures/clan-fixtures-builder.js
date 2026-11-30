@@ -3,7 +3,8 @@
  * Reldens - ClanFixturesBuilder
  *
  * Builds the teams and clans of the teams tests. A synced team or clan gets the real cross server state sync of this
- * server with no other servers, whose sends are recorded as [action, target id, payload] instead of sent.
+ * server with no other servers, whose sends are recorded as [action, target id, payload] instead of sent; a team on
+ * three servers has its owner here and a member on each of the two other servers, with the real sync of this server.
  *
  */
 
@@ -103,12 +104,42 @@ class ClanFixturesBuilder
     {
         let serversSync = new SyncClass(Object.assign(
             ServerMessengerPropsBuilder.create('http://self:8080', {}, 'test-secret', routePath),
-            {teamsPlugin: {teams: {}, clans: {}}, sharedProperties: {}}
+            {teamsPlugin: {teams: {}, clans: {}, teamChangingRoomPlayers: {}}, sharedProperties: {}}
         ));
         serversSync.sendToServers = async (serversUrls, action, targetId, payload) => {
             sentSyncs.push([action, String(targetId), payload]);
         };
         return serversSync;
+    }
+
+    /**
+     * @param {Object<string, string>} serversUrls
+     * @param {Array<Array<string>>} ownerMessages
+     * @returns {Team}
+     */
+    static createTeamOnThreeServers(serversUrls, ownerMessages)
+    {
+        let teams = {};
+        let serversSync = new TeamCrossServerStateSync(Object.assign(
+            ServerMessengerPropsBuilder.create(
+                serversUrls.self,
+                {town: serversUrls.self, house: serversUrls.b, forest: serversUrls.c},
+                'test-secret',
+                TeamsConst.SYNC.TEAMS_ROUTE
+            ),
+            {teamsPlugin: {teams, teamChangingRoomPlayers: {}, events: {emit: async () => true}}, sharedProperties: {}}
+        ));
+        teams[1] = new Team({
+            owner: {player_id: 1, playerName: 'player1', sessionId: 's1'},
+            ownerClient: {send: (type, message) => ownerMessages.push(Object.keys(message.players))},
+            remotePlayers: {
+                2: {serverUrl: serversUrls.b, data: {name: 'player2', player_id: 2, sessionId: 's2'}},
+                3: {serverUrl: serversUrls.c, data: {name: 'player3', player_id: 3, sessionId: 's3'}}
+            },
+            sharedProperties: {},
+            serversSync
+        });
+        return teams[1];
     }
 
     /**
