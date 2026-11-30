@@ -270,12 +270,14 @@ this.events.on('reldens.createPlayerStatsAfter', async (client, userModel, curre
    ```javascript
    currentPlayer.persistData = async (params) => {
        await this.events.emit('reldens.playerPersistDataBefore', client, userModel, currentPlayer, params, this);
-       await this.savePlayedTime(currentPlayer);
+       await this.savePlayedTime(currentPlayer, false);
        await this.savePlayerState(currentPlayer.sessionId);
        await this.savePlayerStats(currentPlayer, client);
        await this.events.emit('reldens.playerPersistDataAfter', client, userModel, currentPlayer, params, this);
    };
    ```
+   The played time save (`UsersManager.userPlayedTimeSaver.save()`) adds only the seconds since the previous save;
+   only the session end (`isSessionEnd` true) writes the logout date.
 
 10. **Client Update** (`lib/rooms/server/scene.js` `RoomScene.savePlayerStats()`)
     ```javascript

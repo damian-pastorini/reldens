@@ -37,7 +37,17 @@ there, the game, feature and scene rooms after it ask nothing) and a scene chang
 
 `RoomGame.onJoin()` (`lib/rooms/server/game.js`) ends any other session of the same user already in this game room, and
 records a new login (`users_login` row and login count) unless `isLoginContinued`, so a server change never counts as a
-second login.
+second login. The count is raised by `UserLoginCountRaiser` (a conditional update on the count it read, retried on the
+new stored count up to `UsersConst.LOGIN_COUNT_UPDATE_ATTEMPTS` times), so logins at the same time each store their
+own count. After that update the join checks again for a session of the user added meanwhile: a newer one (higher
+count) rejects this join, an older one ends as outdated, so only the newest login stays. A previous session that can
+not be ended (a failed save or an error, logged) rejects the join with "Could not connect to the game." and keeps
+playing; the client never gets the internal error. The client joins the feature rooms of its login server with the
+same `isSceneChange` options as its first scene, so they continue the login without asking the other servers again.
+
+A scene leave whose player removal throws (logged) still removes its active session (`RoomScene.onLeave()`). An
+outdated session end marks its player (`Player.isOutdatedSession`) before awaiting the remove listeners, so a leave of
+its client during that end saves nothing either.
 
 A guest scene join is accepted only when the guest is active on this server or another server confirmed it
 (`RoomLogin.isUnconfirmedGuestArrival()`), so an ended guest session never logs in again.
@@ -53,8 +63,16 @@ A guest scene join is accepted only when the guest is active on this server or a
   login of the account (the "session ended" alert) but without saving their player data (`isOutdatedSession` of
   `disconnectUserFromEveryRoom()` and `RoomScene.disconnectBySessionId()`, also given to the
   `reldens.removePlayerBefore` event, where `OfflinePlayerDeaths.keepDeath()` drops the death of the outdated session
-  instead of keeping its offline revive), so the older state and stats never overwrite the newer session ones. The sessions are read again after the stored counts load, so a login on this
-  server during that load is never ended.
+  instead of keeping its offline revive), so the older state and stats never overwrite the newer session ones. A kept
+  offline death (a dead player that left) also stores nothing at its revive once the stored login count is higher than
+  the one of the dead session (`Player.loginCount`), so a login on another server before the revive is never
+  overwritten. A dead player that joins with no death kept on that server (it died on another server, its offline
+  revive was skipped for a newer login, or the server restarted) waits the game over time from the logout of its
+  previous session (`users_login.logout_date` of the row before its current login,
+  `OfflinePlayerDeaths.fetchPreviousLogoutReviveAt()`), the full time when that logout is not stored. The sessions are
+  read again after the stored counts load, so a login on this server during that load is never ended; each user end
+  has its own error handling (logged), so one failing user never skips the next ones, and only the users whose end
+  answered true are reported as closed.
 - `0`: the servers never disconnect a user from the other servers. The login server acts as the main server that keeps
   the user game room while the user plays on other servers. A new login sends nothing; a scene join sends the
   `checkOnly` action to learn whether the user is logged elsewhere, so the server change is a continued login and
