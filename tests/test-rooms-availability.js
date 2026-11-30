@@ -198,9 +198,9 @@ class TestRoomsAvailability extends BaseTest
         };
     }
 
-    async testTheRoomsOfDifferentServersAreRequestedOneAfterTheOther()
+    async testTheRoomsOfDifferentServersAreRequestedTogether()
     {
-        await this.test('the availability of rooms of different servers is requested from every server one after the other', async () => {
+        await this.test('the availability of rooms of different servers is requested from every server before any answer (ISSUE #543)', async () => {
             let statusRequests = {started: [], startedWhenAnswered: []};
             let roomsAvailability = new RoomsAvailability({
                 serverHealthMonitor: {blockingEnabled: true, isBlocking: false, usageReport: {isBlocking: false}},
@@ -219,7 +219,7 @@ class TestRoomsAvailability extends BaseTest
             );
             this.assert.deepStrictEqual(
                 [statusRequests.started, statusRequests.startedWhenAnswered],
-                [[this.remoteServerUrl, 'http://localhost:8100'], [1, 2]]
+                [[this.remoteServerUrl, 'http://localhost:8100'], [2, 2]]
             );
         });
     }
