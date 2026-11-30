@@ -28,23 +28,33 @@ integer player ID that is not local and a server URL of the configured other ser
   next scene, like on a single server.
 - Scene change to another server (`TeamsPlugin.savePlayerTeamOnRoomChange()` on `reldens.endPlayerHitChangePoint` and
   `reldens.playerRelocateToRoom`): the player leaves the team here (modifiers reverted), becomes a remote member, and an
-  `arrive` request is sent to the destination with every member (local and remote). A failed arrival removes the player
-  from the team and sends the update to the other servers. When no local member is left, this server drops its team
-  copy.
+  `arrive` request is sent to the destination with every member (local and remote). A failed or refused arrival
+  removes the player from the team, sends its client the team left message and sends the update to the other servers.
+  When no local member is left, this server drops its team copy.
 - Arrival (`receiveArrival()`): the destination creates the team copy when it does not have it (the owner entry must
   come from a configured server or be this server), applies the members, and joins the player when it is already in a
-  scene here, or keeps it in `teamChangingRoomPlayers` so it joins on its scene join.
+  scene here, or keeps it in `teamChangingRoomPlayers` (with its received data) so it joins on its scene join. An
+  arrival for a player already in a team here is refused. A pending arrival is sent as a member of this server in its
+  updates and answers (`mapLocalPlayers()`), so the other servers keep this server as a team server and a leave or
+  disband sent meanwhile reaches its copy. An arrival never claimed within `TeamsConst.SYNC.ARRIVAL_TIMEOUT_MS`
+  (`dropUnclaimedArrival()`) or whose join is rejected here (`reldens.sceneArrivalRejected`, a busy server, also on the
+  server change game room join, `dropRejectedArrivals()`) drops its record and the team copy without local members, and
+  sends the leave of that player with its session to the team servers (`dropArrival()`), so a team left with one member
+  ends there like on any member leave. A received leave for a pending player drops its record.
 - Updates: `TeamUpdatesHandler.updateTeamPlayers()` only sends the members to the local clients. The `update` (this
   server local members) goes to the team servers only (the remote members servers and the unanswered ones, listed by
   the sync): right away and awaited on a join
   (`TeamJoin`, `CreatePlayerTeamHandler`), queued on a stats change and on an arrival (see below). The update flow is
   the same as the clans one, both are `GroupCrossServerStateSync.sendUpdate()`, `queueUpdate()` and `receiveUpdate()`.
 - Leave and disband (`TeamLeave`): a removed remote member is dropped here and the `leave` is sent to the team servers
-  (`sendLeave()`, with the server the removed player plays on as this server knows it and this server address); a
-  disband sends a `leave` with an empty player ID, which removes the whole team copy there. A received leave of
-  another session is ignored (`isLeaveOfAnotherSession()`), so the end of an outdated session on another server never
-  touches the session playing here: the leave of a player playing here that the sender had on another server, and the
-  disband of a team whose owner plays here and that has no member on the sender.
+  (`sendLeave()`, with the session of the removed player as this server knows it); a disband sends a `leave` with an
+  empty player ID and the session of the owner, which removes the whole team copy there. A received leave whose
+  session is not the one the receiver knows for that player (for the owner on a disband) is ignored
+  (`isLeaveOfAnotherSession()`, `fetchMemberSessionId()`), so the end of an outdated session on another server never
+  touches the newer session of the player nor a newer team with the same ID, while a real leave or disband applies
+  also when the receiver dropped the sender members after an unanswered update; an unknown session applies. The leave
+  or disband is sent also when a `reldens.beforeTeamDisband` listener stops the local disband or update, since the
+  members removed here already left.
 
 ## Clans
 
@@ -54,7 +64,8 @@ Clans are stored rows, so the clan sync expects the servers to share the databas
   here; the destination loads the clan from the storage on the player join (`CreatePlayerClanHandler`).
 - Updates: `ClanUpdatesHandler.updateClanPlayers()` only sends the clan to the local clients. The `update` with this
   server online members goes to every other server: right away and awaited on a login (`CreatePlayerClanHandler`), a
-  join (`ClanJoin`) and a disconnect (`ClanDisconnect`), queued on a stats change. Each server answers with its own
+  join (`ClanJoin`) and a disconnect (`ClanDisconnect`, sent before `reldens.clanDisconnectAfterSendUpdate`, so stopping
+  that event only stops the local clan update), queued on a stats change. Each server answers with its own
   online members, each answer applied right after it; the group (team or clan) is sent again to the local clients only
   when those answers changed the remote members, and a server that does not answer gets its members dropped from the
   group (logged) and stays one of the group servers (`unansweredServersUrls`, recorded right when its answer fails, so
@@ -75,6 +86,9 @@ Clans are stored rows, so the clan sync expects the servers to share the databas
   was stored by the sending server, so every other server loads the stored members of the clan again (only the
   `clanMembers` rows, the clan itself stays in memory), removes its online players that are no longer members (clan
   removed message) and the remote non members; a disband is sent as such, so the servers drop the clan with no load.
+  The change is sent through `sendMembersChange()`: a server that does not answer or refuses it (its members load
+  failed) gets it again every `TeamsConst.SYNC.MEMBERS_CHANGE_RETRY_MS` (2 seconds), up to
+  `TeamsConst.SYNC.MEMBERS_CHANGE_ATTEMPTS` (15) sends, logged; an applied change always answers true.
 
 ## Related documents
 
