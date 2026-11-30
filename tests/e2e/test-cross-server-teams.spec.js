@@ -12,9 +12,11 @@
  * tokens secret changed) gets its members dropped from the server-1 team until the next answered update adds them
  * again (ISSUE #484); with three players, the owner on server-1 removing the member that moved to server-2, and that
  * member leaving on server-2, drop it from the team on both servers; a received leave (TeamsProbe fake server C) of a
- * member playing on server-1 is ignored when its sender had that member on another server and applied when it names
- * server-1 as the member server, and a received disband is ignored while the owner plays on server-1 and its sender
- * has no team member, and removes the team when the sender has one (ISSUE #515); and a team invite
+ * member playing on server-1 is ignored with another session of that member and applied with the session known on
+ * server-1 or with no session, and a received disband is ignored with another session of the owner playing on
+ * server-1 and removes the team with its known session (ISSUES #515 and #517); a two players team whose member on
+ * server-2 server-1 dropped after an unanswered update is removed from server-1 once that member leaves on server-2 (the
+ * disband, ISSUE #517); and a team invite
  * sent on server-1 with the player id of a player that already moved to server-2 is rejected (no pending invite), like
  * a trade invite sent there with the session id that player had on server-1 (no invited session recorded).
  *
@@ -41,26 +43,31 @@ class TestCrossServerTeams
     static TEAMS_SYNC_PATH = 'teams/package/teamCrossServerStateSync';
     static HELD_UPDATE_INTERVAL_MS = 4000;
     static LOWERED_POINTS = [1, 2, 3];
-    static NO_MEMBERS_SERVER_URL = 'http://127.0.0.1:9';
+    static OLD_SESSION_ID = 'e2e-outdated-session';
     static RECEIVED_LEAVES = [
         {
-            title: 'a received leave of a member playing here, sent by a server that had it on another server, is ignored',
-            fetchLeave: (member, cUrl) => ({playerId: String(member.playerId), playerServerUrl: cUrl, serverUrl: cUrl}),
+            title: 'a received leave of a member playing here with another session of that member is ignored',
+            fetchLeave: (owner, member) => ({playerId: String(member.playerId), sessionId: TestCrossServerTeams.OLD_SESSION_ID}),
             fetchKeptIds: (owner, member, fakeIds) => [owner.playerId, member.playerId, ...fakeIds]
         },
         {
-            title: 'a received leave of a member playing here, sent with this server as its server, removes it',
-            fetchLeave: (member, cUrl) => ({playerId: String(member.playerId), playerServerUrl: 'self', serverUrl: cUrl}),
+            title: 'a received leave of a member playing here with the session known here removes it',
+            fetchLeave: (owner, member) => ({playerId: String(member.playerId), sessionId: member.sessionId}),
             fetchKeptIds: (owner, member, fakeIds) => [owner.playerId, ...fakeIds]
         },
         {
-            title: 'a received disband from a server with no team member is ignored while the owner plays here',
-            fetchLeave: () => ({playerId: '', serverUrl: TestCrossServerTeams.NO_MEMBERS_SERVER_URL}),
+            title: 'a received leave of a member playing here with no session removes it',
+            fetchLeave: (owner, member) => ({playerId: String(member.playerId)}),
+            fetchKeptIds: (owner, member, fakeIds) => [owner.playerId, ...fakeIds]
+        },
+        {
+            title: 'a received disband with another session of the owner playing here is ignored',
+            fetchLeave: () => ({playerId: '', sessionId: TestCrossServerTeams.OLD_SESSION_ID}),
             fetchKeptIds: (owner, member, fakeIds) => [owner.playerId, member.playerId, ...fakeIds]
         },
         {
-            title: 'a received disband from a server with a team member removes the team',
-            fetchLeave: (member, cUrl) => ({playerId: '', serverUrl: cUrl}),
+            title: 'a received disband with the owner session known here removes the team',
+            fetchLeave: (owner) => ({playerId: '', sessionId: owner.sessionId}),
             fetchKeptIds: () => false
         }
     ];
@@ -193,12 +200,7 @@ class TestCrossServerTeams
         await TestCrossServerTeams.expectTeamOn(context.gameConfig, moved.owner, [moved.mover], 'Server-1 lists the member on server-2');
         await LoginServerApi.setSignedTokensSecret(context.secondServerConfig, true);
         await TestCrossServerTeams.lowerOwnerLife(context, moved.owner, moved.ownerLife - 1);
-        await TestCrossServerTeams.expectTeamOn(
-            context.gameConfig,
-            moved.owner,
-            [],
-            'Server-1 drops the members of the server that does not answer the update'
-        );
+        await TestCrossServerTeams.expectTeamOn(context.gameConfig, moved.owner, [], 'Server-1 drops the members of the silent server');
         return moved;
     }
 
@@ -206,11 +208,18 @@ class TestCrossServerTeams
     {
         let {mover, owner} = await TestCrossServerTeams.dropSecondServerMembers(context);
         await LoginServerApi.setSignedTokensSecret(context.secondServerConfig, false);
-        await TestCrossServerTeams.expectMemberBackAfterItsUpdate(
-            context,
-            {mover, owner},
-            'The next update of the server that did not answer adds its members again'
-        );
+        await TestCrossServerTeams.expectMemberBackAfterItsUpdate(context, {mover, owner}, 'The next answered update adds them again');
+    }
+
+    static async runDroppedMemberDisbandTest(context)
+    {
+        let {mover, owner} = await TestCrossServerTeams.dropSecondServerMembers(context);
+        await LoginServerApi.setSignedTokensSecret(context.secondServerConfig, false);
+        await RoomMessagesRecorder.sendMessage(mover.page, {act: TeamsConst.ACTIONS.TEAM_LEAVE});
+        await expect.poll(
+            async () => Boolean((await TeamSteps.fetchState(context.gameConfig)).teams?.[owner.playerId]),
+            {message: 'The disband of the member leaving on server-2 removes the server-1 team that dropped it', timeout: TimeConstants.SERVER_RESPONSE}
+        ).toBe(false);
     }
 
     static async expectMemberBackAfterItsUpdate(context, moved, message)
@@ -245,11 +254,7 @@ class TestCrossServerTeams
         ).toEqual(TeamSteps.sortedIds([mover]));
         await LoginServerApi.setSignedTokensSecret(context.secondServerConfig, false);
         await TestCrossServerTeams.lowerOwnerLife(context, owner, ownerLife - 2);
-        await TestCrossServerTeams.expectMemberBackAfterItsUpdate(
-            context,
-            {mover, owner},
-            'Once both servers answer again the next stats changes add the members of each server again'
-        );
+        await TestCrossServerTeams.expectMemberBackAfterItsUpdate(context, {mover, owner}, 'Both servers answer and add the members again');
     }
 
     static async runForgedInviteTest(context)
@@ -294,24 +299,18 @@ class TestCrossServerTeams
             isRemovedByOwner ? {act: TeamsConst.ACTIONS.TEAM_REMOVE, remove: mover.playerId} : {act: TeamsConst.ACTIONS.TEAM_LEAVE}
         );
         await TestCrossServerTeams.expectTeamOn(context.gameConfig, owner, [third], 'Server-1 keeps the team without the mover');
-        await expect.poll(
-            async () => (await TeamSteps.fetchState(context.secondServerConfig)).teams?.[owner.playerId]?.playersIds || [],
-            {message: 'The leave reaches server-2, where the mover plays, and removes it', timeout: TimeConstants.SERVER_RESPONSE}
-        ).not.toContain(mover.playerId);
+        await TestCrossServerTeams.expectTeamOn(context.secondServerConfig, owner, [third], 'Server-2 removes the mover too');
     }
 
     static async runReceivedLeaveTest(context, receivedLeave)
     {
         let [owner, member] = await TeamSteps.enterPlayers(context, 2);
         await TeamSteps.formTeam(context.gameConfig, owner, [member]);
-        let [, cUrl] = await TeamSteps.setupFakeServers(context, 'teams', owner.playerId);
-        await TeamSteps.sendAsFakeServer(context.gameConfig, 'c', TeamsConst.SYNC.LEAVE, owner.playerId, receivedLeave.fetchLeave(member, cUrl));
+        await TeamSteps.setupFakeServers(context, 'teams', owner.playerId);
+        await TeamSteps.sendAsFakeServer(context.gameConfig, 'c', TeamsConst.SYNC.LEAVE, owner.playerId, receivedLeave.fetchLeave(owner, member));
         let keptIds = receivedLeave.fetchKeptIds(owner, member, TeamSteps.FAKE_MEMBERS.map(fakeMember => fakeMember.playerId));
-        await TeamSteps.expectTeams(
-            context.gameConfig,
-            keptIds ? [[owner.playerId, keptIds.sort((idA, idB) => idA - idB)]] : [],
-            receivedLeave.title
-        );
+        let expectedTeams = keptIds ? [[owner.playerId, keptIds.sort((idA, idB) => idA - idB)]] : [];
+        await TeamSteps.expectTeams(context.gameConfig, expectedTeams, receivedLeave.title);
     }
 
     static run()
@@ -322,6 +321,9 @@ class TestCrossServerTeams
             });
             test('a member leaving the team on server-2 is dropped from the server-1 team', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerTeams.runMovedMemberLeaveTest({page, secondPage, gameConfig, e2eGroup, longRun}, false);
+            });
+            test('the disband of a two players team on server-2 removes the server-1 team that dropped that member', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerTeams.runDroppedMemberDisbandTest({page, secondPage, gameConfig, e2eGroup, longRun});
             });
             for(let receivedLeave of TestCrossServerTeams.RECEIVED_LEAVES){
                 test(receivedLeave.title, async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
