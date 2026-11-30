@@ -6,7 +6,13 @@
  * did not expire, a repeated block updating its stored row, the permanent deny rows kept as they are, the banned
  * accounts not counting failures, the banned, blocked and throttled rejections answering the same text, the password
  * validations cap (the concurrent logins of different new accounts, so no admitted login replaces another session of
- * the same user) and the joins with missing or invalid options.
+ * the same user), the joins with missing or invalid options, and a second login whose login count update fails (the
+ * conditional users update of the login count raise rejected once) refused while the session that was
+ * playing keeps playing (code audit untested path, game.js updateLastLogin), and a second login whose end of the older
+ * session throws in the town room (its disconnectBySessionId rejected once) refused while that session keeps playing
+ * (code audit untested path, user-disconnection.js room disconnection throwing), and a second login whose end of the
+ * older session fails its player stats save (the playersStats update rejected once) refused while that session keeps
+ * playing (code audit untested path, scene.js saveSessionEndData).
  *
  */
 
@@ -17,6 +23,11 @@ const { DirectFormSubmit } = require('./helpers/direct-form-submit');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { SecurityApi } = require('./helpers/security-api');
 const { PlayerReset } = require('./helpers/player-reset');
+const { Login } = require('./helpers/login');
+const { LoginServerApi } = require('./helpers/login-server-api');
+const { TimeConstants } = require('./helpers/time-constants');
+const { Selectors } = require('./selectors');
+const { GameConst } = require('../../lib/game/constants');
 let test = BaseE2eTest.test;
 let expect = BaseE2eTest.expect;
 
@@ -162,6 +173,98 @@ class TestGameLoginGuards
         }
     }
 
+    static async runFailedLoginCountUpdateTest(context)
+    {
+        let {page, gameConfig, longRun, e2eGroup} = context;
+        await Login.loginRootPlayer(page, gameConfig, longRun);
+        let playingSessions = await LoginServerApi.fetchActiveSessionsCount(gameConfig, gameConfig.e2eUsername);
+        let failure = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/live-objects/entity-method-override', {
+            group: e2eGroup,
+            entityKey: 'users',
+            methodKey: 'update',
+            failuresCount: 1,
+            rejects: true
+        });
+        expect(failure.methodKey, 'The next conditional login count update fails: '+failure.error).toBe('update');
+        expect(
+            (await TestGameLoginGuards.fetchLoginResult(gameConfig, gameConfig.e2eUsername, GameRoomJoin.IPV4_HOST)).joined,
+            'The second login whose count update fails is refused'
+        ).toBe(false);
+        await TestGameLoginGuards.expectStillPlaying(page, gameConfig, playingSessions, 'A refused login never ends the session that was playing');
+    }
+
+    static async expectStillPlaying(page, gameConfig, playingSessions, message)
+    {
+        await page.waitForTimeout(TestGameLoginGuards.SHORT_BLOCK_MS);
+        expect(
+            {
+                hasReloadModal: await page.locator(Selectors.reloadModal.container).isVisible(),
+                activeSessions: await LoginServerApi.fetchActiveSessionsCount(gameConfig, gameConfig.e2eUsername)
+            },
+            message
+        ).toEqual({hasReloadModal: false, activeSessions: playingSessions});
+    }
+
+    static async loginWithThrowingTownMethod(context, methodKey)
+    {
+        let {page, gameConfig, longRun, e2eGroup} = context;
+        await Login.loginRootPlayer(page, gameConfig, longRun);
+        let playingSessions = await LoginServerApi.fetchActiveSessionsCount(gameConfig, gameConfig.e2eUsername);
+        let failure = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/live-objects/room-method-override', {
+            group: e2eGroup,
+            roomName: Login.TOWN_ROOM_NAME,
+            methodKey,
+            failuresCount: 1,
+            rejects: true
+        });
+        expect(failure.methodKey, 'The next '+methodKey+' call in the town throws: '+failure.error).toBe(methodKey);
+        return playingSessions;
+    }
+
+    static async runThrowingRoomDisconnectTest(context)
+    {
+        let {page, secondPage, gameConfig, longRun} = context;
+        let playingSessions = await TestGameLoginGuards.loginWithThrowingTownMethod(context, 'disconnectBySessionId');
+        expect(
+            await Login.submitLoginExpectingError(secondPage, gameConfig.e2eUsername, gameConfig.e2ePassword, longRun),
+            'The second login whose old session end throws is refused'
+        ).toBe(GameConst.JOIN_GAME_ERROR_MESSAGE);
+        await TestGameLoginGuards.expectStillPlaying(page, gameConfig, playingSessions, 'The session whose end threw keeps playing');
+    }
+
+    static async runFailedStatsSaveTest(context)
+    {
+        let {page, secondPage, gameConfig, longRun, e2eGroup} = context;
+        await Login.loginRootPlayer(page, gameConfig, longRun);
+        let playingSessions = await LoginServerApi.fetchActiveSessionsCount(gameConfig, gameConfig.e2eUsername);
+        let failure = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/live-objects/entity-method-override', {
+            group: e2eGroup,
+            entityKey: 'playersStats',
+            methodKey: 'update',
+            failuresCount: 1,
+            rejects: true
+        });
+        expect(failure.methodKey, 'The next player stats save fails: '+failure.error).toBe('update');
+        expect(
+            await Login.submitLoginExpectingError(secondPage, gameConfig.e2eUsername, gameConfig.e2ePassword, longRun),
+            'The second login whose older session could not be saved is refused'
+        ).toBe(GameConst.JOIN_GAME_ERROR_MESSAGE);
+        await TestGameLoginGuards.expectStillPlaying(page, gameConfig, playingSessions, 'The session whose save failed keeps playing');
+    }
+
+    static async runThrowingRemoveOnLeaveTest(context)
+    {
+        let {page, secondPage, gameConfig, longRun} = context;
+        let playingSessions = await TestGameLoginGuards.loginWithThrowingTownMethod(context, 'removePlayer');
+        await page.goto('about:blank');
+        await expect.poll(
+            async () => await LoginServerApi.fetchActiveSessionsCount(gameConfig, gameConfig.e2eUsername),
+            {message: 'A leave whose player removal throws leaves no active session behind', timeout: TimeConstants.SERVER_RESPONSE}
+        ).toBe(0);
+        await Login.loginRootPlayer(secondPage, gameConfig, longRun);
+        await TestGameLoginGuards.expectStillPlaying(secondPage, gameConfig, playingSessions, 'The next login plays with the sessions of one client');
+    }
+
     static run()
     {
         test.describe('Game Login Guards', () => {
@@ -188,6 +291,18 @@ class TestGameLoginGuards
             });
             test('joins without options or with an invalid username are rejected', async ({ gameConfig }) => {
                 await TestGameLoginGuards.runInvalidJoinOptionsTest(gameConfig);
+            });
+            test('a login whose older session stats save fails is refused and keeps that session playing', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestGameLoginGuards.runFailedStatsSaveTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('a leave whose player removal throws leaves no active session and the next login plays', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestGameLoginGuards.runThrowingRemoveOnLeaveTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('a login whose old session end throws in its room is refused and keeps that session playing', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestGameLoginGuards.runThrowingRoomDisconnectTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('a login refused by a failed login count update keeps the session that was playing', async ({ page, gameConfig, e2eGroup, longRun }) => {
+                await TestGameLoginGuards.runFailedLoginCountUpdateTest({page, gameConfig, e2eGroup, longRun});
             });
         });
     }
