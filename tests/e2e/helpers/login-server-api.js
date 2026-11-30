@@ -23,6 +23,10 @@ class LoginServerApi
 
     static SIGNED_TOKENS_SECRET_PATH = '/api/e2e/login-server/signed-tokens-secret';
     static OTHER_SIGNED_TOKENS_SECRET = 'e2e-another-signed-tokens-secret';
+    static STALE_SESSIONS_CHECK_ERRORS = [
+        'Stale sessions check users load error.',
+        'Outdated session end error, the next users are still checked.'
+    ];
 
     static async setServerOverloaded(gameConfig, isOverloaded, monitorOptions = {})
     {
@@ -141,10 +145,22 @@ class LoginServerApi
         );
     }
 
+    static async failUserDisconnection(serverConfig, group, username, rejects)
+    {
+        let failure = await SecurityApi.request(serverConfig, 'POST', '/api/e2e/login-server/failed-user-disconnection', {
+            group,
+            username,
+            rejects
+        });
+        expect(failure.username, 'The user disconnection of '+username+' fails: '+failure.error).toBe(username);
+    }
+
     static async fetchStaleSessionsCheckErrors(gameConfig)
     {
         let {loggedErrors} = await SecurityApi.request(gameConfig, 'GET', '/api/e2e/login-server/fake-disconnect-state');
-        return loggedErrors.filter(loggedError => loggedError.includes('Stale sessions check error.'));
+        return loggedErrors.filter(loggedError => LoginServerApi.STALE_SESSIONS_CHECK_ERRORS.some(
+            checkError => loggedError.includes(checkError)
+        ));
     }
 
     static async releaseStaleSessionsCheck(serverConfig)
