@@ -48,7 +48,7 @@ class TestPlayerDeathOfflineJoins extends BaseTest
             this.assert.deepStrictEqual(setup.client.sentMessages, [{act: GameConst.GAME_OVER}]);
             let freshSetup = await this.deathBuilder.createOfflineDeathsSetup();
             let notKeptJoin = await this.deathBuilder.joinOfflineDeathAgain(freshSetup, 0);
-            this.assert.deepStrictEqual([notKeptJoin.isRestored, notKeptJoin.reviveDelayMs], [true, 60000]);
+            this.assert.deepStrictEqual([notKeptJoin.isRestored, 59000 < notKeptJoin.reviveDelayMs], [true, true]);
             let aliveSetup = await this.deathBuilder.createOfflineDeathsSetup();
             this.deathBuilder.keepOfflineDeathWithoutTimer(aliveSetup);
             let aliveJoin = await this.deathBuilder.joinOfflineDeathAgain(aliveSetup, 50);
@@ -61,6 +61,30 @@ class TestPlayerDeathOfflineJoins extends BaseTest
                 ],
                 [false, GameConst.STATUS.ACTIVE, {}, []]
             );
+        });
+    }
+
+    async testAJoinWithNoKeptDeathWaitsFromThePreviousLogout()
+    {
+        await this.test('a dead join with no death kept here waits the game over time from the previous session logout, the full time without it (ISSUES #530 and #533)', async () => {
+            let results = [];
+            for(let lastLogins of [
+                [{id: 9, logout_date: null}, {id: 8, logout_date: new Date(Date.now() - 20000)}],
+                [{id: 9, logout_date: null}, {id: 8, logout_date: new Date(Date.now() - 90000)}],
+                [{id: 9, logout_date: null}, {id: 8, logout_date: null}],
+                [{id: 9, logout_date: null}],
+                'error'
+            ]){
+                let setup = await this.deathBuilder.createOfflineDeathsSetup();
+                setup.lastLogins = lastLogins;
+                let deadJoin = await this.deathBuilder.joinOfflineDeathAgain(setup, 0);
+                results.push([deadJoin.isRestored, Math.round(deadJoin.reviveDelayMs / 1000)]);
+                results.push(setup.loadedLogins);
+            }
+            let loginsQuery = [{user_id: 1}, {limit: 2, sortBy: 'id', sortDirection: 'DESC'}];
+            this.assert.deepStrictEqual(results, [
+                [true, 40], loginsQuery, [true, 0], loginsQuery, [true, 60], loginsQuery, [true, 60], loginsQuery, [true, 60], loginsQuery
+            ]);
         });
     }
 
