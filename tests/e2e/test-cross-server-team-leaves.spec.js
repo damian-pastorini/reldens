@@ -7,7 +7,9 @@
  * server-1): the owner plays the town on server-1, the member walks into the second house on server-2, server-1 refuses
  * every signed request (another signed tokens secret) while the member walks into the gravity room on server-2 (a new
  * session there whose team update never reaches server-1), then server-1 is back and the member leaves the team on
- * server-2: server-1 applies that real leave and the team of two ends there (code audit A13); and a clan of three with
+ * server-2: server-1 applies that real leave and the team of two ends there (code audit A13), and the same with the
+ * owner as the player that moves and disbands: server-1 applies the disband (its login count, never the new session of
+ * the scene change server-1 never got) and its member there gets the team left message (ISSUE #539); and a clan of three with
  * one member moved to the second house on server-2, the reldens.clanDisconnectAfterSendUpdate event cancelled on
  * server-1 and a member on server-1 disconnecting: server-2 still stops listing that member online (code audit A14); and
  * the clan owner moved to the second house on server-2 removing a member playing the town on server-1: that member gets
@@ -55,7 +57,7 @@ class TestCrossServerTeamLeaves
 
     static SECOND_SERVER_NEXT_ROOM = 'reldens-gravity';
 
-    static async runLeaveAfterOutageSceneChangeTest(context)
+    static async runLeaveAfterOutageSceneChangeTest(context, isOwnerMoving)
     {
         let {page, gameConfig} = context;
         let secondServerUrl = E2eServerInstances.forServer(gameConfig, CrossServerHouseAssignment.SECOND_SERVER).serverBaseUrl;
@@ -64,25 +66,38 @@ class TestCrossServerTeamLeaves
             [TestCrossServerTeamLeaves.SECOND_SERVER_NEXT_ROOM]: secondServerUrl,
             [Login.TOWN_ROOM_NAME]: E2eServerInstances.fetchAllServersUrls()[0]
         });
-        let [member, owner] = await TeamSteps.enterPlayers(context, 2);
-        await TeamSteps.formTeam(gameConfig, owner, [member]);
+        let [mover, stayer] = await TeamSteps.enterPlayers(context, 2);
+        let owner = isOwnerMoving ? mover : stayer;
+        await TeamSteps.formTeam(gameConfig, owner, [isOwnerMoving ? stayer : mover]);
         await CrossServerHouseAssignment.walkFromTown(context, CrossServerHouseAssignment.SECOND_HOUSE);
-        await TeamSteps.expectMemberBox(member, owner);
+        await TeamSteps.expectTeams(
+            secondServerConfig,
+            [[owner.playerId, TeamSteps.sortedIds([mover, stayer])]],
+            'Server-2 holds the team of the player that moved there'
+        );
         await LoginServerApi.setSignedTokensSecret(gameConfig, true);
         await Login.moveThroughChangePoint(
             page,
             secondServerConfig,
             CrossServerHouseAssignment.SECOND_HOUSE,
             TestCrossServerTeamLeaves.SECOND_SERVER_NEXT_ROOM,
-            member.playerName
+            mover.playerName
         );
         await Navigation.waitForRoom(page, TestCrossServerTeamLeaves.SECOND_SERVER_NEXT_ROOM, TimeConstants.ROOM_TRANSITION);
         await page.waitForTimeout(CrossServerHouseAssignment.QUIET_MS);
         await LoginServerApi.setSignedTokensSecret(gameConfig, false);
         await RoomMessagesRecorder.sendMessage(page, {act: TeamsConst.ACTIONS.TEAM_LEAVE});
-        await TeamSteps.expectTeams(gameConfig, [], 'Server-1 applies the member leave sent after its scene change on server-2');
-        await expect(owner.page.locator('#box-'+TeamsConst.KEY+owner.playerId), 'The owner on server-1 is told the team ended')
+        await TeamSteps.expectTeams(
+            gameConfig,
+            [],
+            'Server-1 applies the '+(isOwnerMoving ? 'owner disband' : 'member leave')+' sent after its scene change on server-2'
+        );
+        await expect(stayer.page.locator('#box-'+TeamsConst.KEY+owner.playerId), 'The player on server-1 is told the team ended')
             .toHaveCount(0, {timeout: TimeConstants.SERVER_RESPONSE});
+        expect(
+            (await TeamSteps.fetchMessages(stayer, TeamsConst.ACTIONS.TEAM_LEFT)).map(teamLeft => String(teamLeft.id)),
+            'The player on server-1 gets the team left message of that team'
+        ).toContain(String(owner.playerId));
     }
 
     static async runCancelledClanDisconnectTest(context)
@@ -288,7 +303,10 @@ class TestCrossServerTeamLeaves
     {
         test.describe('Cross Server Team Leaves', () => {
             test('a member leave sent after its scene change on server-2 while server-1 was unreachable is applied on server-1', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
-                await TestCrossServerTeamLeaves.runLeaveAfterOutageSceneChangeTest({page, secondPage, gameConfig, e2eGroup, longRun});
+                await TestCrossServerTeamLeaves.runLeaveAfterOutageSceneChangeTest({page, secondPage, gameConfig, e2eGroup, longRun}, false);
+            });
+            test('an owner disband sent after its scene change on server-2 while server-1 was unreachable is applied on server-1', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerTeamLeaves.runLeaveAfterOutageSceneChangeTest({page, secondPage, gameConfig, e2eGroup, longRun}, true);
             });
             test('a refused team arrival in a team of three keeps the other two and drops the mover from their boxes', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerTeamLeaves.runRefusedArrivalTeamOfThreeTest({page, secondPage, gameConfig, e2eGroup, longRun});
