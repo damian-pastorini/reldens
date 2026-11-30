@@ -184,7 +184,18 @@ class DeathRelocationBuilder
             'client/players/initialStats/hp': {id: this.hpStatId}
         });
         setup.storedUpdates = [];
+        setup.storedUser = {login_count: setup.playerSchema.loginCount};
+        setup.lastLogins = [];
         setup.usersManager = {
+            usersRepository: {loadById: async () => setup.storedUser},
+            usersLoginRepository: {
+                preserveEntityState: () => ({}),
+                restoreEntityState: () => true,
+                loadEntityData: async (filters, queryOptions) => {
+                    setup.loadedLogins = [filters, queryOptions];
+                    return 'error' === setup.lastLogins ? Promise.reject(new Error('Storage.')) : setup.lastLogins;
+                }
+            },
             statsRepository: {loadOneBy: async (field, value) => 'key' === field && 'hp' === value ? {id: this.hpStatId} : null},
             updatePlayerStatByIds: async (playerId, statId, patch) => setup.storedUpdates.push(['stat', playerId, statId, patch]),
             updateUserStateByPlayerId: async (playerId, state) => setup.storedUpdates.push(['state', playerId, state])
