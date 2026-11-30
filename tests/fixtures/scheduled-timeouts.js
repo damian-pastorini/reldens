@@ -4,7 +4,8 @@
  *
  * Captures the setTimeout and setInterval calls made while a callback runs, instead of starting them, and runs the
  * captured timeouts on demand in their scheduled order (the timeouts a run callback schedules while the capture is
- * still active run in the same call), so a test controls when every delayed step happens and reads the delays used;
+ * still active run in the same call), so a test controls when every delayed step happens and reads the delays used
+ * (a captured timeout returns a handle with unref(), like the Node.js one);
  * the captured intervals are kept for the test to call each tick, each one identified by its position in the captured
  * list (from 1, the setInterval result), and the clearInterval calls record the cleared identifiers.
  *
@@ -32,7 +33,10 @@ class ScheduledTimeouts
         let originalSetTimeout = global.setTimeout;
         let originalSetInterval = global.setInterval;
         let originalClearInterval = global.clearInterval;
-        global.setTimeout = (timeoutCallback, delayMs) => this.scheduledTimeouts.push({timeoutCallback, delayMs});
+        global.setTimeout = (timeoutCallback, delayMs) => {
+            this.scheduledTimeouts.push({timeoutCallback, delayMs});
+            return {unref: () => true};
+        };
         global.setInterval = (intervalCallback, delayMs) => this.scheduledIntervals.push({intervalCallback, delayMs});
         global.clearInterval = (intervalId) => this.clearedIntervals.push(intervalId);
         let callbackResult = false;
