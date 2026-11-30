@@ -183,6 +183,16 @@ class TeamSteps
         return setup.serversUrls;
     }
 
+    static async refuseNextArrival(serverConfig, group)
+    {
+        let failure = await SecurityApi.request(serverConfig, 'POST', '/api/e2e/teams/sync-method-failure', {
+            group,
+            methodKey: 'receiveArrival',
+            failuresCount: 1
+        });
+        expect(failure.methodKey, 'The server refuses the next team arrival: '+failure.error).toBe('receiveArrival');
+    }
+
     static async setFakeServerMode(gameConfig, key, mode)
     {
         let changed = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/mode', {key, mode});
@@ -199,9 +209,15 @@ class TeamSteps
         expect(released.released, 'The held update answers of '+key+' are released: '+released.error).toBeGreaterThan(0);
     }
 
-    static async sendAsFakeServer(gameConfig, key, action, groupId, leave = {})
+    static async sendAsFakeServer(gameConfig, key, action, groupId, leave = {}, isUnknownSender = false)
     {
-        let sent = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/send', {key, action, groupId, leave});
+        let sent = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/send', {
+            key,
+            action,
+            groupId,
+            leave,
+            isUnknownSender
+        });
         expect(sent.sent, 'The fake server '+key+' sends its '+action+' to this server: '+sent.error).toBe(true);
     }
 
