@@ -104,23 +104,37 @@ class TestExpiringHmacToken extends BaseTest
 
     async testAUsedTokenIsRejectedUntilItExpires()
     {
-        await this.test('a token is marked used once, rejected again until it expires and then dropped from the used list', async () => {
+        await this.test('a token is marked used once, rejected again until it expires and dropped from the used list by the next mark', async () => {
             let expiringHmacToken = new ExpiringHmacToken({secret: this.secret});
             let now = Date.now();
             let token = expiringHmacToken.generate([this.email], now+this.expirationMs);
-            let otherToken = expiringHmacToken.generate([this.passwordHash], now+this.expirationMs);
+            let otherToken = expiringHmacToken.generate([this.passwordHash], now+this.expirationMs+5);
             let usedResults = [
-                expiringHmacToken.isUsed(token, now),
                 expiringHmacToken.markUsed(token, now),
-                expiringHmacToken.isUsed(token, now),
-                expiringHmacToken.markUsed(token, now+this.expirationMs),
-                expiringHmacToken.isUsed(otherToken, now)
+                expiringHmacToken.markUsed(token, now+this.expirationMs)
             ];
             let usedBeforeExpiration = Object.keys(expiringHmacToken.usedTokens);
-            let isUsedAfterExpiration = expiringHmacToken.isUsed(token, now+this.expirationMs+1);
+            let isOtherMarkedAfterExpiration = expiringHmacToken.markUsed(otherToken, now+this.expirationMs+1);
             this.assert.deepStrictEqual(
-                [usedResults, usedBeforeExpiration, isUsedAfterExpiration, expiringHmacToken.usedTokens],
-                [[false, true, true, false, false], [token], false, {}]
+                [usedResults, usedBeforeExpiration, isOtherMarkedAfterExpiration, Object.keys(expiringHmacToken.usedTokens)],
+                [[true, false], [token], true, [otherToken]]
+            );
+        });
+    }
+
+    async testATokenLifetimeIsCheckedBeforeAnyHmacWork()
+    {
+        await this.test('a well formed token is within a lifetime when it expires inside it, a malformed or later expiring one is not', async () => {
+            let expiringHmacToken = new ExpiringHmacToken({secret: this.secret});
+            let now = Date.now();
+            this.assert.deepStrictEqual(
+                [
+                    expiringHmacToken.isWithinLifetime(expiringHmacToken.generate([this.email], now+1000), now, 1000),
+                    expiringHmacToken.isWithinLifetime(expiringHmacToken.generate([this.email], now+1001), now, 1000),
+                    expiringHmacToken.isWithinLifetime('9999999999999999.not-a-signature', now, 1000),
+                    expiringHmacToken.isWithinLifetime(false, now, 1000)
+                ],
+                [true, false, false, false]
             );
         });
     }
