@@ -30,6 +30,8 @@ const { RoomObjectsApi } = require('./room-objects-api');
 const { ChatSteps } = require('./chat-steps');
 const { LoginServerApi } = require('./login-server-api');
 const { Selectors } = require('../selectors');
+const { GameConst } = require('../../../lib/game/constants');
+const { ChatConst } = require('../../../lib/chat/constants');
 const GameTranslations = require('../../../lib/game/client/snippets/en_US');
 
 class CrossServerHouseAssignment
@@ -38,6 +40,7 @@ class CrossServerHouseAssignment
     static SECOND_HOUSE = 'reldens-house-2';
     static SECOND_SERVER = 'server-2';
     static QUIET_MS = 1500;
+    static LONG_CACHE_MS = 600000;
     static READ_SESSION_ID = () => window.reldens.activeRoomEvents.room.sessionId;
 
     static async assignHouseToSecondServer(context)
@@ -156,6 +159,23 @@ class CrossServerHouseAssignment
             secondServerConfig.serverBaseUrl
         );
         return secondServerConfig;
+    }
+
+    static async rejectMoveAsUnreachable(gameConfig, moverPage)
+    {
+        await LoginServerApi.setServerOverloaded(gameConfig, false, {blockingEnabled: true});
+        await SecurityApi.request(gameConfig, 'POST', '/api/e2e/login-server/remote-servers', {});
+        await SecurityApi.request(gameConfig, 'POST', '/api/e2e/login-server/remote-status', {
+            cacheMs: CrossServerHouseAssignment.LONG_CACHE_MS
+        });
+        await LoginServerApi.setSignedTokensSecret(gameConfig, true);
+        await RoomObjectsApi.placePlayerOnChangePoint(moverPage, gameConfig, Login.TOWN_ROOM_NAME, CrossServerHouseAssignment.SECOND_HOUSE);
+        await expect.poll(
+            async () => (await ChatSteps.fetchTexts(moverPage, ChatConst.TYPES.ERROR)).includes(GameConst.ROOM_UNAVAILABLE.SERVER_UNREACHABLE),
+            {message: 'An unreachable server-2 rejects the move', timeout: TimeConstants.SERVER_RESPONSE}
+        ).toBe(true);
+        await LoginServerApi.setSignedTokensSecret(gameConfig, false);
+        await moverPage.waitForTimeout(CrossServerHouseAssignment.QUIET_MS);
     }
 
     static async expectRefusedMove(context, nextRoomName, message, timeout)
