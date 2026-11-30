@@ -154,52 +154,24 @@ class TestStaleSessionsCheck
         await TestStaleSessionsCheck.expectPlaying(page, gameConfig, gameConfig.e2eUsername, 'The session keeps playing');
     }
 
-    static async fetchStoredPlayerData(gameConfig)
-    {
-        let playerId = await E2eSeedAndRestoreApi.fetchRowId(gameConfig, 'players', {name: gameConfig.e2ePlayerName});
-        let {room_id, x, y} = await E2eSeedAndRestoreApi.fetchPlayerState(gameConfig, gameConfig.e2ePlayerName);
-        let stats = {};
-        for(let statRow of await E2eSeedAndRestoreApi.loadRows(gameConfig, 'playersStats', {player_id: playerId})){
-            stats[statRow.stat_id] = Number(statRow.value);
-        }
-        return {playerId, state: {room_id, x, y}, stats};
-    }
-
-    static async setStoredStats(context, valueOfStatRow)
-    {
-        let {gameConfig, e2eGroup} = context;
-        let {playerId} = await TestStaleSessionsCheck.fetchStoredPlayerData(gameConfig);
-        for(let statRow of await E2eSeedAndRestoreApi.loadRows(gameConfig, 'playersStats', {player_id: playerId})){
-            await E2eSeedAndRestoreApi.updateWithPreserve(
-                gameConfig,
-                e2eGroup,
-                'playersStats',
-                {player_id: playerId, stat_id: Number(statRow.stat_id)},
-                {value: valueOfStatRow(statRow)}
-            );
-        }
-    }
-
     static async runNewerDataKeptTest(context)
     {
         let {page, secondPage, gameConfig, longRun, e2eGroup} = context;
         let secondServerConfig = await TestStaleSessionsCheck.holdSessionsChecks(context);
         await CrossServerHouseAssignment.walkFromTown(context, CrossServerHouseAssignment.SECOND_HOUSE);
         await CrossServerHouseAssignment.storePlayerInTown(context);
-        await TestStaleSessionsCheck.setStoredStats(context, statRow => Number(statRow.value) - 1);
+        await E2eSeedAndRestoreApi.updatePlayerStats(gameConfig, e2eGroup, gameConfig.e2ePlayerName, statRow => Number(statRow.value) - 1);
         await LoginServerApi.setFakeDisconnectServers(gameConfig, e2eGroup, [TestStaleSessionsCheck.REFUSED_CONNECTION_MODE], false);
         await Login.loginRootPlayer(secondPage, gameConfig, longRun);
-        let newerData = await TestStaleSessionsCheck.fetchStoredPlayerData(gameConfig);
+        let newerData = await E2eSeedAndRestoreApi.fetchPlayerData(gameConfig, gameConfig.e2ePlayerName);
         expect(
             await LoginServerApi.checkStaleSessions(secondServerConfig, e2eGroup, true),
             'Server-2 ends the outdated session'
         ).toEqual([gameConfig.e2eUsername]);
         await TestStaleSessionsCheck.expectSessionEnded(page, 'The client on server-2 gets the session ended alert');
         await page.waitForTimeout(TestStaleSessionsCheck.QUIET_MS);
-        expect(
-            await TestStaleSessionsCheck.fetchStoredPlayerData(gameConfig),
-            'The outdated session ends without saving, its house position and full stats never replace the newer login data'
-        ).toEqual(newerData);
+        let storedData = await E2eSeedAndRestoreApi.fetchPlayerData(gameConfig, gameConfig.e2ePlayerName);
+        expect(storedData, 'The outdated session ends without saving over the newer login data').toEqual(newerData);
     }
 
     static async runNewLoginDuringLoadTest(context)
@@ -277,12 +249,10 @@ class TestStaleSessionsCheck
         ).toEqual([gameConfig.e2eUsername]);
         await TestStaleSessionsCheck.expectSessionEnded(page, 'The dead client on server-1 gets the session ended alert');
         await page.waitForTimeout(TestStaleSessionsCheck.QUIET_MS);
-        let endedSessionData = await TestStaleSessionsCheck.fetchStoredPlayerData(gameConfig);
+        let endedSessionData = await E2eSeedAndRestoreApi.fetchPlayerData(gameConfig, gameConfig.e2ePlayerName);
         await page.waitForTimeout(TestStaleSessionsCheck.DEAD_SESSION_GAME_OVER_MS);
-        expect(
-            await TestStaleSessionsCheck.fetchStoredPlayerData(gameConfig),
-            'Once the game over time passed no offline revive of the outdated session wrote its life or the town state'
-        ).toEqual(endedSessionData);
+        let storedData = await E2eSeedAndRestoreApi.fetchPlayerData(gameConfig, gameConfig.e2ePlayerName);
+        expect(storedData, 'Once the game over time passed no offline revive wrote its life or the town state').toEqual(endedSessionData);
     }
 
     static async runNoOtherServersTest(context)
