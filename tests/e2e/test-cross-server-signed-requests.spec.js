@@ -5,11 +5,12 @@
  * Tests the signed requests between the two servers (exclusive group, the second house stored with the server-2
  * address and the town with the server-1 address by CrossServerHouseAssignment): a disconnection token accepted by
  * server-1 is rejected when it is replayed on server-2 (the token names the server it is sent to) and the server-2
- * session is kept until a server-2 token ends it; a server-1 with another signed tokens secret gets its login and its
- * scene joins refused (server-2 answers its disconnection requests with no success) and shows the second house
- * unreachable (server-2 answers its status request with an error, seen with the server blocking on); another server
- * that never answers the disconnect route makes the login and the scene joins fail after the disconnection request
- * timeout and not when that server answers; the server-1 logins and moves keep working while the server-2
+ * session is kept until a server-2 token ends it; a server-1 with another signed tokens secret gets its login refused
+ * (server-2 answers its disconnection request with no success) while its scene change to the forest on server-1 asks
+ * server-2 nothing and goes on (ISSUE #511), and shows the second house unreachable (server-2 answers its status
+ * request with an error, seen with the server blocking on); another server that never answers the disconnect route
+ * is taken as down after the disconnection request timeout, so the login goes on after asking it once, while a scene
+ * change on server-1 never asks it; the server-1 logins and moves keep working while the server-2
  * disconnect route limiter is exhausted from the loopback addresses the servers call each other from; and with the
  * server-2 teams and chat sync limiters exhausted the same way (invalid requests, 429 over the limit), the team of a
  * member crossing to server-2 and a private message from server-1 still reach server-2 (a valid signed request skips
@@ -106,12 +107,21 @@ class TestCrossServerSignedRequests
         await CrossServerHouseAssignment.assignHouseToSecondServer(context);
         await Login.loginRootPlayer(context.page, context.gameConfig, context.longRun);
         await LoginServerApi.setSignedTokensSecret(context.gameConfig, true);
-        await CrossServerHouseAssignment.expectRefusedMove(
+        await TestCrossServerSignedRequests.expectSameServerSceneChange(
             context,
-            Login.FOREST_ROOM_NAME,
-            'Server-2 answers the disconnection request of the forest join with no success: the join is refused',
-            TestCrossServerSignedRequests.REFUSAL_TIMEOUT_MS
+            'A scene change on server-1 asks server-2 nothing, so its refusal of the other secret never stops the forest join'
         );
+    }
+
+    static async expectSameServerSceneChange(context, message)
+    {
+        let {page, gameConfig} = context;
+        await Login.moveThroughChangePoint(page, gameConfig, Login.TOWN_ROOM_NAME, Login.FOREST_ROOM_NAME);
+        await page.waitForTimeout(CrossServerHouseAssignment.QUIET_MS);
+        expect(
+            {room: await Navigation.getCurrentRoomName(page), hasReloadModal: await page.locator(Selectors.reloadModal.container).isVisible()},
+            message
+        ).toEqual({room: Login.FOREST_ROOM_NAME, hasReloadModal: false});
     }
 
     static async runOtherSecretStatusTest(context)
@@ -138,24 +148,24 @@ class TestCrossServerSignedRequests
 
     static async runSilentServerLoginTest(context)
     {
-        await TestCrossServerSignedRequests.setSilentOtherServer(context.gameConfig);
-        await TestCrossServerSignedRequests.expectLoginRefused(
-            context,
-            'The disconnection request to a server that never answers is aborted: the login is refused before its answer'
-        );
-        expect(await LoginServerApi.fetchOtherServerHits(context.gameConfig), 'The other server was asked once').toBe(1);
+        let {page, gameConfig, longRun} = context;
+        await TestCrossServerSignedRequests.setSilentOtherServer(gameConfig);
+        await Login.loginToSelection(page, gameConfig.e2eUsername, gameConfig.e2ePassword, longRun);
+        expect(
+            await LoginServerApi.fetchOtherServerHits(gameConfig),
+            'The disconnection request to a server that never answers is aborted after its timeout and the login goes on'
+        ).toBe(1);
     }
 
     static async runSilentServerJoinTest(context)
     {
         await Login.loginRootPlayer(context.page, context.gameConfig, context.longRun);
         await TestCrossServerSignedRequests.setSilentOtherServer(context.gameConfig);
-        await CrossServerHouseAssignment.expectRefusedMove(
+        await TestCrossServerSignedRequests.expectSameServerSceneChange(
             context,
-            Login.FOREST_ROOM_NAME,
-            'The disconnection request of the forest join is aborted: the join is refused before the server answers',
-            TestCrossServerSignedRequests.REFUSAL_TIMEOUT_MS
+            'A scene change on server-1 asks no other server, so a server that never answers never delays the forest join'
         );
+        expect(await LoginServerApi.fetchOtherServerHits(context.gameConfig), 'The silent server was never asked').toBe(0);
     }
 
     static async exhaustOnLoopbacks(serverConfig, route)
@@ -212,16 +222,16 @@ class TestCrossServerSignedRequests
             test('with another signed tokens secret on server-1 its login is refused', async ({ page, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerSignedRequests.runOtherSecretLoginTest({page, gameConfig, e2eGroup, longRun});
             });
-            test('with another signed tokens secret on server-1 its scene joins are refused', async ({ page, gameConfig, e2eGroup, longRun }) => {
+            test('with another signed tokens secret on server-1 a scene change on server-1 asks server-2 nothing and goes on', async ({ page, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerSignedRequests.runOtherSecretJoinTest({page, gameConfig, e2eGroup, longRun});
             });
             test('with another signed tokens secret on server-1 the second house is unreachable', async ({ page, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerSignedRequests.runOtherSecretStatusTest({page, gameConfig, e2eGroup, longRun});
             });
-            test('a login is refused after the timeout when the other server never answers', async ({ page, gameConfig, longRun }) => {
+            test('an other server that never answers the login disconnection request is taken as down after its timeout', async ({ page, gameConfig, longRun }) => {
                 await TestCrossServerSignedRequests.runSilentServerLoginTest({page, gameConfig, longRun});
             });
-            test('a scene join is refused after the timeout when the other server never answers', async ({ page, gameConfig, longRun }) => {
+            test('a scene change on server-1 never asks an other server that never answers and goes on', async ({ page, gameConfig, longRun }) => {
                 await TestCrossServerSignedRequests.runSilentServerJoinTest({page, gameConfig, longRun});
             });
             test('logins and moves keep working while the server-2 disconnect route limiter is exhausted', async ({ page, gameConfig, e2eGroup, longRun }) => {
