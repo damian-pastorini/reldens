@@ -248,6 +248,39 @@ class TestLoginManagerDisconnect extends BaseTest
         });
     }
 
+    createTwoUsersStaleCheck(endResults, endedUsers)
+    {
+        let userDisconnection = UserDisconnectionBuilder.createForServer(this.victimUserModel, [], {town: 'http://server-a:8080'});
+        userDisconnection.disconnectUsersOnServerChange = true;
+        userDisconnection.activePlayers = new ActivePlayers();
+        userDisconnection.activePlayers.add({id: 7, username: 'victim', login_count: 2}, {sessionId: 's1'}, {roomId: 'room-1'});
+        userDisconnection.activePlayers.add({id: 8, username: 'other', login_count: 2}, {sessionId: 's2'}, {roomId: 'room-1'});
+        userDisconnection.usersManager = {usersRepository: {load: async () => [{id: 7, login_count: 3}, {id: 8, login_count: 3}]}};
+        userDisconnection.disconnectUserFromEveryRoom = async (userModel) => {
+            endedUsers.push(userModel.username);
+            let endResult = endResults[userModel.username];
+            return 'throw' === endResult ? Promise.reject(new Error('Room.')) : endResult;
+        };
+        return userDisconnection;
+    }
+
+    async testAFailedSessionEndNeverSkipsTheNextUsers()
+    {
+        await this.test('a sessions check whose end of one user throws or answers false still ends the next users and reports only the ended ones (ISSUE #525)', async () => {
+            let results = [];
+            for(let endResults of [{victim: 'throw', other: true}, {victim: false, other: true}, {victim: true, other: 'throw'}]){
+                let endedUsers = [];
+                let userDisconnection = this.createTwoUsersStaleCheck(endResults, endedUsers);
+                results.push([await userDisconnection.closeStaleSessions(), endedUsers]);
+            }
+            this.assert.deepStrictEqual(results, [
+                [['other'], ['victim', 'other']],
+                [['other'], ['victim', 'other']],
+                [['victim'], ['victim', 'other']]
+            ]);
+        });
+    }
+
     async testALoginKeepsItsNewLoginCountInTheSession()
     {
         await this.test('a login keeps the stored login count in its session user, a failed update keeps the previous one', async () => {
