@@ -16,7 +16,8 @@
  * LoginServerState reset), counting the requests of each mode and recording the errors logged for the spec group; and
  * the sessions check (closeStaleSessions) held for the spec group, so its interval never runs during a test, and run
  * on request, also with its stored users load failing or held until the release (so a spec acts while the check waits
- * on that load). The reset restores all of them before every test and clears the loopback addresses counters of every
+ * on that load), and the user disconnection of one username throwing or answering false (so a check ending several
+ * users meets one failed end), with the LoginCountUpdateHold endpoints registered next to them. The reset restores all of them before every test and clears the loopback addresses counters of every
  * route limiter, since the other servers of a test run call the limited routes (disconnect user, server status) from
  * the loopback address.
  *
@@ -27,7 +28,8 @@ const { ipKeyGenerator } = require('express-rate-limit');
 const { ServerUrlMatcher } = require('../../../lib/game/server-url-matcher');
 const { GameConst } = require('../../../lib/game/constants');
 const { LiveObjectsOverrides } = require('./live-objects-overrides');
-const { Logger, sc } = require('@reldens/utils');
+const { LoginCountUpdateHold } = require('./login-count-update-hold');
+const { ErrorManager, Logger, sc } = require('@reldens/utils');
 
 class ServersSignedRequestsState
 {
@@ -139,6 +141,20 @@ class ServersSignedRequestsState
         return {closedUsernames: false === run ? [] : await closeStaleSessions.call(userDisconnection)};
     }
 
+    static failUserDisconnection(serverManager, groupKey, username, rejects)
+    {
+        ServersSignedRequestsState.recordLoggedErrors(groupKey);
+        let userDisconnection = serverManager.loginManager.userDisconnection;
+        let disconnectUserFromEveryRoom = userDisconnection.disconnectUserFromEveryRoom;
+        LiveObjectsOverrides.changeProperty(groupKey, userDisconnection, 'disconnectUserFromEveryRoom', async (userModel, ...disconnectArguments) => {
+            if(username !== sc.get(userModel, 'username', '')){
+                return await disconnectUserFromEveryRoom.call(userDisconnection, userModel, ...disconnectArguments);
+            }
+            return rejects ? ErrorManager.error('E2E forced user disconnection failure.') : false;
+        }, false);
+        return {username, rejects};
+    }
+
     static async releaseStaleSessionsCheck()
     {
         if(!ServersSignedRequestsState.heldStaleSessionsCheck){
@@ -175,6 +191,15 @@ class ServersSignedRequestsState
                 sc.get(request.body, 'run', false)
             ));
         });
+        app.post('/api/e2e/login-server/failed-user-disconnection', (request, response) => {
+            response.json(ServersSignedRequestsState.failUserDisconnection(
+                serverManager,
+                sc.get(request.body, 'group', ''),
+                String(sc.get(request.body, 'username', '')),
+                true === sc.get(request.body, 'rejects', false)
+            ));
+        });
+        LoginCountUpdateHold.registerEndpoints(serverManager);
         app.post('/api/e2e/login-server/stale-sessions-check/release', async (request, response) => {
             response.json(await ServersSignedRequestsState.releaseStaleSessionsCheck());
         });
