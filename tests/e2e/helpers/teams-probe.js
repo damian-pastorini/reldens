@@ -3,7 +3,7 @@
  * Reldens - Teams Probe
  *
  * Server side e2e endpoints for the teams specs: the live teams of the teams plugin (each team by its owner id with its
- * owner and members player ids), the session id of the owner client a team sends its owner messages to, the team
+ * owner and members player ids and the login count this server knows for each member), the session id of the owner client a team sends its owner messages to, the team
  * record a scene change leaves for a player seeded for a logged out group player (the state a disconnection during a
  * scene change leaves, so its next login joins that team again; the players reset deletes it), the pending invites (by the inviting player id, the invited players ids) and the
  * loaded clans (each clan by its id with its owner, members, connected players and pending invites players ids). Its
@@ -17,16 +17,18 @@
  * the spec group, so only the release ends a held answer); every answer carries the member data of
  * the moment it was asked, the member name of a fake server can change, the held answers are released all at once, only
  * the oldest or only the newest one, as answers or as failures; a fake server also sends its own signed update, member
- * leave (its member by default, or the given player id and session id of the removed player or of the owner on a
+ * leave (its member by default, or the given player id and login count of the removed player or of the owner on a
  * disband) or clan members change to this server, also as an unknown sender (an address that is not one of the other
- * servers, with another member id) or with a raw payload, answering the sync answer it got, and a local team player is moved to a fake server (the team move a room
- * change on that server starts); a method of the teams or clans sync of this server answers false for the next calls
+ * servers, with another member id) or with a raw payload, answering the sync answer it got, and a local team player is moved to a fake server or to the given server
+ * address (the team move a room change to that server starts, its arrival sent there while the player client stays
+ * here, so that server holds the pending arrival until the player walks there); a method of the teams or clans sync of this server answers false for the next calls
  * (a refused arrival, restored by the group reset); a new setup releases the answers still held, and their state is read
  * with the unanswered servers, remote members, remote members names and outdated update ids of the group.
  *
  */
 
 const { LiveObjectsOverrides } = require('./live-objects-overrides');
+const { TeamArrivalTimerProbe } = require('./team-arrival-timer-probe');
 const { TeamsConst } = require('../../../lib/teams/constants');
 const { GameConst } = require('../../../lib/game/constants');
 const { Logger, sc } = require('@reldens/utils');
@@ -232,14 +234,15 @@ class TeamsProbe
                 sc.get(request.body, 'rawPayload', false)
             ));
         });
-        app.post('/api/e2e/teams/fake-servers/move', async (request, response) => {
-            let fakeServer = sc.get(TeamsProbe.fakeServers, String(sc.get(request.body, 'key', '')), false);
+        app.post('/api/e2e/teams/move-member', async (request, response) => {
+            let fakeServer = sc.get(TeamsProbe.fakeServers, String(sc.get(request.body, 'key', '')), {});
+            let serverUrl = String(sc.get(request.body, 'serverUrl', sc.get(fakeServer, 'serverUrl', '')));
             let team = TeamsProbe.fetchGroup(serverManager, String(sc.get(request.body, 'groupId', '')));
             let playerSchema = sc.get(team ? team.players : {}, String(sc.get(request.body, 'playerId', '')), false);
-            if(!fakeServer || !playerSchema){
-                return response.json({error: 'Fake server or team player not found.'});
+            if('' === serverUrl || !playerSchema){
+                return response.json({error: 'Server or team player not found.'});
             }
-            return response.json({moved: await team.serversSync.moveMemberToServer(playerSchema, fakeServer.serverUrl)});
+            return response.json({moved: await team.serversSync.moveMemberToServer(playerSchema, serverUrl)});
         });
         app.post('/api/e2e/teams/sync-method-failure', (request, response) => {
             let syncKey = sc.get(TeamsProbe.FAKE_GROUP_KINDS, String(sc.get(request.body, 'kind', 'teams')), TeamsProbe.FAKE_GROUP_KINDS.teams).syncKey;
@@ -272,10 +275,15 @@ class TeamsProbe
         let teams = {};
         for(let ownerId of Object.keys(teamsPlugin.teams)){
             let team = teamsPlugin.teams[ownerId];
+            let playersIds = Object.keys(Object.assign({}, team.players, team.remotePlayers));
+            let loginCounts = {};
+            for(let playerId of playersIds){
+                loginCounts[playerId] = teamsPlugin.teamCrossServerStateSync.fetchMemberLoginCount(team, playerId);
+            }
             teams[ownerId] = {
                 ownerId: Number(team.owner.player_id),
-                playersIds: Object.keys(Object.assign({}, team.players, team.remotePlayers)).map(Number)
-                    .sort((idA, idB) => idA - idB)
+                playersIds: playersIds.map(Number).sort((idA, idB) => idA - idB),
+                loginCounts
             };
         }
         let pendingInvites = {};
@@ -319,6 +327,7 @@ class TeamsProbe
             response.json({ownerSessionId: team ? String(sc.get(team.ownerClient, 'sessionId', '')) : ''});
         });
         TeamsProbe.registerFakeServersEndpoints(serverManager);
+        TeamArrivalTimerProbe.registerEndpoints(serverManager);
         Logger.info('[teams-probe] Teams endpoints registered.');
     }
 
