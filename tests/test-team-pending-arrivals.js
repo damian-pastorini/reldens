@@ -14,6 +14,7 @@
 const { BaseTest } = require('./base-test');
 const { ClanFixturesBuilder } = require('./fixtures/clan-fixtures-builder');
 const { TeamsConst } = require('../lib/teams/constants');
+const { sc } = require('@reldens/utils');
 
 class TestTeamPendingArrivals extends BaseTest
 {
@@ -23,8 +24,8 @@ class TestTeamPendingArrivals extends BaseTest
         super(config);
         this.serversUrls = {self: 'http://self:8080', b: 'http://server-b:8080', c: 'http://server-c:8080'};
         this.arrivalPlayers = {
-            7: {serverUrl: this.serversUrls.b, data: {name: 'owner7', player_id: 7, sessionId: 's7'}},
-            6: {serverUrl: this.serversUrls.self, data: {name: 'player6', player_id: 6, sessionId: 's6'}}
+            7: {serverUrl: this.serversUrls.b, loginCount: 8, data: {name: 'owner7', player_id: 7, sessionId: 's7'}},
+            6: {serverUrl: this.serversUrls.self, loginCount: 3, data: {name: 'player6', player_id: 6, sessionId: 's6'}}
         };
     }
 
@@ -44,17 +45,18 @@ class TestTeamPendingArrivals extends BaseTest
             let serversSync = this.createRecordedServersSync([]);
             await serversSync.receiveArrival('7', {arrivingPlayerId: '6', players: this.arrivalPlayers});
             let updateAnswer = serversSync.receiveUpdate('7', {serverUrl: this.serversUrls.b, players: {7: this.arrivalPlayers[7]}});
-            let leaveResult = await serversSync.receiveLeave('7', {playerId: '6', sessionId: 's6'});
+            let leaveResult = await serversSync.receiveLeave('7', {playerId: '6', loginCount: 3});
             this.assert.deepStrictEqual(
                 [
                     Object.keys(updateAnswer.players),
                     updateAnswer.players[6].serverUrl,
+                    updateAnswer.players[6].loginCount,
                     updateAnswer.players[6].data.sessionId,
                     leaveResult,
                     serversSync.teamsPlugin.teamChangingRoomPlayers,
                     Object.keys(serversSync.teamsPlugin.teams)
                 ],
-                [['6'], this.serversUrls.self, 's6', true, {}, ['1']]
+                [['6'], this.serversUrls.self, 3, 's6', true, {}, ['1']]
             );
         });
     }
@@ -70,7 +72,10 @@ class TestTeamPendingArrivals extends BaseTest
             let pendingArrival = await serversSync.receiveArrival('7', {arrivingPlayerId: '6', players: this.arrivalPlayers});
             let pendingTeamId = serversSync.teamsPlugin.teamChangingRoomPlayers['6'].teamId;
             let teamCopy = serversSync.teamsPlugin.teams[7];
-            let drops = [await serversSync.dropUnclaimedArrival('5', teamCopy), await serversSync.dropUnclaimedArrival('6', teamCopy)];
+            let drops = [
+                await serversSync.dropUnclaimedArrival('5', teamCopy, {teamId: 7}),
+                await serversSync.dropUnclaimedArrival('6', teamCopy, serversSync.teamsPlugin.teamChangingRoomPlayers['6'])
+            ];
             this.assert.deepStrictEqual(
                 [
                     refusedArrival,
@@ -90,7 +95,7 @@ class TestTeamPendingArrivals extends BaseTest
                     [false, true],
                     {},
                     ['1'],
-                    [[this.serversUrls.b, TeamsConst.SYNC.LEAVE, 7, {playerId: '6', sessionId: 's6'}]]
+                    [[this.serversUrls.b, TeamsConst.SYNC.LEAVE, 7, {playerId: '6', loginCount: 3}]]
                 ]
             );
         });
@@ -111,9 +116,9 @@ class TestTeamPendingArrivals extends BaseTest
                     {},
                     ['1'],
                     [
-                        [this.serversUrls.b, TeamsConst.SYNC.LEAVE, 7, {playerId: '6', sessionId: 's6'}],
-                        [this.serversUrls.b, TeamsConst.SYNC.LEAVE, 1, {playerId: '4', sessionId: ''}],
-                        [this.serversUrls.c, TeamsConst.SYNC.LEAVE, 1, {playerId: '4', sessionId: ''}]
+                        [this.serversUrls.b, TeamsConst.SYNC.LEAVE, 7, {playerId: '6', loginCount: 3}],
+                        [this.serversUrls.b, TeamsConst.SYNC.LEAVE, 1, {playerId: '4', loginCount: 0}],
+                        [this.serversUrls.c, TeamsConst.SYNC.LEAVE, 1, {playerId: '4', loginCount: 0}]
                     ]
                 ]
             );
@@ -141,13 +146,82 @@ class TestTeamPendingArrivals extends BaseTest
         });
     }
 
+    async testADroppedArrivalLeavesNoStaleMemberInTheTeamCopy()
+    {
+        await this.test('a dropped arrival removes the old remote entry of its player from the team copy and updates the local members (ISSUE #542)', async () => {
+            let sentRequests = [];
+            let serversSync = this.createRecordedServersSync(sentRequests);
+            let localMessages = [];
+            let players = Object.assign({}, this.arrivalPlayers, {
+                5: {serverUrl: this.serversUrls.b, loginCount: 4, data: {name: 'player5', player_id: 5, sessionId: 's5'}}
+            });
+            serversSync.localPlayers['5'] = {
+                playerSchema: {player_id: '5', playerName: 'player5', currentTeam: false, stats: {}, statsBase: {}},
+                client: {send: (type, message) => localMessages.push(Object.keys(sc.get(message, 'players', {})))}
+            };
+            await serversSync.receiveArrival('7', {arrivingPlayerId: '5', players});
+            players[6] = {serverUrl: this.serversUrls.b, loginCount: 3, data: {name: 'player6', player_id: 6, sessionId: 's6'}};
+            await serversSync.receiveUpdate('7', {serverUrl: this.serversUrls.b, players: {7: players[7], 6: players[6]}});
+            await serversSync.receiveArrival('7', {arrivingPlayerId: '6', players: Object.assign({}, players, {6: this.arrivalPlayers[6]})});
+            localMessages.length = 0;
+            await serversSync.dropRejectedArrivals({related_players: [{id: 6}]});
+            let teamCopy = serversSync.teamsPlugin.teams[7];
+            this.assert.deepStrictEqual(
+                [Object.keys(teamCopy.players), Object.keys(teamCopy.remotePlayers), localMessages, sentRequests.map(request => request[3])],
+                [['5'], ['7'], [['7']], [{playerId: '6', loginCount: 3}]]
+            );
+        });
+    }
+
+    async testAnOldArrivalTimerNeverDropsANewerArrival()
+    {
+        await this.test('the timer of a claimed arrival never drops a newer arrival of the same player to the same team (ISSUE #541)', async () => {
+            let sentRequests = [];
+            let serversSync = this.createRecordedServersSync(sentRequests);
+            await serversSync.receiveArrival('7', {arrivingPlayerId: '6', players: this.arrivalPlayers});
+            let claimedArrival = serversSync.teamsPlugin.teamChangingRoomPlayers['6'];
+            delete serversSync.teamsPlugin.teamChangingRoomPlayers['6'];
+            await serversSync.receiveArrival('7', {arrivingPlayerId: '6', players: this.arrivalPlayers});
+            let newerArrival = serversSync.teamsPlugin.teamChangingRoomPlayers['6'];
+            let staleDrop = await serversSync.dropUnclaimedArrival('6', serversSync.teamsPlugin.teams[7], claimedArrival);
+            this.assert.deepStrictEqual(
+                [staleDrop, serversSync.teamsPlugin.teamChangingRoomPlayers['6'] === newerArrival, Object.keys(serversSync.teamsPlugin.teams), sentRequests],
+                [false, true, ['1', '7'], []]
+            );
+        });
+    }
+
+    async testAPendingArrivalKeepsTheTeamCopyForTheOtherArrivals()
+    {
+        await this.test('a dropped arrival or the last local member moving away keeps the team copy another pending arrival waits for (ISSUE #540)', async () => {
+            let serversSync = this.createRecordedServersSync([]);
+            let players = Object.assign({
+                9: {serverUrl: this.serversUrls.self, loginCount: 2, data: {name: 'player9', player_id: 9, sessionId: 's9'}}
+            }, this.arrivalPlayers);
+            await serversSync.receiveArrival('7', {arrivingPlayerId: '6', players});
+            await serversSync.receiveArrival('7', {arrivingPlayerId: '9', players});
+            await serversSync.dropRejectedArrivals({related_players: [{id: 6}]});
+            let teamsAfterFirstDrop = Object.keys(serversSync.teamsPlugin.teams);
+            await serversSync.dropRejectedArrivals({related_players: [{id: 9}]});
+            let teamsAfterLastDrop = Object.keys(serversSync.teamsPlugin.teams);
+            serversSync.teamsPlugin.teamChangingRoomPlayers['8'] = {teamId: 1};
+            let owner = serversSync.teamsPlugin.teams[1].owner;
+            owner.currentTeam = 1;
+            let isMoved = await serversSync.moveMemberToServer(owner, this.serversUrls.b);
+            this.assert.deepStrictEqual(
+                [teamsAfterFirstDrop, teamsAfterLastDrop, isMoved, Object.keys(serversSync.teamsPlugin.teams)],
+                [['1', '7'], ['1'], true, ['1']]
+            );
+        });
+    }
+
     async testTheLeaveOfADroppedArrivalEndsATeamOfOne()
     {
         await this.test('the leave of a dropped arrival ends the team of one on the owner server and a team with another member continues (ISSUE #524)', async () => {
             let teamOfTwo = ClanFixturesBuilder.createTeamOnThreeServers(this.serversUrls, []);
             delete teamOfTwo.remotePlayers[3];
             let teamOfThree = ClanFixturesBuilder.createTeamOnThreeServers(this.serversUrls, []);
-            let leavePayload = {playerId: '2', sessionId: 's2'};
+            let leavePayload = {playerId: '2', loginCount: 5};
             let leaveResults = [
                 await teamOfTwo.serversSync.receiveLeave(1, leavePayload),
                 await teamOfThree.serversSync.receiveLeave(1, leavePayload)
