@@ -142,6 +142,30 @@ class TestCrossServerClans
         );
     }
 
+    static async runRejectedMoveKeepsClanTest(context)
+    {
+        let {gameConfig} = context;
+        await CrossServerHouseAssignment.assignHouseToSecondServer(context);
+        let {clanId, players} = await ClanSteps.enterWithClan(context, 2, 1);
+        await CrossServerHouseAssignment.rejectMoveAsUnreachable(gameConfig, players[1].page);
+        await ClanSteps.expectConnected(gameConfig, clanId, players, 'The rejected move keeps the member connected to its clan');
+        await ClanSteps.expectStat(gameConfig, players[1], Login.TOWN_ROOM_NAME, true, 'The rejected move keeps the clan modifier');
+    }
+
+    static async runOwnerRemovesRemoteMemberTest(context)
+    {
+        let {clanId, mover, stayer} = await TestCrossServerClans.enterAndMove(context, 1, 1);
+        await TestCrossServerClans.expectPanelLines(stayer.page, TestCrossServerClans.CONNECTED_LINE, mover, 1, 'The owner lists the member on server-2 online');
+        await ClanSteps.leave(stayer, clanId, mover.playerId);
+        await TestCrossServerClans.expectPanelLines(
+            stayer.page,
+            TestCrossServerClans.CONNECTED_LINE,
+            mover,
+            0,
+            'The owner on server-1 stops listing online the member it removed while it plays on server-2'
+        );
+    }
+
     static async runOwnerDisbandsTest(context)
     {
         let {clanId, mover, stayer} = await TestCrossServerClans.enterAndMove(context, 1, 0);
@@ -266,6 +290,12 @@ class TestCrossServerClans
             });
             test('a clan member logging in on server-1 after a leave on server-2 gets the stored members', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerClans.runLoginAfterChangeTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('a clan member move rejected by an unreachable server-2 keeps it connected with its clan modifier', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerClans.runRejectedMoveKeepsClanTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('a clan owner on server-1 removing a member that plays on server-2 stops listing it online', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerClans.runOwnerRemovesRemoteMemberTest({page, secondPage, gameConfig, e2eGroup, longRun});
             });
             test('a clan disbanded by its owner on server-2 sends the member on server-1 back to the create form', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerClans.runOwnerDisbandsTest({page, secondPage, gameConfig, e2eGroup, longRun});
