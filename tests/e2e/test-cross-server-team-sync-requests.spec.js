@@ -21,6 +21,7 @@ const { CrossServerHouseAssignment } = require('./helpers/cross-server-house-ass
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { TimeConstants } = require('./helpers/time-constants');
 const { TeamsConst } = require('../../lib/teams/constants');
+const { GameConst } = require('../../lib/game/constants');
 let test = BaseE2eTest.test;
 let expect = BaseE2eTest.expect;
 
@@ -31,6 +32,9 @@ class TestCrossServerTeamSyncRequests
     static UNKNOWN_ACTION = 'e2e-unknown-action';
     static INVALID_ARRIVING_PLAYER_ID = '-3';
     static INVALID_GROUP_ID = '990001';
+    static SMALL_PAYLOAD_LENGTH = 32;
+    static LIFETIME_EXCESS_MS = 5000;
+    static LIMITER_REQUESTS_CAP = 1000;
 
     static async formTeamWithFakeServers(context)
     {
@@ -150,9 +154,74 @@ class TestCrossServerTeamSyncRequests
             .toHaveCount(0, {timeout: TimeConstants.SERVER_RESPONSE});
     }
 
+    static async postSignedSyncRequest(page, gameConfig, payloadLength, expiresInMs)
+    {
+        let signed = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/security/signed-sync-request', {payloadLength, expiresInMs});
+        expect(signed.payloadLength, 'The signed request payload has the asked length').toBe(payloadLength);
+        let answer = await page.request.post(SecurityApi.baseUrl(gameConfig)+signed.routePath, {data: signed.requestBody});
+        expect(answer.status(), 'The signed route never answers a server error').toBeLessThan(500);
+        return {status: answer.status(), isSuccess: (await answer.json()).isSuccess};
+    }
+
+    static async runSignedShapeLimitsTest(context)
+    {
+        let {page, gameConfig} = context;
+        let maxLength = GameConst.SIGNED_TOKENS.SERVERS_SYNC_MAX_PAYLOAD_LENGTH;
+        let maxLifetime = GameConst.SIGNED_TOKENS.SERVERS_SYNC_MAX_LIFETIME;
+        let post = (payloadLength, expiresInMs) => TestCrossServerTeamSyncRequests.postSignedSyncRequest(page, gameConfig, payloadLength, expiresInMs);
+        expect(
+            [
+                await post(TestCrossServerTeamSyncRequests.SMALL_PAYLOAD_LENGTH, GameConst.SIGNED_TOKENS.SERVERS_SYNC_EXPIRATION),
+                await post(maxLength, GameConst.SIGNED_TOKENS.SERVERS_SYNC_EXPIRATION),
+                await post(TestCrossServerTeamSyncRequests.SMALL_PAYLOAD_LENGTH, maxLifetime),
+                await post(maxLength + 1, GameConst.SIGNED_TOKENS.SERVERS_SYNC_EXPIRATION),
+                await post(TestCrossServerTeamSyncRequests.SMALL_PAYLOAD_LENGTH, maxLifetime + TestCrossServerTeamSyncRequests.LIFETIME_EXCESS_MS)
+            ],
+            'Signed requests within the payload and lifetime limits pass, one character or a token lifetime over them is refused'
+        ).toEqual([
+            {status: 200, isSuccess: true},
+            {status: 200, isSuccess: true},
+            {status: 200, isSuccess: true},
+            {status: 200, isSuccess: false},
+            {status: 200, isSuccess: false}
+        ]);
+    }
+
+    static async runCountedShapeLimitsTest(context)
+    {
+        let {page, gameConfig} = context;
+        let limited = false;
+        for(let requestIndex = 0; !limited && requestIndex < TestCrossServerTeamSyncRequests.LIMITER_REQUESTS_CAP; requestIndex++){
+            let answer = await TestCrossServerTeamSyncRequests.postSignedSyncRequest(
+                page,
+                gameConfig,
+                TestCrossServerTeamSyncRequests.SMALL_PAYLOAD_LENGTH,
+                GameConst.SIGNED_TOKENS.SERVERS_SYNC_MAX_LIFETIME + TestCrossServerTeamSyncRequests.LIFETIME_EXCESS_MS
+            );
+            limited = SecurityApi.TOO_MANY_REQUESTS_STATUS === answer.status ? answer : false;
+        }
+        expect(limited, 'Signed requests whose token outlives the max lifetime are counted by the invalid requests limiter')
+            .toEqual({status: SecurityApi.TOO_MANY_REQUESTS_STATUS, isSuccess: false});
+        expect(
+            await TestCrossServerTeamSyncRequests.postSignedSyncRequest(
+                page,
+                gameConfig,
+                TestCrossServerTeamSyncRequests.SMALL_PAYLOAD_LENGTH,
+                GameConst.SIGNED_TOKENS.SERVERS_SYNC_EXPIRATION
+            ),
+            'A normal signed request still passes while the invalid requests limiter is exhausted'
+        ).toEqual({status: 200, isSuccess: true});
+    }
+
     static run()
     {
         test.describe('Cross Server Team Sync Requests', () => {
+            test('signed teams sync requests over the payload length or the token lifetime limit are refused, within them pass', async ({ page, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerTeamSyncRequests.runSignedShapeLimitsTest({page, gameConfig, e2eGroup, longRun});
+            });
+            test('signed requests over the token lifetime limit are counted by the invalid requests limiter and a normal one still passes', async ({ page, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerTeamSyncRequests.runCountedShapeLimitsTest({page, gameConfig, e2eGroup, longRun});
+            });
             test('a team arrival whose team copy creation server-2 cancels is refused and the mover leaves the team', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerTeamSyncRequests.runCancelledRemoteTeamTest({page, secondPage, gameConfig, e2eGroup, longRun});
             });
