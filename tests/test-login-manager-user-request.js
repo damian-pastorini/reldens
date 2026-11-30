@@ -219,7 +219,7 @@ class TestLoginManagerUserRequest extends BaseTest
             let startMessages = [];
             let client = {sessionId: 'session-a', send: (type, message) => startMessages.push(message.act)};
             let endedSessions = [];
-            roomGame.activePlayerByUserName = (username) => ({sessionId: username+'-other-session', client: {}});
+            roomGame.activePlayerByUserName = (username) => -1 === endedSessions.indexOf(username) && {sessionId: username+'-other-session', client: {}};
             roomGame.disconnectUserFromEveryOtherRoom = async (userModel) => endedSessions.push(userModel.username);
             roomGame.disconnectBySessionId = (sessionId) => endedSessions.push(sessionId);
             await roomGame.onJoin(client, {selectedPlayer: 1}, {username: 'moved', isLoginContinued: true});
