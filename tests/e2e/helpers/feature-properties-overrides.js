@@ -6,9 +6,10 @@
  * list (like the users plugin "usePlayerSpeedProperty" or the rewards subscriber "splitExperience", values the features
  * read from the config once on start; an array item is reached by its index in the path, like
  * "rewards/package/rewardsEventsHandler/activeRewards/0/eventData"), and that cancels a server event for a group (a
- * listener added once per event name sets the given flag of the event data, continueEvent by default or the flag of
- * that event like continueStart, false while the cancelled flag of that event is on, and counts every event it
- * cancelled, read by event name), both kept and restored per parallel spec group by LiveObjectsOverrides.
+ * listener added once per event name sets false the flag of the event data the latest cancel gave, continueEvent by
+ * default, the flag of that event like continueStart or a nested one like result.confirm, while that event is
+ * cancelled, and counts every event it cancelled, read by event name), both kept and restored per parallel spec group
+ * by LiveObjectsOverrides.
  *
  */
 
@@ -37,16 +38,19 @@ class FeaturePropertiesOverrides
             FeaturePropertiesOverrides.cancelledEvents[eventName] = false;
             FeaturePropertiesOverrides.cancelledEventsCounts[eventName] = 0;
             serverManager.events.on(eventName, (event) => {
-                if(FeaturePropertiesOverrides.cancelledEvents[eventName]){
-                    event[flagKey] = false;
+                let cancelledFlagKey = FeaturePropertiesOverrides.cancelledEvents[eventName];
+                if(cancelledFlagKey){
+                    let flagPath = String(cancelledFlagKey).split('.');
+                    let lastKey = flagPath.pop();
+                    sc.getByPath(event, flagPath, event)[lastKey] = false;
                     FeaturePropertiesOverrides.cancelledEventsCounts[eventName]++;
                 }
             });
         }
-        LiveObjectsOverrides.changeProperty(groupKey, FeaturePropertiesOverrides.cancelledEvents, eventName, true, false);
+        LiveObjectsOverrides.changeProperty(groupKey, FeaturePropertiesOverrides.cancelledEvents, eventName, String(flagKey), false);
         return {
             eventName,
-            cancelled: FeaturePropertiesOverrides.cancelledEvents[eventName],
+            cancelled: Boolean(FeaturePropertiesOverrides.cancelledEvents[eventName]),
             cancelledCount: FeaturePropertiesOverrides.cancelledEventsCounts[eventName]
         };
     }
