@@ -12,7 +12,8 @@
  * stays open and a player in a trade that accepts another invite ends the old trade for its old partner; a player with
  * its own invite pending that accepts another invite drops its invite, so the old invited player neither joins nor
  * cancels the new trade, live or once it is closed (ISSUE #475); two players
- * inviting the same player give one request box per inviter; an unrelated player gets no trade message or box; and two
+ * inviting the same player give one request box per inviter, and that player accepting both invites in the same tick
+ * gets one trade with the first inviter that the second accept never cancels (PR #401 review comment 4685401558); an unrelated player gets no trade message or box; and two
  * players that invite each other and both accept get one consistent trade: the first accept starts it, the crossed
  * second accept is refused (both players are in an exchange) and never cancels it, and the offer works on it.
  *
@@ -199,6 +200,23 @@ class TestTradingRequests
         }
     }
 
+    static async runTwoInvitesAcceptedAtOnceTest(context)
+    {
+        let [first, invited, second] = await TestTradingRequests.enter(context);
+        await TradeSteps.start(first, invited);
+        await TradeSteps.start(second, invited);
+        await TradeSteps.waitForMessages(invited, InventoryConst.ACTIONS.TRADE_START, 2);
+        await RoomMessagesRecorder.sendMessages(invited.page, [first, second].map(
+            (inviter) => ({act: InventoryConst.ACTIONS.TRADE_ACCEPTED, id: inviter.sessionId, value: TradeSteps.ACCEPT})
+        ));
+        await invited.page.waitForTimeout(TradeSteps.SETTLE_MS);
+        expect((await TradeSteps.fetchState(context, invited)).trade.ownersIds, 'The first accepted invite starts the trade')
+            .toEqual({A: first.sessionId, B: invited.sessionId});
+        await TradeSteps.expectTradeOpen(context, first, true, 'The accept sent in the same tick never cancels the first trade');
+        await TradeSteps.expectNoTradeShow([second], 'The second inviter gets no trade');
+        await TradeSteps.expectLocked(context, second, false, 'The second inviter inventory is not locked');
+    }
+
     static async runAcceptWhileTradingTest(context)
     {
         let [newInviter, invited, oldPartner] = await TestTradingRequests.enter(context);
@@ -230,6 +248,9 @@ class TestTradingRequests
             });
             test('with the new exchange cancel on a new trade cancels the open exchange and the old box stays', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestTradingRequests.runNewTradeCancelsPreviousTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
+            });
+            test('two invites to the same player accepted in the same tick start one trade and never cancel it', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
+                await TestTradingRequests.runTwoInvitesAcceptedAtOnceTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
             });
             test('two inviters give one request box each', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestTradingRequests.runTwoInvitersTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
