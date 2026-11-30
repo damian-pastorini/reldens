@@ -221,14 +221,15 @@ class TeamSteps
         expect(sent.sent, 'The fake server '+key+' sends its '+action+' to this server: '+sent.error).toBe(true);
     }
 
-    static async moveToFakeServer(gameConfig, key, teamId, player)
+    static async moveToServer(gameConfig, target, teamId, player)
     {
-        let moved = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/move', {
-            key,
-            groupId: teamId,
-            playerId: player.playerId
-        });
-        expect(moved.moved, player.playerName+' moves to the fake server '+key+': '+moved.error).toBe(true);
+        let moved = await SecurityApi.request(
+            gameConfig,
+            'POST',
+            '/api/e2e/teams/move-member',
+            Object.assign({groupId: teamId, playerId: player.playerId}, target)
+        );
+        expect(moved.moved, player.playerName+' moves to '+(target.key || target.serverUrl)+': '+moved.error).toBe(true);
     }
 
     static async holdTwoUpdates(gameConfig, owner, ownerLife, groupId)
