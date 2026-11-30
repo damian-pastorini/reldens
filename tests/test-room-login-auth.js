@@ -32,7 +32,8 @@ class TestRoomLoginAuth extends BaseTest
         roomLogin.roomType = RoomsConst.ROOM_TYPE_SCENE;
         roomLogin.roomsLoginWindowMs = 60000;
         roomLogin.roomsLoginMaxJoins = 2;
-        roomLogin.events = {emitSync: async () => true};
+        roomLogin.emittedEvents = [];
+        roomLogin.events = {emitSync: async () => true, emit: async (eventName) => roomLogin.emittedEvents.push(eventName)};
         roomLogin.loginManager = {
             gameLogin: {
                 processUserRequest: async (options) => {
@@ -128,10 +129,21 @@ class TestRoomLoginAuth extends BaseTest
                 let broadcasts = [];
                 let loadedUser = {id: 1, username: 'victim', email: 'victim@reldens.com', related_players: []};
                 let roomLogin = this.createRoomLogin({user: loadedUser, isActiveHere, broadcasts}, []);
-                await roomLogin.onAuth({}, {username: 'victim', password: 'valid', isSceneChange}, this.request);
-                askedServers.push(broadcasts);
+                let authUser = await roomLogin.onAuth({}, {username: 'victim', password: 'valid', isSceneChange}, this.request);
+                askedServers.push([broadcasts, authUser.isLoginContinued]);
             }
-            this.assert.deepStrictEqual(askedServers, [[], [true], [false], [false]]);
+            this.assert.deepStrictEqual(askedServers, [[[], true], [[true], false], [[false], false], [[false], false]]);
+        });
+    }
+
+    async testASceneChangeJoinKeepsTheLoginCountOfTheSessionHere()
+    {
+        await this.test('a scene change join of a user active here keeps the login count of the session here, not a raised stored one (ISSUE #520)', async () => {
+            let loadedUser = {id: 1, username: 'victim', email: 'victim@reldens.com', related_players: [], login_count: 4};
+            let roomLogin = this.createRoomLogin({user: loadedUser, isActiveHere: true}, []);
+            roomLogin.loginManager.activePlayers.fetchByUserNameInAnyRoom = () => ({userModel: {login_count: 3}});
+            let authUser = await roomLogin.onAuth({}, {username: 'victim', password: 'valid', isSceneChange: true}, this.request);
+            this.assert.deepStrictEqual([authUser.login_count, authUser.isLoginContinued], [3, true]);
         });
     }
 
@@ -287,6 +299,30 @@ class TestRoomLoginAuth extends BaseTest
                 roomLogin.onAuth({}, {username: 'victim', password: 'valid'}, this.request),
                 {message: GameConst.SERVER_BUSY_MESSAGE}
             );
+            this.assert.deepStrictEqual(roomLogin.emittedEvents, ['reldens.sceneArrivalRejected']);
+        });
+    }
+
+    async testAServerChangeGameRoomJoinIsCheckedAsAnArrivalWhileBlocking()
+    {
+        await this.test('a server change game room join while blocking is rejected as an arrival (ISSUE #523) and accepted for a player of a scene here', async () => {
+            let results = [];
+            for(let userSessionRoomType of [RoomsConst.ROOM_TYPE_GAME, RoomsConst.ROOM_TYPE_SCENE]){
+                let roomLogin = this.createBlockingSceneRoom(userSessionRoomType);
+                roomLogin.roomType = RoomsConst.ROOM_TYPE_GAME;
+                let joinOptions = {username: 'victim', password: 'valid', isSceneChange: true};
+                let authError = '';
+                try {
+                    await roomLogin.onAuth({}, joinOptions, this.request);
+                } catch (error) {
+                    authError = error.message;
+                }
+                results.push([authError, roomLogin.emittedEvents]);
+            }
+            this.assert.deepStrictEqual(results, [
+                [GameConst.SERVER_BUSY_MESSAGE, ['reldens.sceneArrivalRejected']],
+                ['', []]
+            ]);
         });
     }
 
