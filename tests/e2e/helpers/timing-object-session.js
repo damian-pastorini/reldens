@@ -173,15 +173,12 @@ class TimingObjectSession
     static async sideStep(page)
     {
         let position = await Phaser.getPlayerServerPosition(page);
-        let sideStepTiles = await page.evaluate(async () => {
-            let roomEvents = window.reldens.activeRoomEvents;
-            let response = await fetch('/api/e2e/room-objects/side-step-offsets', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({roomName: roomEvents.roomName, sessionId: roomEvents.room.sessionId})
-            });
-            return await response.json();
-        });
+        let sideStepTiles = await (await page.request.post(new URL('/api/e2e/room-objects/side-step-offsets', page.url()).href, {
+            data: await page.evaluate(() => ({
+                roomName: window.reldens.activeRoomEvents.roomName,
+                sessionId: window.reldens.activeRoomEvents.room.sessionId
+            }))
+        })).json();
         let freeOffsets = sideStepTiles.freeOffsets || [];
         expect(
             freeOffsets.length,
@@ -245,13 +242,13 @@ class TimingObjectSession
         );
     }
 
-    static async overrideInventoryMethod(gameConfig, group, methodKey, behavior)
+    static async overrideInventoryMethod(gameConfig, group, methodKey, behavior, roomName = Login.FOREST_ROOM_NAME)
     {
         let overridden = await SecurityApi.request(
             gameConfig,
             'POST',
             '/api/e2e/timing-objects/inventory-method-override',
-            Object.assign({roomName: Login.FOREST_ROOM_NAME, group, playerName: gameConfig.e2ePlayerName, methodKey}, behavior)
+            Object.assign({roomName, group, playerName: gameConfig.e2ePlayerName, methodKey}, behavior)
         );
         expect(overridden.methodKey, 'The inventory '+methodKey+' must be overridden: '+overridden.error).toBe(methodKey);
         return overridden;
