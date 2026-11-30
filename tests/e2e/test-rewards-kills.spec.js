@@ -7,7 +7,8 @@
  * reward goes straight to the inventory with its experience, also every non stackable item of a drop quantity above one
  * (ISSUE #150), and a reward of several non stackable items whose second unit fails to be added removes the unit added
  * before it and the next kill gives the whole quantity once (ISSUE #477, the inventory add answers false once after one
- * passed call); a reward with a drop rate or a drop quantity of zero gives nothing; a reward with no item, modifier or experience gives nothing; an item reward with no drop animation goes
+ * passed call), also when that add throws, while an added unit whose removal answers false or throws stays as given
+ * and the next kill gives the whole quantity again (PR #401 review comment 4685401569); a reward with a drop rate or a drop quantity of zero gives nothing; a reward with no item, modifier or experience gives nothing; an item reward with no drop animation goes
  * straight to the inventory; a reldens.beforeGiveRewards listener that cancels the event leaves nothing given; a
  * reward with a missing item record gives no item and no experience; a unique reward is given and its
  * stored was_given is set, and once the killed enemy respawns the next kill of a placed enemy of the same object does
@@ -54,6 +55,40 @@ class TestRewardsKills
         }
     };
 
+    static FAILED_SECOND_UNIT = {passesCount: 1, failuresCount: 1};
+    static PARTLY_FAILED_GIVES = [
+        {
+            title: 'a reward of several items that fails on its second unit gives nothing and the next kill gives them all once',
+            inventoryFailures: {addItem: Object.assign({rejects: false}, TestRewardsKills.FAILED_SECOND_UNIT)},
+            keptUnits: 0,
+            keptMessage: 'The unit added before the refused one is removed, nothing is given'
+        },
+        {
+            title: 'a reward of several items whose second unit add throws gives nothing and the next kill gives them all once',
+            inventoryFailures: {addItem: Object.assign({rejects: true}, TestRewardsKills.FAILED_SECOND_UNIT)},
+            keptUnits: 0,
+            keptMessage: 'The unit added before the thrown one is removed, nothing is given'
+        },
+        {
+            title: 'a reward of several items whose added unit is not removed after a failed unit keeps that unit as given',
+            inventoryFailures: {
+                addItem: Object.assign({rejects: false}, TestRewardsKills.FAILED_SECOND_UNIT),
+                removeItem: {failuresCount: 1, rejects: false}
+            },
+            keptUnits: 1,
+            keptMessage: 'The unit that could not be removed stays as given'
+        },
+        {
+            title: 'a reward of several items whose added unit removal throws after a failed unit keeps that unit as given',
+            inventoryFailures: {
+                addItem: Object.assign({rejects: false}, TestRewardsKills.FAILED_SECOND_UNIT),
+                removeItem: {failuresCount: 1, rejects: true}
+            },
+            keptUnits: 1,
+            keptMessage: 'The unit whose removal threw stays as given'
+        }
+    ];
+
     static async fetchKillerRewards(context, itemKey)
     {
         let gameConfig = context.gameConfig;
@@ -66,7 +101,7 @@ class TestRewardsKills
         return killerRewards;
     }
 
-    static async killWithReward(context, rewardChanges, addItemFailure = false)
+    static async killWithReward(context, rewardChanges, inventoryFailures = {})
     {
         test.setTimeout(TimeConstants.forLongRun(TimeConstants.GAME_START + TimeConstants.NAVIGATION, context.longRun)
             + 2 * TimeConstants.ENEMY_KILL);
@@ -74,8 +109,8 @@ class TestRewardsKills
         let placement = await KillRewardsSteps.enterWithPlacedEnemy(context);
         await KillRewardsSteps.changeEnemyReward(context, rewardChanges);
         let before = await TestRewardsKills.fetchKillerRewards(context, reward.item.key);
-        if(addItemFailure){
-            await TimingObjectSession.overrideInventoryMethod(context.gameConfig, context.e2eGroup, 'addItem', addItemFailure);
+        for(let methodKey of Object.keys(inventoryFailures)){
+            await TimingObjectSession.overrideInventoryMethod(context.gameConfig, context.e2eGroup, methodKey, inventoryFailures[methodKey]);
         }
         await KillRewardsSteps.killPlacedEnemy(context, placement);
         return {reward, before, placement};
@@ -197,32 +232,34 @@ class TestRewardsKills
         ).toBe(1);
     }
 
-    static async runPartlyFailedGiveTest(context)
+    static async runPartlyFailedGiveTest(context, failedGive)
     {
         let gameConfig = context.gameConfig;
-        let killed = await TestRewardsKills.killWithReward(context, TestRewardsKills.CASES.nonDroppableQuantity.rewardChanges, {
-            passesCount: 1,
-            failuresCount: 1,
-            rejects: false
-        });
-        await expect.poll(
-            async () => (await SecurityApi.request(
-                gameConfig,
-                'GET',
-                '/api/e2e/live-objects/room-method-failures?callsKey='+encodeURIComponent('inventory.'+gameConfig.e2ePlayerName)
-                    +'&methodKey=addItem'
-            )).done,
-            {message: 'The second unit of the reward fails to be added', timeout: TimeConstants.SERVER_RESPONSE}
-        ).toBe(1);
+        let killed = await TestRewardsKills.killWithReward(
+            context,
+            TestRewardsKills.CASES.nonDroppableQuantity.rewardChanges,
+            failedGive.inventoryFailures
+        );
+        for(let methodKey of Object.keys(failedGive.inventoryFailures)){
+            await expect.poll(
+                async () => (await SecurityApi.request(
+                    gameConfig,
+                    'GET',
+                    '/api/e2e/live-objects/room-method-failures?callsKey='+encodeURIComponent('inventory.'+gameConfig.e2ePlayerName)
+                        +'&methodKey='+methodKey
+                )).done,
+                {message: 'The forced inventory '+methodKey+' failure runs', timeout: TimeConstants.SERVER_RESPONSE}
+            ).toBe(1);
+        }
         await expect.poll(
             async () => (await TestRewardsKills.fetchKillerRewards(context, killed.reward.item.key)).quantity,
-            {message: 'The unit added before the failed one is removed, nothing is given', timeout: TimeConstants.SERVER_RESPONSE}
-        ).toBe(killed.before.quantity);
+            {message: failedGive.keptMessage, timeout: TimeConstants.SERVER_RESPONSE}
+        ).toBe(killed.before.quantity + failedGive.keptUnits);
         await TestRewardsKills.killAfterRespawn(context, killed.placement);
         await expect.poll(
             async () => (await TestRewardsKills.fetchKillerRewards(context, killed.reward.item.key)).quantity,
             {message: 'The next kill gives the whole quantity once', timeout: TimeConstants.SERVER_RESPONSE}
-        ).toBe(killed.before.quantity + TestRewardsKills.CASES.nonDroppableQuantity.givenItems);
+        ).toBe(killed.before.quantity + failedGive.keptUnits + TestRewardsKills.CASES.nonDroppableQuantity.givenItems);
     }
 
     static async runModifierTest(context)
@@ -275,9 +312,11 @@ class TestRewardsKills
             test('unique reward with a failed item gives nothing and the next kill gives it once', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestRewardsKills.runUniqueRetryTest({page, screenshots, gameConfig, e2eGroup, longRun});
             });
-            test('a reward of several items that fails on its second unit gives nothing and the next kill gives them all once', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestRewardsKills.runPartlyFailedGiveTest({page, screenshots, gameConfig, e2eGroup, longRun});
-            });
+            for(let failedGive of TestRewardsKills.PARTLY_FAILED_GIVES){
+                test(failedGive.title, async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
+                    await TestRewardsKills.runPartlyFailedGiveTest({page, screenshots, gameConfig, e2eGroup, longRun}, failedGive);
+                });
+            }
             test('modifier reward is applied to the killer', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestRewardsKills.runModifierTest({page, screenshots, gameConfig, e2eGroup, longRun});
             });
