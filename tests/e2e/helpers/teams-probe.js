@@ -18,18 +18,21 @@
  * the spec group, so only the release ends a held answer); every answer carries the member data of
  * the moment it was asked, the member name of a fake server can change, the held answers are released all at once, only
  * the oldest or only the newest one, as answers or as failures; a fake server also sends its own signed update, member
- * leave (its member by default, or the given player id and login count of the removed player or of the owner on a
- * disband) or clan members change to this server, also as an unknown sender (an address that is not one of the other
+ * leave (its member with its membership by default, or the given player id, login count and membership of the removed
+ * player or of the owner on a disband) or clan members change to this server, also as an unknown sender (an address that is not one of the other
  * servers, with another member id) or with a raw payload, answering the sync answer it got, and a local team player is moved to a fake server or to the given server
  * address (the team move a room change to that server starts, its arrival sent there while the player client stays
  * here, so that server holds the pending arrival until the player walks there); a method of the teams or clans sync of this server answers false for the next calls
  * (a refused arrival, restored by the group reset); a new setup releases the answers still held, and their state is read
- * with the unanswered servers, remote members, remote members names and outdated update ids of the group.
+ * with the unanswered servers, remote members, remote members names, outdated update ids, the membership id of every
+ * member (local and remote) and the membership ids ended on this server (kept by the sync of the group kind) of the
+ * group (a team or a clan by the given kind, else by the kind of the last fake servers setup).
  *
  */
 
 const { LiveObjectsOverrides } = require('./live-objects-overrides');
 const { TeamArrivalTimerProbe } = require('./team-arrival-timer-probe');
+const { TeamMemberSession } = require('../../../lib/teams/server/team-member-session');
 const { TeamsConst } = require('../../../lib/teams/constants');
 const { GameConst } = require('../../../lib/game/constants');
 const { Logger, sc } = require('@reldens/utils');
@@ -50,11 +53,11 @@ class TeamsProbe
     static fakeServers = {};
     static fakeGroupKind = TeamsProbe.FAKE_GROUP_KINDS.teams;
 
-    static fetchGroup(serverManager, groupId)
+    static fetchGroup(serverManager, groupId, groupKind = TeamsProbe.fakeGroupKind)
     {
         return sc.getByPath(
             serverManager.featuresManager.featuresList,
-            ['teams', 'package', TeamsProbe.fakeGroupKind.groupsKey, groupId],
+            ['teams', 'package', groupKind.groupsKey, groupId],
             false
         );
     }
@@ -94,7 +97,10 @@ class TeamsProbe
         return sc.get({
             [TeamsConst.SYNC.UPDATE]: {serverUrl: fakeServer.serverUrl, players},
             [TeamsConst.SYNC.ARRIVE]: {arrivingPlayerId: String(memberId), players},
-            [TeamsConst.SYNC.LEAVE]: Object.assign({playerId: String(memberId)}, leave),
+            [TeamsConst.SYNC.LEAVE]: Object.assign(
+                {playerId: String(memberId), membershipId: sc.hasOwn(leave, 'playerId') ? '' : fakeServer.membershipId},
+                leave
+            ),
             [TeamsConst.SYNC.MEMBERS]: {isDisbanded: false}
         }, action, {});
     }
@@ -168,26 +174,27 @@ class TeamsProbe
         return response.json(answer);
     }
 
-    static fetchFakeServersState(serverManager, groupId)
+    static fetchFakeServersState(serverManager, groupId, kind)
     {
-        let team = TeamsProbe.fetchGroup(serverManager, groupId);
-        let servers = {};
+        let team = TeamsProbe.fetchGroup(serverManager, groupId, sc.get(TeamsProbe.FAKE_GROUP_KINDS, kind, TeamsProbe.fakeGroupKind));
+        let state = {servers: {}, team: false, remoteNames: {}, outdatedUpdateIds: {}, membershipIds: {}, endedMembershipIds: []};
         for(let key of Object.keys(TeamsProbe.fakeServers)){
             let fakeServer = TeamsProbe.fakeServers[key];
-            servers[key] = {serverUrl: fakeServer.serverUrl, requests: [...fakeServer.requests], held: fakeServer.heldResponses.length};
+            state.servers[key] = {serverUrl: fakeServer.serverUrl, requests: [...fakeServer.requests], held: fakeServer.heldResponses.length};
         }
-        let teamState = false;
-        let remoteNames = {};
-        let outdatedUpdateIds = {};
-        if(team){
-            outdatedUpdateIds = {...team.outdatedUpdateIds};
-            teamState = {unansweredServersUrls: [...team.unansweredServersUrls], remotePlayersIds: []};
-            for(let playerId of Object.keys(team.remotePlayers)){
-                teamState.remotePlayersIds.push(Number(playerId));
-                remoteNames[playerId] = team.remotePlayers[playerId].data.name;
-            }
+        if(!team){
+            return state;
         }
-        return {servers, team: teamState, remoteNames, outdatedUpdateIds};
+        state.outdatedUpdateIds = {...team.outdatedUpdateIds};
+        state.endedMembershipIds = Object.keys(sc.get(team.serversSync, 'removedMembershipIds', {}));
+        state.team = {unansweredServersUrls: [...team.unansweredServersUrls], remotePlayersIds: []};
+        Object.assign(state.membershipIds, sc.get(team, 'membershipIds', {}));
+        for(let playerId of Object.keys(team.remotePlayers)){
+            state.team.remotePlayersIds.push(Number(playerId));
+            state.remoteNames[playerId] = team.remotePlayers[playerId].data.name;
+            state.membershipIds[playerId] = String(sc.get(team.remotePlayers[playerId], 'membershipId', ''));
+        }
+        return state;
     }
 
     static registerFakeServersEndpoints(serverManager)
@@ -258,7 +265,7 @@ class TeamsProbe
                 sc.get(request.body, 'group', ''),
                 sc.getByPath(serverManager.featuresManager.featuresList, ['teams', 'package', syncKey]),
                 String(sc.get(request.body, 'methodKey', '')),
-                {callsKey: syncKey, failuresCount: Number(sc.get(request.body, 'failuresCount', 1)), rejects: false, delayMs: 0}
+                {callsKey: syncKey, failuresCount: Number(sc.get(request.body, 'failuresCount', 1)), rejects: false, delayMs: Number(sc.get(request.body, 'delayMs', 0))}
             ));
         });
         app.post('/api/e2e/teams/fake-servers/member-name', (request, response) => {
@@ -270,7 +277,8 @@ class TeamsProbe
             return response.json({name: fakeServer.member.name});
         });
         app.get('/api/e2e/teams/fake-servers/state', (request, response) => {
-            response.json(TeamsProbe.fetchFakeServersState(serverManager, String(sc.get(request.query, 'teamId', ''))));
+            let query = request.query;
+            response.json(TeamsProbe.fetchFakeServersState(serverManager, String(sc.get(query, 'teamId', '')), String(sc.get(query, 'kind', ''))));
         });
     }
 
@@ -286,7 +294,7 @@ class TeamsProbe
             let playersIds = Object.keys(Object.assign({}, team.players, team.remotePlayers));
             let loginCounts = {};
             for(let playerId of playersIds){
-                loginCounts[playerId] = teamsPlugin.teamCrossServerStateSync.fetchMemberLoginCount(team, playerId);
+                loginCounts[playerId] = TeamMemberSession.fetchSession(team, playerId).loginCount;
             }
             teams[ownerId] = {
                 ownerId: Number(team.owner.player_id),
