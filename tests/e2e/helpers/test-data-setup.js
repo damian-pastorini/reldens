@@ -40,11 +40,13 @@ class TestDataSetup
     static PLAYERS_ROOM_KEY = 'players';
     static UNLINKED_ROOM_KEY = 'unlinked';
     static REMOTE_ROOM_KEY = 'remote';
+    static MOVED_ROOM_KEY = 'moved';
     static DISPOSABLE_ROOM_NAME_PREFIX = 'e2e-deleted-room-';
     static DISPOSABLE_BASE_ROOMS_NAMES = {
         [TestDataSetup.PLAYERS_ROOM_KEY]: 'reldens-new-age-town-house-05',
         [TestDataSetup.UNLINKED_ROOM_KEY]: 'reldens-new-age-town-house-04',
-        [TestDataSetup.REMOTE_ROOM_KEY]: 'reldens-new-age-town-house-03'
+        [TestDataSetup.REMOTE_ROOM_KEY]: 'reldens-new-age-town-house-03',
+        [TestDataSetup.MOVED_ROOM_KEY]: 'reldens-house-2'
     };
     static ARRIVAL_OFFSET = 32;
     static SEPARATED_ARRIVAL = {roomName: 'reldens-bots-forest', fromRoomName: 'reldens-bots-forest-house-01-n0'};
