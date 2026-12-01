@@ -2,9 +2,9 @@
  *
  * Reldens - Test Group Removed Memberships
  *
- * Tests the membership IDs of the team and clan members between servers (ISSUE #544): a remote member removed here (a
- * team removal by the owner, a received team leave, a clan removal, a clan members change) keeps its membership as
- * removed, so a members list (a received update or an update answer) that a server sent before it got the removal
+ * Tests the membership IDs of the team and clan members between servers (ISSUE #544): a member removed here, remote or
+ * playing here (a team removal by the owner, a received team leave, a clan removal, a clan members change), keeps its
+ * membership as removed, while a scene change or a move to another server does not, so a members list (a received update or an update answer) that a server sent before it got the removal
  * never adds that member again, while a new membership of the same player is applied; a remote entry without a
  * membership ID is never kept as removed; an arrival of a removed membership is refused and a new one is kept with its
  * membership ID; and the membership ID travels with the moves to another server and the scene changes, while every
@@ -48,16 +48,6 @@ class TestGroupRemovedMemberships extends BaseTest
         return team;
     }
 
-    createMemberEntry(serverUrl, playerId, membershipId)
-    {
-        return {
-            serverUrl,
-            loginCount: 5,
-            membershipId,
-            data: {name: 'player'+playerId, player_id: playerId, sessionId: 's'+playerId}
-        };
-    }
-
     createLocalMember(team, playerId, membershipId)
     {
         let playerSchema = {player_id: playerId, playerName: 'player'+playerId, sessionId: 's'+playerId, loginCount: 6};
@@ -77,43 +67,62 @@ class TestGroupRemovedMemberships extends BaseTest
 
     async testATeamMemberRemovedByTheOwnerIsNeverAddedBackByAnOlderUpdate()
     {
-        await this.test('a remote member removed by the owner is not added back by an update its server sent before the removal, a new membership of it is (ISSUE #544)', async () => {
+        await this.test('a remote and a local member removed by the owner are not added back by an update a server sent before the removal, a new membership is (ISSUE #544)', async () => {
             let team = this.createTeamWithMemberships([], {});
             let serversSync = team.serversSync;
-            let removeResult = await TeamLeave.execute({}, team.owner, serversSync.teamsPlugin, '2');
-            let olderEntry = this.createMemberEntry(this.serversUrls.b, 2, 'm2');
-            serversSync.receiveUpdate('1', {serverUrl: this.serversUrls.b, players: {2: olderEntry}});
+            this.createLocalMember(team, '4', 'm4');
+            let removeResults = [
+                await TeamLeave.execute({}, team.owner, serversSync.teamsPlugin, '2'),
+                await TeamLeave.execute({}, team.owner, serversSync.teamsPlugin, '4')
+            ];
+            let olderEntries = {
+                2: ClanFixturesBuilder.createMemberEntry(this.serversUrls.b, 2, 'm2'),
+                4: ClanFixturesBuilder.createMemberEntry(this.serversUrls.b, 4, 'm4')
+            };
+            serversSync.receiveUpdate('1', {serverUrl: this.serversUrls.b, players: olderEntries});
             let membershipsAfterOlderUpdate = this.mapRemoteMemberships(team);
-            let newEntry = this.createMemberEntry(this.serversUrls.b, 2, 'm2-new');
+            let newEntry = ClanFixturesBuilder.createMemberEntry(this.serversUrls.b, 2, 'm2-new');
             serversSync.receiveUpdate('1', {serverUrl: this.serversUrls.b, players: {2: newEntry}});
             this.assert.deepStrictEqual(
-                [removeResult, team.removedMembershipIds, membershipsAfterOlderUpdate, this.mapRemoteMemberships(team)],
-                [true, {m2: true}, {3: 'm3'}, {2: 'm2-new', 3: 'm3'}]
+                [
+                    removeResults,
+                    Object.keys(team.serversSync.removedMembershipIds),
+                    team.membershipIds,
+                    membershipsAfterOlderUpdate,
+                    this.mapRemoteMemberships(team)
+                ],
+                [[true, true], ['m2', 'm4'], {}, {3: 'm3'}, {2: 'm2-new', 3: 'm3'}]
             );
         });
     }
 
     async testATeamMemberLeftThroughAReceivedLeaveIsNeverAddedBackByAnOlderAnswer()
     {
-        await this.test('a remote member removed by a received leave is not added back by an update answer listing its older membership (ISSUE #544)', async () => {
+        await this.test('a remote and a local member removed by a received leave are not added back by an update answer listing their older memberships (ISSUE #544)', async () => {
             let sentRequests = [];
             let staleAnswer = {
-                2: this.createMemberEntry(this.serversUrls.b, 2, 'm2'),
-                3: this.createMemberEntry(this.serversUrls.c, 3, 'm3')
+                2: ClanFixturesBuilder.createMemberEntry(this.serversUrls.b, 2, 'm2'),
+                3: ClanFixturesBuilder.createMemberEntry(this.serversUrls.c, 3, 'm3'),
+                5: ClanFixturesBuilder.createMemberEntry(this.serversUrls.b, 5, 'm5')
             };
             let team = this.createTeamWithMemberships(sentRequests, staleAnswer);
             let serversSync = team.serversSync;
-            let leaveResult = await serversSync.receiveLeave('1', {playerId: '3', loginCount: 5});
+            this.createLocalMember(team, '5', 'm5');
+            let leaveResults = [
+                await serversSync.receiveLeave('1', {playerId: '3', loginCount: 5}),
+                await serversSync.receiveLeave('1', {playerId: '5', loginCount: 6})
+            ];
             let updateResult = await serversSync.sendUpdate(team, 1);
             this.assert.deepStrictEqual(
                 [
-                    leaveResult,
+                    leaveResults,
                     updateResult,
                     sentRequests.map(sentRequest => [sentRequest[0], sentRequest[1]]),
-                    team.removedMembershipIds,
+                    Object.keys(team.serversSync.removedMembershipIds),
+                    Object.keys(team.players),
                     this.mapRemoteMemberships(team)
                 ],
-                [true, true, [[this.serversUrls.b, TeamsConst.SYNC.UPDATE]], {m3: true}, {2: 'm2'}]
+                [[true, true], true, [[this.serversUrls.b, TeamsConst.SYNC.UPDATE]], ['m3', 'm5'], ['1'], {2: 'm2'}]
             );
         });
     }
@@ -125,12 +134,12 @@ class TestGroupRemovedMemberships extends BaseTest
             delete team.remotePlayers[3].membershipId;
             let serversSync = team.serversSync;
             await serversSync.receiveLeave('1', {playerId: '3', loginCount: 5});
-            let entryWithoutMembership = this.createMemberEntry(this.serversUrls.c, 3, '');
+            let entryWithoutMembership = ClanFixturesBuilder.createMemberEntry(this.serversUrls.c, 3, '');
             delete entryWithoutMembership.membershipId;
             serversSync.receiveUpdate('1', {serverUrl: this.serversUrls.c, players: {3: entryWithoutMembership}});
             this.assert.deepStrictEqual(
-                [team.removedMembershipIds, this.mapRemoteMemberships(team)],
-                [{}, {2: 'm2', 3: ''}]
+                [Object.keys(team.serversSync.removedMembershipIds), this.mapRemoteMemberships(team)],
+                [[], {2: 'm2', 3: ''}]
             );
         });
     }
@@ -143,12 +152,12 @@ class TestGroupRemovedMemberships extends BaseTest
             await serversSync.receiveLeave('1', {playerId: '2', loginCount: 5});
             let refusedArrival = await serversSync.receiveArrival('1', {
                 arrivingPlayerId: '2',
-                players: {2: this.createMemberEntry(this.serversUrls.self, 2, 'm2')}
+                players: {2: ClanFixturesBuilder.createMemberEntry(this.serversUrls.self, 2, 'm2')}
             });
             let recordsAfterRefusal = Object.keys(serversSync.teamsPlugin.teamChangingRoomPlayers);
             let pendingArrival = await serversSync.receiveArrival('1', {
                 arrivingPlayerId: '2',
-                players: {2: this.createMemberEntry(this.serversUrls.self, 2, 'm2-new')}
+                players: {2: ClanFixturesBuilder.createMemberEntry(this.serversUrls.self, 2, 'm2-new')}
             });
             this.assert.deepStrictEqual(
                 [
@@ -166,7 +175,7 @@ class TestGroupRemovedMemberships extends BaseTest
 
     async testTheMembershipTravelsWithTheMovesAndTheSceneChanges()
     {
-        await this.test('the membership ID is sent with a member moving to another server and kept by a scene change join (ISSUE #544)', async () => {
+        await this.test('the membership ID is sent with a member moving to another server and kept by a scene change join, neither one removes it (ISSUE #544)', async () => {
             let sentRequests = [];
             let team = this.createTeamWithMemberships(sentRequests, {});
             let serversSync = team.serversSync;
@@ -187,9 +196,10 @@ class TestGroupRemovedMemberships extends BaseTest
                     movedEntry.membershipId,
                     changingRoomRecord.membershipId,
                     team.membershipIds['5'],
-                    serversSync.mapLocalPlayers(team)['5'].membershipId
+                    serversSync.mapLocalPlayers(team)['5'].membershipId,
+                    Object.keys(team.serversSync.removedMembershipIds)
                 ],
-                [true, TeamsConst.SYNC.ARRIVE, 'm4', 'm4', 'm5', 'm5', 'm5']
+                [true, TeamsConst.SYNC.ARRIVE, 'm4', 'm4', 'm5', 'm5', 'm5', []]
             );
         });
     }
@@ -268,7 +278,7 @@ class TestGroupRemovedMemberships extends BaseTest
         clanSync.receiveUpdate('10', {serverUrl: senderUrl, players: {2: this.createClanMemberEntry('502')}});
         let membershipsAfterOlderUpdate = this.mapRemoteMemberships(clan);
         clanSync.receiveUpdate('10', {serverUrl: senderUrl, players: {2: this.createClanMemberEntry('503')}});
-        return [clan.removedMembershipIds, membershipsAfterOlderUpdate, this.mapRemoteMemberships(clan)];
+        return [Object.keys(clan.serversSync.removedMembershipIds), membershipsAfterOlderUpdate, this.mapRemoteMemberships(clan)];
     }
 
     async testAClanMemberRemovedByTheOwnerIsNeverAddedBackByAnOlderUpdate()
@@ -282,7 +292,24 @@ class TestGroupRemovedMemberships extends BaseTest
             let removeResult = await ClanLeave.execute(ownerSchema, servers.first, '2');
             this.assert.deepStrictEqual(
                 [membershipsBeforeRemoval, removeResult, ...this.receiveClanMemberUpdates(servers)],
-                [{2: '502'}, true, {502: true}, {}, {2: '503'}]
+                [{2: '502'}, true, ['502'], {}, {2: '503'}]
+            );
+        });
+    }
+
+    async testAClanMemberRemovedWhilePlayingHereIsNeverAddedBackByAnOlderUpdate()
+    {
+        await this.test('a clan member playing here removed by a members change is not added back by an older update of the other server (ISSUE #544)', async () => {
+            let servers = this.clanServers.createServersWithClan(
+                [{playerId: '1', playerName: 'ImRoot', atk: 100}, {playerId: '2', playerName: 'Member', atk: 90}],
+                []
+            );
+            let ownerMember = {id: 501, player_id: 1, related_players: {name: 'ImRoot'}};
+            servers.first.storedClanModel = {related_clan_members: [ownerMember]};
+            let changeResult = await servers.first.clanCrossServerStateSync.receiveMembersChange('10', false);
+            this.assert.deepStrictEqual(
+                [changeResult, Object.keys(servers.firstClan.clan.players), ...this.receiveClanMemberUpdates(servers)],
+                [true, ['1'], ['502'], {}, {2: '503'}]
             );
         });
     }
@@ -296,7 +323,7 @@ class TestGroupRemovedMemberships extends BaseTest
             let changeResult = await servers.first.clanCrossServerStateSync.receiveMembersChange('10', false);
             this.assert.deepStrictEqual(
                 [changeResult, ...this.receiveClanMemberUpdates(servers)],
-                [true, {502: true}, {}, {2: '503'}]
+                [true, ['502'], {}, {2: '503'}]
             );
         });
     }
