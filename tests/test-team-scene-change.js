@@ -231,7 +231,7 @@ class TestTeamSceneChange extends BaseTest
                 [true, ['1', '4'], ['3'], true],
                 [true, ['1', '4'], ['3'], true],
                 [true, ['1', '4'], ['2', '3'], true],
-                [true, [], ['2', '3'], false]
+                [true, [], [], false]
             ]);
         });
     }
