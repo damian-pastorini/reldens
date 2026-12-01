@@ -114,7 +114,11 @@ class TestTeamsInvites
         await TeamSteps.answer(players[1], players[0], TeamSteps.ACCEPT);
         let ownerId = players[0].playerId;
         await TestTeamsInvites.expectState(context.gameConfig, {
-            teams: {[ownerId]: {ownerId, playersIds: [players[0].playerId, players[1].playerId].sort((idA, idB) => idA - idB)}},
+            teams: {[ownerId]: {
+                ownerId,
+                playersIds: [players[0].playerId, players[1].playerId].sort((idA, idB) => idA - idB),
+                loginCounts: expect.any(Object)
+            }},
             pendingInvites: {}
         }, 'A second accept changes nothing');
     }
