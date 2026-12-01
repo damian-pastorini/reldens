@@ -8,7 +8,10 @@
  * playing on server-1 is ignored with an older login count of that member and applied with the login count known on
  * server-1, a newer one, none or one that is not a number, and a received disband is ignored with an older login count
  * of the owner playing on server-1 and removes the team with its known or a newer login count (ISSUES #515, #517 and
- * #539, a leave is ignored only when its login count is lower than the one known here).
+ * #539, a leave is ignored only when its login count is lower than the one known here); and by the membership they end
+ * (ISSUE #549): a leave or a disband with a membership that is not the current one of that member or of the owner is
+ * ignored, one with the current membership is applied, and a leave or a disband ignored for its older login keeps the
+ * current membership it carries live (never ended), every kept member membership checked not ended.
  *
  */
 
@@ -23,6 +26,7 @@ class TestCrossServerTeamReceivedLeaves
 {
 
     static SEEDED_LOGIN_COUNT = 5;
+    static ENDED_MEMBERSHIP_ID = 'e2eEndedMembershipOfAnotherJoin';
     static RECEIVED_LEAVES = [
         {
             title: 'a received leave of a member playing here with an older login of that member is ignored',
@@ -63,6 +67,60 @@ class TestCrossServerTeamReceivedLeaves
             title: 'a received disband with a newer login of the owner playing here removes the team',
             fetchLeave: (owner, member, counts) => ({playerId: '', loginCount: counts[owner.playerId] + 1}),
             fetchKeptIds: () => false
+        },
+        {
+            title: 'a received leave of a member playing here with an older login and its current membership is ignored and keeps that membership',
+            fetchLeave: (owner, member, counts, memberships) => ({
+                playerId: String(member.playerId),
+                loginCount: counts[member.playerId] - 1,
+                membershipId: memberships[member.playerId]
+            }),
+            fetchKeptIds: (owner, member, fakeIds) => [owner.playerId, member.playerId, ...fakeIds]
+        },
+        {
+            title: 'a received leave of a member playing here with a membership that is not its current one is ignored',
+            fetchLeave: (owner, member, counts) => ({
+                playerId: String(member.playerId),
+                loginCount: counts[member.playerId],
+                membershipId: TestCrossServerTeamReceivedLeaves.ENDED_MEMBERSHIP_ID
+            }),
+            fetchKeptIds: (owner, member, fakeIds) => [owner.playerId, member.playerId, ...fakeIds]
+        },
+        {
+            title: 'a received leave with the current membership of the member playing here removes it',
+            fetchLeave: (owner, member, counts, memberships) => ({
+                playerId: String(member.playerId),
+                loginCount: counts[member.playerId],
+                membershipId: memberships[member.playerId]
+            }),
+            fetchKeptIds: (owner, member, fakeIds) => [owner.playerId, ...fakeIds]
+        },
+        {
+            title: 'a received disband with an older login and the current membership of the owner is ignored and keeps that membership',
+            fetchLeave: (owner, member, counts, memberships) => ({
+                playerId: '',
+                loginCount: counts[owner.playerId] - 1,
+                membershipId: memberships[owner.playerId]
+            }),
+            fetchKeptIds: (owner, member, fakeIds) => [owner.playerId, member.playerId, ...fakeIds]
+        },
+        {
+            title: 'a received disband with a membership that is not the current one of the owner playing here is ignored',
+            fetchLeave: (owner, member, counts) => ({
+                playerId: '',
+                loginCount: counts[owner.playerId],
+                membershipId: TestCrossServerTeamReceivedLeaves.ENDED_MEMBERSHIP_ID
+            }),
+            fetchKeptIds: (owner, member, fakeIds) => [owner.playerId, member.playerId, ...fakeIds]
+        },
+        {
+            title: 'a received disband with the current membership of the owner playing here removes the team',
+            fetchLeave: (owner, member, counts, memberships) => ({
+                playerId: '',
+                loginCount: counts[owner.playerId],
+                membershipId: memberships[owner.playerId]
+            }),
+            fetchKeptIds: () => false
         }
     ];
 
@@ -85,16 +143,28 @@ class TestCrossServerTeamReceivedLeaves
             [loginCounts[owner.playerId], loginCounts[member.playerId]],
             'Server-1 knows the raised login count of each member, over the seeded one'
         ).toEqual([TestCrossServerTeamReceivedLeaves.SEEDED_LOGIN_COUNT + 1, TestCrossServerTeamReceivedLeaves.SEEDED_LOGIN_COUNT + 1]);
-        await TeamSteps.sendAsFakeServer(
-            context.gameConfig,
-            'c',
-            TeamsConst.SYNC.LEAVE,
-            owner.playerId,
-            receivedLeave.fetchLeave(owner, member, loginCounts)
-        );
+        let memberships = (await TeamSteps.fetchFakeServersState(context.gameConfig, owner.playerId, 'teams')).membershipIds;
+        let leave = receivedLeave.fetchLeave(owner, member, loginCounts, memberships);
+        await TeamSteps.sendAsFakeServer(context.gameConfig, 'c', TeamsConst.SYNC.LEAVE, owner.playerId, leave);
         let keptIds = receivedLeave.fetchKeptIds(owner, member, TeamSteps.FAKE_MEMBERS.map(fakeMember => fakeMember.playerId));
-        let expectedTeams = keptIds ? [[owner.playerId, keptIds.sort((idA, idB) => idA - idB)]] : [];
+        let expectedTeams = keptIds ? [[owner.playerId, [...keptIds].sort((idA, idB) => idA - idB)]] : [];
         await TeamSteps.expectTeams(context.gameConfig, expectedTeams, receivedLeave.title);
+        await TestCrossServerTeamReceivedLeaves.expectLiveMemberships(context.gameConfig, [owner, member], keptIds, memberships, leave);
+    }
+
+    static async expectLiveMemberships(gameConfig, players, keptIds, memberships, leave)
+    {
+        if(!keptIds){
+            return;
+        }
+        let owner = players[0];
+        let endedIds = (await TeamSteps.fetchFakeServersState(gameConfig, owner.playerId, 'teams')).endedMembershipIds;
+        for(let player of players.filter(player => keptIds.includes(player.playerId))){
+            expect(endedIds, 'The membership of the kept '+player.playerName+' is not ended').not.toContain(memberships[player.playerId]);
+        }
+        if(TestCrossServerTeamReceivedLeaves.ENDED_MEMBERSHIP_ID === leave.membershipId){
+            expect(endedIds, 'The membership the ignored leave names, not the current one, is kept as ended').toContain(leave.membershipId);
+        }
     }
 
     static run()
