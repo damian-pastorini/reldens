@@ -25,7 +25,7 @@ class TestTeamPendingArrivals extends BaseTest
         this.serversUrls = {self: 'http://self:8080', b: 'http://server-b:8080', c: 'http://server-c:8080'};
         this.arrivalPlayers = {
             7: {serverUrl: this.serversUrls.b, loginCount: 8, data: {name: 'owner7', player_id: 7, sessionId: 's7'}},
-            6: {serverUrl: this.serversUrls.self, loginCount: 3, data: {name: 'player6', player_id: 6, sessionId: 's6'}}
+            6: {serverUrl: this.serversUrls.self, loginCount: 3, membershipId: 'm6', data: {name: 'player6', player_id: 6, sessionId: 's6'}}
         };
     }
 
@@ -95,7 +95,7 @@ class TestTeamPendingArrivals extends BaseTest
                     [false, true],
                     {},
                     ['1'],
-                    [[this.serversUrls.b, TeamsConst.SYNC.LEAVE, 7, {playerId: '6', loginCount: 3}]]
+                    [[this.serversUrls.b, TeamsConst.SYNC.LEAVE, 7, {playerId: '6', loginCount: 3, membershipId: 'm6'}]]
                 ]
             );
         });
@@ -116,9 +116,9 @@ class TestTeamPendingArrivals extends BaseTest
                     {},
                     ['1'],
                     [
-                        [this.serversUrls.b, TeamsConst.SYNC.LEAVE, 7, {playerId: '6', loginCount: 3}],
-                        [this.serversUrls.b, TeamsConst.SYNC.LEAVE, 1, {playerId: '4', loginCount: 0}],
-                        [this.serversUrls.c, TeamsConst.SYNC.LEAVE, 1, {playerId: '4', loginCount: 0}]
+                        [this.serversUrls.b, TeamsConst.SYNC.LEAVE, 7, {playerId: '6', loginCount: 3, membershipId: 'm6'}],
+                        [this.serversUrls.b, TeamsConst.SYNC.LEAVE, 1, {playerId: '4', loginCount: 0, membershipId: ''}],
+                        [this.serversUrls.c, TeamsConst.SYNC.LEAVE, 1, {playerId: '4', loginCount: 0, membershipId: ''}]
                     ]
                 ]
             );
@@ -168,7 +168,7 @@ class TestTeamPendingArrivals extends BaseTest
             let teamCopy = serversSync.teamsPlugin.teams[7];
             this.assert.deepStrictEqual(
                 [Object.keys(teamCopy.players), Object.keys(teamCopy.remotePlayers), localMessages, sentRequests.map(request => request[3])],
-                [['5'], ['7'], [['7']], [{playerId: '6', loginCount: 3}]]
+                [['5'], ['7'], [['7']], [{playerId: '6', loginCount: 3, membershipId: 'm6'}]]
             );
         });
     }
