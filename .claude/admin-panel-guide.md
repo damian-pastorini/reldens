@@ -155,7 +155,8 @@ relocator emits `reldens.prepareDeletedRoomsPlayersRelocation` (`{roomIds, defau
 delete, where the users module `PlayerStatesMover` (`lib/users/server/player-states-mover.js`, created by
 `UsersManager`) keeps the ids of the player states in those rooms (they must be read before, the foreign key unlinks
 them), and `reldens.relocateDeletedRoomsPlayers` (`{defaultRoomId, deleteControl}`) after a successful delete, where it
-moves them; a failed delete moves nothing.
+moves only the kept states the delete unlinked (`room_id` null), so a player that saved a move to another room between
+the ids load and the delete keeps that room and its position; a failed delete moves nothing.
 
 Turning it off leaves the player states alone: the `players_state.room_id` foreign key is `ON DELETE SET NULL`, so the
 database unlinks them, the pending saves write null, and a player whose saved room is null is placed in the fallback
