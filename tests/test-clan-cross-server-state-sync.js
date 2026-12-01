@@ -54,7 +54,14 @@ class TestClanCrossServerStateSync extends BaseTest
                     [memberUpdate.act, Object.keys(memberUpdate.players)]
                 ],
                 [
-                    {2: {serverUrl: this.clanServers.secondServerUrl, loginCount: 0, data: expectedMemberData}},
+                    {
+                        2: {
+                            serverUrl: this.clanServers.secondServerUrl,
+                            loginCount: 0,
+                            membershipId: '502',
+                            data: expectedMemberData
+                        }
+                    },
                     ['1'],
                     this.clanServers.firstServerUrl,
                     [TeamsConst.ACTIONS.CLAN_UPDATE, ['2']],
