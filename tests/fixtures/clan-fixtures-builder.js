@@ -143,6 +143,22 @@ class ClanFixturesBuilder
     }
 
     /**
+     * @param {string} serverUrl
+     * @param {number} playerId
+     * @param {string} membershipId
+     * @returns {Object}
+     */
+    static createMemberEntry(serverUrl, playerId, membershipId)
+    {
+        return {
+            serverUrl,
+            loginCount: 5,
+            membershipId,
+            data: {name: 'player'+playerId, player_id: playerId, sessionId: 's'+playerId}
+        };
+    }
+
+    /**
      * @param {Object} clanProps
      * @param {Array<Array<string>>} [sentSyncs]
      * @returns {Clan}
