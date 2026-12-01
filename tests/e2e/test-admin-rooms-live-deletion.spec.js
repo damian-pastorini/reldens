@@ -60,6 +60,12 @@ class TestAdminRoomsLiveDeletion
         );
     }
 
+    static async confirmPlayersRoomDelete(page, gameConfig, longRun, roomId)
+    {
+        await TestAdminRoomsLiveDeletion.openRoomView(page, gameConfig, longRun, roomId);
+        await AdminPanelSession.confirmViewDelete(page, longRun, TestAdminRoomsLiveDeletion.ACTIVE_PLAYERS_WARNING);
+    }
+
     static async startClientInRoom(page, gameConfig, longRun, userKeySuffix, roomName)
     {
         let client = await Login.openClientPage(page, gameConfig);
@@ -157,11 +163,7 @@ class TestAdminRoomsLiveDeletion
 
     static async deleteRoomFromView(page, longRun, expectedWarning)
     {
-        await page.click(Selectors.admin.deleteTopButton);
-        await expect(page.locator(TestAdminRoomsLiveDeletion.VISIBLE_DIALOG_MESSAGE)).toContainText(expectedWarning, {
-            timeout: TimeConstants.forLongRun(TimeConstants.UI_OPEN, longRun)
-        });
-        await page.locator(Selectors.admin.dialogConfirm+':visible').click();
+        await AdminPanelSession.confirmViewDelete(page, longRun, expectedWarning);
         await AdminPanelSession.expectSuccessNotification(page, longRun);
         await expect(page, 'The delete goes back to the rooms list').toHaveURL(/\/rooms(\?result=success)?$/);
     }
@@ -199,13 +201,7 @@ class TestAdminRoomsLiveDeletion
         let client = await TestAdminRoomsLiveDeletion.startClientInRoom(page, gameConfig, longRun, '', roomName);
         await TestAdminRoomsLiveDeletion.recordReloadMessages(client.clientPage);
         await GameplayE2eStateApi.failEntityMethod(gameConfig, e2eGroup, 'rooms', 'delete', 1);
-        await TestAdminRoomsLiveDeletion.openRoomView(page, gameConfig, longRun, roomId);
-        await page.click(Selectors.admin.deleteTopButton);
-        await expect(page.locator(TestAdminRoomsLiveDeletion.VISIBLE_DIALOG_MESSAGE)).toContainText(
-            TestAdminRoomsLiveDeletion.ACTIVE_PLAYERS_WARNING,
-            {timeout: TimeConstants.forLongRun(TimeConstants.UI_OPEN, longRun)}
-        );
-        await page.locator(Selectors.admin.dialogConfirm+':visible').click();
+        await TestAdminRoomsLiveDeletion.confirmPlayersRoomDelete(page, gameConfig, longRun, roomId);
         await expect(page.locator(TestAdminRoomsLiveDeletion.ERROR_NOTIFICATION), 'The failed delete shows its error')
             .toContainText(TestAdminRoomsLiveDeletion.STORAGE_FAILURE_RESULT, {
                 timeout: TimeConstants.forLongRun(TimeConstants.SERVER_RESPONSE, longRun)
