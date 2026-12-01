@@ -26,11 +26,18 @@ Every membership has its own ID, sent as `membershipId` in every member entry (u
 in `membershipIds` for the local members: a team member gets a new random one
 (`TeamsConst.SYNC.MEMBERSHIP_ID_LENGTH` characters) on each accepted invite (`TeamJoin`, the owner when the team is
 created) and keeps it through its scene changes (the changing room record) and its moves between servers (the remote
-entry, the arrival and its pending record); a clan member uses its stored `clan_members` row ID. A remote member
-removed here (`dropRemotePlayer()`: a team removal or received leave, a dropped arrival, a clan removal or members
-change) keeps its membership ID in `removedMembershipIds`, so a members list a server sent before it got that removal
-never adds the member again and an arrival of that membership is refused, while a new membership of the player (a new
-join) is applied. An entry without a membership ID is never kept as removed.
+entry, the arrival and its pending record); a clan member uses its stored `clan_members` row ID. A member removed
+here, remote or local (`GroupCrossServerStateSync.endMembership()`: a team leave, removal, received leave or disband, a
+dropped arrival, a clan leave, removal or members change; never a scene change nor a move to another server), keeps its
+membership ID in the sync `removedMembershipIds` (also after the server dropped its team copy or unloaded the clan and
+created or loaded it again) for at least `TeamsConst.SYNC.ENDED_MEMBERSHIP_LIFETIME_MS` (5 minutes, longer than a
+pending arrival and any signed request sent before the removal), dropped by the next ended membership after that
+(`keepEndedMembership()`, so the kept ones stay bounded), so a members list a server sent before it got that removal never
+adds the member again, an arrival of that membership is refused and an arrival whose owner membership ended here (a
+disbanded team) never creates the team again, while a new membership of the player (a new join) is applied. An entry
+without a membership ID is never kept as removed. A scene change or arrival join (`CreatePlayerTeamHandler`) joins
+only a team that still holds the membership of its record (a pending arrival keeps it in `membershipIds`), so a team
+disbanded and formed again by the same owner meanwhile sends the left message instead.
 
 ## Teams
 
@@ -59,14 +66,19 @@ join) is applied. An entry without a membership ID is never kept as removed.
   (`TeamJoin`, `CreatePlayerTeamHandler`), queued on a stats change and on an arrival (see below). The update flow is
   the same as the clans one, both are `GroupCrossServerStateSync.sendUpdate()`, `queueUpdate()` and `receiveUpdate()`.
 - Leave and disband (`TeamLeave`): a removed remote member is dropped here and the `leave` is sent to the team servers
-  (`sendLeave()`, with the login count of the removed player as this server knows it); a disband sends a `leave` with
-  an empty player ID and the login count of the owner, which removes the whole team copy there. Every member entry of
-  the sync carries the stored login count of its session (`loginCount`, next to its data, never sent to the clients).
-  A received leave whose login count is lower than the one the receiver knows for that player (for the owner on a
-  disband) is ignored (`isLeaveOfAnOlderLogin()`, `fetchMemberLoginCount()`), so the end of an older login on another
-  server never touches the newer login of the player nor a newer team with the same ID, while the same login after a
-  scene change (a new session ID), a newer login, a real leave or disband after an unanswered update and an unknown
-  count apply. The leave
+  (`sendLeave()`, with the login count and the membership ID of the removed player as this server knows them, also when
+  its leave ends a team of two, so each server ends its copy only while it still holds that membership); an owner
+  disband sends a `leave` with an empty player ID and the session of the owner, which removes the whole team copy there
+  and ends the membership of every member. Every member entry of the sync carries the stored login count of its session
+  (`loginCount`, next to its data, never sent to the clients). A received leave is ignored when its membership is not
+  the one the receiver holds for that player (for the owner on a disband, the player left and joined again meanwhile)
+  or its login count is lower than the one the receiver knows (`TeamMemberSession.fetchStaleLeaveReason()`,
+  `fetchSession()`), so a late leave never touches the newer membership or login of the player nor a newer team with
+  the same ID, while the same login after a scene change (a new session ID), a newer login, a real leave or disband
+  after an unanswered update and an unknown count or membership apply. The received membership is kept as ended when it
+  is not the one held here for that player (or the team is unknown here), while the held one ends only when the leave
+  is applied, so a leave ignored as an older login never ends the current membership it names
+  (`TeamMemberSession.fetchEndedMembershipId()`). The leave
   or disband is sent also when a `reldens.beforeTeamDisband` listener stops the local disband or update, since the
   members removed here already left.
 
