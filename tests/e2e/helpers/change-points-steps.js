@@ -12,7 +12,8 @@
  * town house door) walking up into the next room with the up key held;
  * the change uses another change point to the same room); and a room change through one change point tile
  * (RoomObjectsApi places the player on the body of that tile), checked on the client room and on the stored state the
- * server saves for the change (the room, position and direction of the arrival, read before any later move). Every
+ * server saves for the change (the room, position and direction of the arrival, read before any later move, checked
+ * with the name of the moving player and the room its client stays in, so a refused join or a bounce back shows). Every
  * change waits for the player to leave the previous room, whose leave saves the state again after the client joined the
  * next room, so the next change never races that save (see ISSUE #331).
  *
@@ -195,15 +196,23 @@ class ChangePointsSteps
             {message: 'The player left '+change.roomName+' and its leave saved the state', timeout: TimeConstants.SERVER_RESPONSE}
         ).toBe(true);
         await expect.poll(
-            async () => ChangePointsSteps.mapPosition(
-                await E2eSeedAndRestoreApi.fetchPlayerState(context.gameConfig, player.playerName)
-            ),
+            async () => ({
+                playerName: player.playerName,
+                clientRoomName: await Navigation.getCurrentRoomName(player.page),
+                storedState: ChangePointsSteps.mapPosition(
+                    await E2eSeedAndRestoreApi.fetchPlayerState(context.gameConfig, player.playerName)
+                )
+            }),
             {
                 message: 'The tile '+change.tileIndex+' of '+change.roomName+' leads to the '+change.nextRoomName
-                    +' return point of the previous room',
+                    +' return point of the previous room, and the client stays in '+change.nextRoomName,
                 timeout: TimeConstants.SERVER_RESPONSE
             }
-        ).toEqual(ChangePointsSteps.fetchArrival(topology, change.nextRoomName, change.roomName));
+        ).toEqual({
+            playerName: player.playerName,
+            clientRoomName: change.nextRoomName,
+            storedState: ChangePointsSteps.fetchArrival(topology, change.nextRoomName, change.roomName)
+        });
     }
 
     static async runChanges(context, player, topology, changes)
