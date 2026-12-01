@@ -19,8 +19,18 @@ their routes on `reldens.serverBeforeListen`. With no other server in `client/ro
 servers of the remote members plus the unanswered servers for the teams.
 
 A member joining on this server (`Team.join()`) stops being remote. A received entry is accepted only for a positive
-integer player ID that is not local and a server URL of the configured other servers
+integer player ID that is not local, a server URL of the configured other servers and a membership not removed here
 (`GroupCrossServerStateSync.isRemoteEntry()`).
+
+Every membership has its own ID, sent as `membershipId` in every member entry (updates, answers, arrivals) and kept
+in `membershipIds` for the local members: a team member gets a new random one
+(`TeamsConst.SYNC.MEMBERSHIP_ID_LENGTH` characters) on each accepted invite (`TeamJoin`, the owner when the team is
+created) and keeps it through its scene changes (the changing room record) and its moves between servers (the remote
+entry, the arrival and its pending record); a clan member uses its stored `clan_members` row ID. A remote member
+removed here (`dropRemotePlayer()`: a team removal or received leave, a dropped arrival, a clan removal or members
+change) keeps its membership ID in `removedMembershipIds`, so a members list a server sent before it got that removal
+never adds the member again and an arrival of that membership is refused, while a new membership of the player (a new
+join) is applied. An entry without a membership ID is never kept as removed.
 
 ## Teams
 
