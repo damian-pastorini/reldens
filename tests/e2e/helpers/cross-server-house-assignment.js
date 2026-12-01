@@ -126,12 +126,12 @@ class CrossServerHouseAssignment
         return houseObserver;
     }
 
-    static async walkFromTown(context, nextRoomName)
+    static async walkFromTown(context, nextRoomName, player = false)
     {
         let topology = await ChangePointsSteps.loadTopology(context.gameConfig);
         await ChangePointsSteps.changeRoom(
-            context,
-            {page: context.page, playerName: context.gameConfig.e2ePlayerName},
+            player ? Object.assign({}, context, {page: player.page}) : context,
+            player ? {page: player.page, playerName: player.playerName} : {page: context.page, playerName: context.gameConfig.e2ePlayerName},
             topology,
             ChangePointsSteps.buildWalk(topology, [Login.TOWN_ROOM_NAME, nextRoomName])[0]
         );
