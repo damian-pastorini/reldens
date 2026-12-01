@@ -301,7 +301,7 @@ class LiveObjectsOverrides
                 String(sc.get(request.body, 'methodKey', '')),
                 {
                     callsKey: LiveObjectsOverrides.ENTITY_CALLS_PREFIX+entityKey,
-                    delayMs: 0,
+                    delayMs: Number(sc.get(request.body, 'delayMs', 0)),
                     passesCount: Number(sc.get(request.body, 'passesCount', 0)),
                     failuresCount: Number(sc.get(request.body, 'failuresCount', 0)),
                     rejects: true === sc.get(request.body, 'rejects', false)
