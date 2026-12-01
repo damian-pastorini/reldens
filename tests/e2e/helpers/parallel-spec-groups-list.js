@@ -112,6 +112,8 @@ module.exports.ParallelSpecGroupsList = {
             'test-cross-server-team-received-leaves.spec.js',
             'test-cross-server-team-pending-arrivals.spec.js',
             'test-cross-server-memberships.spec.js',
+            'test-cross-server-clan-memberships.spec.js',
+            'test-cross-server-membership-arrivals.spec.js',
             'test-team-update-multi-server-answers.spec.js',
             'test-cross-server-team-leaves.spec.js',
             'test-cross-server-team-sync-requests.spec.js',
