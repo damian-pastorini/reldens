@@ -189,6 +189,7 @@ class TeamSteps
     {
         let failure = await SecurityApi.request(serverConfig, 'POST', '/api/e2e/teams/sync-method-failure', {
             group,
+            targetKeys: ['arrivals'],
             methodKey: 'receiveArrival',
             failuresCount: 1
         });
