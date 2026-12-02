@@ -10,7 +10,15 @@
  * (the members change server-1 receives ends its online membership), and a member that left before the owner logged
  * out, so server-1 unloaded the clan and loads it again on the owner login (ISSUE #548): none of them is added back as
  * a member on server-1, nor listed in the owner clan panel; and a member that left on server-1 and joins again (a new
- * clan_members row) is listed on server-1 with that new membership once it plays on server-2.
+ * clan_members row) is listed on server-1 with that new membership once it plays on server-2. A members change the
+ * fake server C sends while the server-1 clan members load is held (LiveObjectsOverrides holds the clanMembers
+ * loadByWithRelations call until the test releases it, ISSUE #562): a player joining the clan on server-1 during that
+ * load stays a member, online and with its clan panel, and a member the owner removes on server-1 during that load is
+ * never listed again; a second members change of the same clan is queued (the lock queue counted) and never loads the
+ * members while the first one waits, it applies after it; and a members load that fails (rejected once) refuses only its
+ * own change, the change sent again right after it is applied; and the members change of an owner removal on server-1
+ * that the fake server C refuses is sent again after TeamsConst.SYNC.MEMBERS_CHANGE_RETRY_MS, that resend throwing
+ * (sendMembersChange rejected once after its first call) is caught and server-1 keeps running with the clan online.
  *
  */
 
@@ -21,12 +29,18 @@ const { ClanSteps } = require('./helpers/clan-steps');
 const { Login } = require('./helpers/login');
 const { TimeConstants } = require('./helpers/time-constants');
 const { E2eServerInstances } = require('./helpers/e2e-server-instances');
+const { SecurityApi } = require('./helpers/security-api');
 const { Selectors } = require('./selectors');
+const { TeamsConst } = require('../../lib/teams/constants');
 let test = BaseE2eTest.test;
 let expect = BaseE2eTest.expect;
 
 class TestCrossServerClanMemberships
 {
+
+    static MEMBERS_LOAD_CALLS_PATH = '/api/e2e/live-objects/room-method-failures?callsKey=entity.clanMembers&methodKey=loadByWithRelations';
+    static MEMBERS_QUEUE_CALLS_PATH = '/api/e2e/live-objects/room-method-failures?callsKey=clanCrossServerStateSync&methodKey=queue';
+    static MEMBERS_SEND_CALLS_PATH = '/api/e2e/live-objects/room-method-failures?callsKey=clanCrossServerStateSync&methodKey=sendMembersChange';
 
     static async enterClan(context, isMemberMoving)
     {
@@ -142,9 +156,169 @@ class TestCrossServerClanMemberships
         );
     }
 
+    static async enterClanWithHeldMembersLoad(context, membersCount)
+    {
+        let {gameConfig, e2eGroup} = context;
+        await CrossServerHouseAssignment.assignHouseToSecondServer(context);
+        let {clanId, players} = await ClanSteps.enterWithClan(context, 3, membersCount);
+        await TeamSteps.setupFakeServers(context, 'clans', clanId);
+        let held = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/live-objects/entity-method-override', {
+            group: e2eGroup,
+            entityKey: 'clanMembers',
+            methodKey: 'loadByWithRelations',
+            holdsCount: 1
+        });
+        expect(held.methodKey, 'The clan members load of server-1 is held: '+held.error).toBe('loadByWithRelations');
+        let membersChange = TestCrossServerClanMemberships.sendMembersChange(gameConfig, clanId);
+        await expect.poll(
+            async () => (await SecurityApi.request(gameConfig, 'GET', TestCrossServerClanMemberships.MEMBERS_LOAD_CALLS_PATH)).held,
+            {message: 'The members change received from the fake server C waits on its held members load', timeout: TimeConstants.SERVER_RESPONSE}
+        ).toBe(1);
+        return {clanId, players, membersChange};
+    }
+
+    static sendMembersChange(gameConfig, clanId)
+    {
+        return SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/send', {
+            key: 'c',
+            action: TeamsConst.SYNC.MEMBERS,
+            groupId: String(clanId),
+            rawPayload: {isDisbanded: false}
+        });
+    }
+
+    static async runMembersChangesInOrderTest(context)
+    {
+        let {gameConfig, e2eGroup} = context;
+        let {clanId, players, membersChange} = await TestCrossServerClanMemberships.enterClanWithHeldMembersLoad(context, 1);
+        let counted = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/sync-method-failure', {
+            group: e2eGroup,
+            kind: 'clans',
+            targetKeys: ['membersChangesLock'],
+            methodKey: 'queue',
+            failuresCount: 0
+        });
+        expect(counted.methodKey, 'The clan members changes queue is counted: '+counted.error).toBe('queue');
+        let secondChange = TestCrossServerClanMemberships.sendMembersChange(gameConfig, clanId);
+        await expect.poll(
+            async () => (await SecurityApi.request(gameConfig, 'GET', TestCrossServerClanMemberships.MEMBERS_QUEUE_CALLS_PATH)).called,
+            {message: 'The second members change of the clan is queued', timeout: TimeConstants.SERVER_RESPONSE}
+        ).toBe(1);
+        let fetchLoadsCount = async () => (await SecurityApi.request(gameConfig, 'GET', TestCrossServerClanMemberships.MEMBERS_LOAD_CALLS_PATH)).called;
+        expect(await fetchLoadsCount(), 'The second change waits for the first, its members load never starts in parallel').toBe(1);
+        await TestCrossServerClanMemberships.releaseMembersLoad(gameConfig, membersChange);
+        expect((await secondChange).answer, 'The second change is applied after the first').toEqual({isSuccess: true});
+        expect(await fetchLoadsCount(), 'The second change loads the members once the first ended').toBe(2);
+        await ClanSteps.expectMembers(gameConfig, clanId, TeamSteps.sortedIds(players.slice(0, 2)), 'The clan keeps its members');
+    }
+
+    static async runFailedResendTest(context)
+    {
+        let {gameConfig, e2eGroup} = context;
+        await CrossServerHouseAssignment.assignHouseToSecondServer(context);
+        let {clanId, players} = await ClanSteps.enterWithClan(context, 3, 2);
+        let [owner, member, removed] = players;
+        await TeamSteps.setupFakeServers(context, 'clans', clanId);
+        await TeamSteps.setFakeServerMode(gameConfig, 'c', 'fail');
+        let failing = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/sync-method-failure', {
+            group: e2eGroup,
+            kind: 'clans',
+            methodKey: 'sendMembersChange',
+            passesCount: 1,
+            failuresCount: 1,
+            rejects: true
+        });
+        expect(failing.methodKey, 'The resend of the clan members change throws: '+failing.error).toBe('sendMembersChange');
+        await ClanSteps.leave(owner, clanId, removed.playerId);
+        await expect.poll(
+            async () => (await SecurityApi.request(gameConfig, 'GET', TestCrossServerClanMemberships.MEMBERS_SEND_CALLS_PATH)).done,
+            {message: 'The members change the fake server C refused is sent again and that resend throws', timeout: TeamsConst.SYNC.MEMBERS_CHANGE_RETRY_MS + TimeConstants.SERVER_RESPONSE}
+        ).toBe(1);
+        await TeamSteps.setFakeServerMode(gameConfig, 'c', 'answer');
+        await ClanSteps.expectMembers(gameConfig, clanId, TeamSteps.sortedIds([owner, member]), 'Server-1 keeps running after the failed resend');
+        await ClanSteps.expectConnected(gameConfig, clanId, [owner, member], 'The clan members stay online on server-1');
+    }
+
+    static async runFailedMembersLoadTest(context)
+    {
+        let {gameConfig, e2eGroup} = context;
+        await CrossServerHouseAssignment.assignHouseToSecondServer(context);
+        let {clanId, players} = await ClanSteps.enterWithClan(context, 2, 1);
+        await TeamSteps.setupFakeServers(context, 'clans', clanId);
+        let failing = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/live-objects/entity-method-override', {
+            group: e2eGroup,
+            entityKey: 'clanMembers',
+            methodKey: 'loadByWithRelations',
+            failuresCount: 1,
+            rejects: true
+        });
+        expect(failing.methodKey, 'The next clan members load of server-1 fails: '+failing.error).toBe('loadByWithRelations');
+        let failedChange = TestCrossServerClanMemberships.sendMembersChange(gameConfig, clanId);
+        let resentChange = TestCrossServerClanMemberships.sendMembersChange(gameConfig, clanId);
+        expect(
+            [(await failedChange).answer, (await resentChange).answer],
+            'A failed members load refuses only its own change, the change sent again after it is applied'
+        ).toEqual([false, {isSuccess: true}]);
+        await ClanSteps.expectMembers(gameConfig, clanId, TeamSteps.sortedIds(players), 'The clan keeps its members');
+    }
+
+    static async releaseMembersLoad(gameConfig, membersChange)
+    {
+        let released = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/live-objects/held-calls-release');
+        expect(released.released, 'The held members load is released').toBe(1);
+        expect((await membersChange).answer, 'The members change is applied after the local change').toEqual({isSuccess: true});
+    }
+
+    static async runMembersChangeDuringJoinTest(context)
+    {
+        let {gameConfig} = context;
+        let {clanId, players, membersChange} = await TestCrossServerClanMemberships.enterClanWithHeldMembersLoad(context, 1);
+        let [owner, member, joiner] = players;
+        let joinedIds = TeamSteps.sortedIds([owner, member, joiner]);
+        await ClanSteps.join(gameConfig, owner, joiner, clanId, joinedIds);
+        await TestCrossServerClanMemberships.releaseMembersLoad(gameConfig, membersChange);
+        await ClanSteps.expectMembers(gameConfig, clanId, joinedIds, 'The members change loaded before the join keeps the joined member');
+        await ClanSteps.expectConnected(gameConfig, clanId, [owner, member, joiner], 'The joined member stays online in the clan');
+        await expect(joiner.page.locator(Selectors.clans.container), 'The joined member keeps its clan panel, no clan removed message')
+            .toHaveCount(1, {timeout: TimeConstants.SERVER_RESPONSE});
+    }
+
+    static async runMembersChangeDuringRemovalTest(context)
+    {
+        let {gameConfig} = context;
+        let {clanId, players, membersChange} = await TestCrossServerClanMemberships.enterClanWithHeldMembersLoad(context, 2);
+        let [owner, member, removed] = players;
+        await ClanSteps.leave(owner, clanId, removed.playerId);
+        await ClanSteps.expectMembers(gameConfig, clanId, TeamSteps.sortedIds([owner, member]), 'The owner removes the member on server-1');
+        await TestCrossServerClanMemberships.releaseMembersLoad(gameConfig, membersChange);
+        await ClanSteps.expectMembers(
+            gameConfig,
+            clanId,
+            TeamSteps.sortedIds([owner, member]),
+            'The members change loaded before the removal never lists the removed member again'
+        );
+        await expect(owner.page.locator('.clan-player-'+removed.playerId), 'The owner panel never lists the removed member again')
+            .toHaveCount(0, {timeout: TimeConstants.SERVER_RESPONSE});
+    }
+
     static run()
     {
         test.describe('Cross Server Clan Memberships', () => {
+            test('a members change whose load started before a clan join on server-1 keeps the joined member online', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerClanMemberships.runMembersChangeDuringJoinTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('a members change whose load started before a clan removal on server-1 never lists the removed member again', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerClanMemberships.runMembersChangeDuringRemovalTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('two members changes of the same clan are applied one after the other', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerClanMemberships.runMembersChangesInOrderTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('a members change resend that throws on its retry is caught and server-1 keeps running', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerClanMemberships.runFailedResendTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('a failed members load refuses only its own change and the change sent again is applied', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerClanMemberships.runFailedMembersLoadTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
             test('a clan update server-2 sent before the removal of its member never adds that member back', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerClanMemberships.runRemovedRemoteMemberTest({page, secondPage, gameConfig, e2eGroup, longRun});
             });
