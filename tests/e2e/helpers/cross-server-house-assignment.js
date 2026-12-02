@@ -13,8 +13,8 @@
  * (server-1 then asks server-2 for its status before a move into the second house), checks a move from the town placed on a change point is refused with the reconnect
  * error modal and the player does not enter the next room, and reads, after a quiet time, whether the client shows the
  * session ended modal and the server-2 snapshot of a player that arrived in the second house; and walks a player in the
- * second house off its entry (to a walkable tile above it), so the next player arriving there is never pushed onto the
- * house exit (ISSUE #557).
+ * second house off its entry (to a walkable tile some rows above it, more rows for a player that must leave the way up
+ * free for the next one), so the next player arriving there is never pushed onto the house exit (ISSUE #557).
  *
  */
 
@@ -142,16 +142,16 @@ class CrossServerHouseAssignment
         );
     }
 
-    static async clearHouseEntry(secondServerConfig, player)
+    static async clearHouseEntry(secondServerConfig, player, rowsAbove = CrossServerHouseAssignment.ENTRY_CLEAR_TILES)
     {
         let houseName = CrossServerHouseAssignment.SECOND_HOUSE;
-        let fetchPlayerTile = async () => [await RoomMovementApi.fetchPlayer(secondServerConfig, houseName, player.playerName)].map(
-            playerState => [playerState.currentCol, playerState.currentRow]
-        )[0];
+        let fetchPlayerTile = async () => {
+            let {currentCol, currentRow} = await RoomMovementApi.fetchPlayer(secondServerConfig, houseName, player.playerName);
+            return [currentCol, currentRow];
+        };
         let entryTile = await fetchPlayerTile();
-        let clearTiles = CrossServerHouseAssignment.ENTRY_CLEAR_TILES;
-        let tiles = await RoomMovementApi.fetchTiles(secondServerConfig, houseName, entryTile, clearTiles + 1);
-        let clearTile = WalkableTileLocator.findWalkableNearOffset(tiles, entryTile, [0, -clearTiles]);
+        let tiles = await RoomMovementApi.fetchTiles(secondServerConfig, houseName, entryTile, rowsAbove + 1);
+        let clearTile = WalkableTileLocator.findWalkableNearOffset(tiles, entryTile, [0, -rowsAbove]);
         expect(clearTile, 'The house has a walkable tile above its entry '+entryTile.join(',')).toBeTruthy();
         let clearPoint = WalkableTileLocator.worldPoint(clearTile);
         await Navigation.moveToWorldPoint(player.page, clearPoint.x, clearPoint.y);
