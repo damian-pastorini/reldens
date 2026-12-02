@@ -6,7 +6,8 @@
  * room arrivalFreeTileRadius rings, one by default): a free spot, a room with no path finder, a body without collision
  * response, an ignored body, a body queued for removal, a pressed static wall or a room whose player mask excludes
  * players keep the exact position; another player or a colliding object on it moves the player to the nearest free
- * tile of the first ring (also on the first map row or column), a closed first ring keeps the position, more rings reach
+ * tile of the first ring (also on the first map row or column, never a diagonal tile across a wall corner), a closed
+ * first ring keeps the position, more rings reach
  * the tiles connected to the arrival
  * tile (never across a wall), a box bigger than a tile never touches a change point and a box touching another body edge
  * to edge counts as overlapping; a room join and a revive in place use it before the body enters the world.
@@ -138,7 +139,29 @@ class TestWorldArrivalFreePosition extends BaseTest
                     provider.fetchFreePlayerPosition(this.createArrivalRoom(objectWorld, 24), center, isNoBodyIgnored),
                     provider.fetchFreePlayerPosition(this.createArrivalRoom(closedWorld, 24), center, isNoBodyIgnored)
                 ],
-                [{x: 144, y: 176}, {x: 144, y: 176}, center]
+                [{x: 176, y: 144}, {x: 176, y: 144}, center]
+            );
+        });
+    }
+
+    async testADiagonalTileAcrossAWallCornerIsNeverAnArrivalCandidate()
+    {
+        await this.test('a diagonal tile whose two adjoining tiles are closed is never an arrival candidate, the open diagonal is taken (ISSUE #557)', async () => {
+            let cornerWorld = this.createArrivalWorld(
+                [{x: 5, y: 4}, {x: 6, y: 5}],
+                [
+                    this.createArrivalBody({x: 5, y: 5}, 24),
+                    this.createArrivalBody({x: 5, y: 6}, 24),
+                    this.createArrivalBody({x: 4, y: 5}, 24)
+                ]
+            );
+            this.assert.deepStrictEqual(
+                WorldWalkableNodesAroundProvider.fetchFreePlayerPosition(
+                    this.createArrivalRoom(cornerWorld, 24),
+                    {x: 176, y: 176},
+                    () => false
+                ),
+                {x: 144, y: 208}
             );
         });
     }
@@ -160,7 +183,7 @@ class TestWorldArrivalFreePosition extends BaseTest
                     provider.fetchFreePlayerPosition(firstRowRoom, {x: 176, y: 16}, () => false),
                     provider.fetchFreePlayerPosition(firstColumnRoom, {x: 16, y: 176}, () => false)
                 ],
-                [{x: 144, y: 16}, {x: 16, y: 144}]
+                [{x: 208, y: 16}, {x: 16, y: 144}]
             );
         });
     }
@@ -216,7 +239,7 @@ class TestWorldArrivalFreePosition extends BaseTest
                         () => false
                     )
                 ],
-                [true, {x: 112, y: 176}]
+                [true, {x: 176, y: 112}]
             );
         });
     }
@@ -264,8 +287,8 @@ class TestWorldArrivalFreePosition extends BaseTest
             this.assert.deepStrictEqual(
                 [createdBodies, [players.s2.state, players.s3.state]],
                 [
-                    [['s2', 144, 176], ['s3', 176, 144], ['s1-new', 176, 176]],
-                    [{x: 144, y: 176}, {x: 176, y: 144}]
+                    [['s2', 176, 144], ['s3', 208, 176], ['s1-new', 176, 176]],
+                    [{x: 176, y: 144}, {x: 208, y: 176}]
                 ]
             );
         });
@@ -289,7 +312,7 @@ class TestWorldArrivalFreePosition extends BaseTest
             let reviveResult = await new Battle({events: {}}).revivePlayer(room, body, targetSchema, 'hp', {});
             this.assert.deepStrictEqual(
                 [reviveResult, body.position, targetSchema.state, broadcasts],
-                [true, [144, 176], {x: 144, y: 176}, [{act: GameConst.REVIVED, t: 'revived', x: 144, y: 176}]]
+                [true, [176, 144], {x: 176, y: 144}, [{act: GameConst.REVIVED, t: 'revived', x: 176, y: 144}]]
             );
         });
     }
