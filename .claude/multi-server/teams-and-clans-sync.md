@@ -16,7 +16,8 @@ their routes on `reldens.serverBeforeListen`. With no other server in `client/ro
 - `unansweredServersUrls`: the servers that did not answer the last group update.
 
 `GroupCrossServerStateSync.fetchGroupServersUrls(group)` lists the group servers: every other server for the clans, the
-servers of the remote members plus the unanswered servers for the teams.
+servers of the remote members plus the unanswered servers for the teams, never this server itself, which a team copy
+created by its own arriving owner lists as the owner server.
 
 A member joining on this server (`Team.join()`) stops being remote. A received entry is accepted only for a positive
 integer player ID that is not local, a server URL of the configured other servers and a membership not removed here
@@ -46,11 +47,17 @@ disbanded and formed again by the same owner meanwhile sends the left message in
   the member, so while it changes the scene it still counts as a team member here and is listed to the other servers
   like a pending arrival (`mapLocalPlayers()`). A record never claimed by a scene join within
   `TeamsConst.SYNC.ARRIVAL_TIMEOUT_MS` (a client closed between both scenes) is dropped like an unclaimed arrival
-  (`dropUnclaimedArrival()`), so that member leaves the team like on a logout and a team left with one member ends.
+  (`dropUnclaimedArrival()`), so that member leaves the team like on a logout and a team left with one member ends; an
+  expired record of the owner disbands the team, like an owner logout.
 - Scene change to another server (`TeamsPlugin.savePlayerTeamOnRoomChange()` on `reldens.endPlayerHitChangePoint` and
   `reldens.playerRelocateToRoom`): the player leaves the team here (modifiers reverted), becomes a remote member, and an
   `arrive` request is sent to the destination with every member (local and remote). A failed or refused arrival
-  removes the player from the team, sends its client the team left message and sends the update to the other servers.
+  removes the player from the team, sends its client the team left message and sends the update to the other servers;
+  a failed arrival of the owner disbands the team here and sends the disband (an empty player ID with the owner session)
+  to the team servers instead, so a destination that applied the arrival but lost its answer disbands its copy too. A
+  failed arrival answered after the team was disbanded meanwhile (or replaced by a new team of the same owner) changes
+  nothing (`dropFailedMover()`), since that disband already sent its leave to the team servers, the destination
+  included, and a removal on that stale team never deletes the new one (`removeTeamPlayer()`).
   When no local member is left, this server drops its team copy.
 - Arrival (`TeamArrivals.receiveArrival()`, `lib/teams/server/team-arrivals.js`, the `arrivals` of the teams sync,
   which also holds the methods below): the destination creates the team copy when it does not have it (the owner
@@ -65,7 +72,8 @@ disbanded and formed again by the same owner meanwhile sends the left message in
   its membership ended, `removeTeamPlayer()` drops the remote entry the copy still had for it from before its arrival,
   the team copy without local members unless another pending arrival still references it, `fetchPendingArrivals()`,
   and ends a team left with one member), and sends the leave of that player with its session to the team servers, so
-  a team left with one member ends there like on any member leave. A received leave (or an owner removal) of a pending player ends its
+  a team left with one member ends there like on any member leave; a dropped arrival of the owner disbands the team copy
+  here and on the team servers. A received leave (or an owner removal) of a pending player ends its
   membership and keeps its record, which is no pending arrival any more (a changing room record counts only while the
   team holds its membership), so its next join here sends the left message and consumes it; its timer or a rejected
   join only drops that ended record, never touching a newer membership of the player (`dropArrival()`). A received
@@ -100,7 +108,10 @@ disbanded and formed again by the same owner meanwhile sends the left message in
   (`TeamCrossServerStateSync.fetchMemberIds()`, also for a received leave and the owner removal validation), so a leave
   never ends a team of three where one member is changing the scene, the owner can remove a member changing the scene,
   and a disband ends the membership of those records too. A removed member with an older remote entry and a newer
-  record (a lost leave) gets both memberships ended (`removeSinglePlayer()`).
+  record (a lost leave) gets both memberships ended (`removeSinglePlayer()`). Removing the owner always disbands the
+  team, on every path: a received leave of the owner ID (`removeTeamPlayer()` applies it like an empty player ID, with
+  the same owner session checks), the owner removing its own ID (`TeamLeave`), the expired scene change record or the
+  dropped arrival of the owner, and its failed arrival to another server; a team never goes on without its owner.
 
 ## Clans
 
