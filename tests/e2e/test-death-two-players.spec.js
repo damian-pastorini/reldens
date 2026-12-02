@@ -23,6 +23,7 @@ const { Login } = require('./helpers/login');
 const { Navigation } = require('./helpers/navigation');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
+const { WorldConst } = require('../../lib/world/constants');
 let test = BaseE2eTest.test;
 let expect = BaseE2eTest.expect;
 
@@ -46,8 +47,9 @@ class TestDeathTwoPlayers
         let townRoomName = await DeathReviveSteps.expectTownGameOverMessage(context, 0);
         await TestDeathTwoPlayers.killSecondPlayer(context, secondContext);
         await DeathReviveSteps.expectTownGameOverMessage(secondContext, 0);
-        await DeathReviveSteps.expectRevivedInTown(context, townRoomName, Navigation.TILE_SIZE);
-        await DeathReviveSteps.expectRevivedInTown(secondContext, townRoomName, Navigation.TILE_SIZE);
+        let freeTileDistance = Math.ceil(WorldConst.ARRIVAL_FREE_TILE_RADIUS * Navigation.TILE_SIZE * Math.SQRT2) + 1;
+        await DeathReviveSteps.expectRevivedInTown(context, townRoomName, freeTileDistance);
+        await DeathReviveSteps.expectRevivedInTown(secondContext, townRoomName, freeTileDistance);
     }
 
     static async runOneAdWatchedTest(context)
