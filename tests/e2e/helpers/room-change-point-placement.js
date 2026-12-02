@@ -8,12 +8,14 @@
  * that tile (it must lead to the given room), without it the first change point body that leads to the given room.
  * The stored change points of a room are listed with their next room, whether the world created their body and whether
  * their tile is walkable on the path finder grid (a stored change point on a blocked tile gets no body; null in a room
- * without path finder, like the gravity rooms).
+ * without path finder, like the gravity rooms). A player of a room is relocated to another room by the server
+ * (PlayerRelocator, the same move a death relocation or a teleport runs), without a change point.
  *
  */
 
 const { RoomObjectsState } = require('./room-objects-state');
 const { RoomAggressionPlacement } = require('./room-aggression-placement');
+const { PlayerRelocator } = require('../../../lib/rooms/server/player-relocator');
 const { Logger, sc } = require('@reldens/utils');
 
 class RoomChangePointPlacement
@@ -41,6 +43,16 @@ class RoomChangePointPlacement
         let position = {x: changePoint.position[0], y: changePoint.position[1]};
         RoomAggressionPlacement.placePlayer(playerSchema, position);
         return {position};
+    }
+
+    static async relocatePlayer(room, sessionId, destinationRoomName)
+    {
+        let playerSchema = RoomObjectsState.findPlayer(room, '', sessionId);
+        let client = room.getClientById(sessionId);
+        if(!playerSchema || !client){
+            return {error: 'Player session '+sessionId+' or its client not found in '+room.roomName+'.'};
+        }
+        return {relocated: await new PlayerRelocator(room).relocate(client, playerSchema, destinationRoomName)};
     }
 
     static fetchChangePoints(world)
@@ -78,6 +90,18 @@ class RoomChangePointPlacement
                     String(sc.get(request.body, 'sessionId', '')),
                     String(sc.get(request.body, 'nextRoomName', '')),
                     String(sc.get(request.body, 'tileIndex', ''))
+                )
+            );
+        });
+        serverManager.app.post('/api/e2e/room-objects/relocate-player', async (request, response) => {
+            await RoomObjectsState.respondForRoom(
+                serverManager,
+                sc.get(request.body, 'roomName', ''),
+                response,
+                async (room) => await RoomChangePointPlacement.relocatePlayer(
+                    room,
+                    String(sc.get(request.body, 'sessionId', '')),
+                    String(sc.get(request.body, 'destinationRoomName', ''))
                 )
             );
         });
