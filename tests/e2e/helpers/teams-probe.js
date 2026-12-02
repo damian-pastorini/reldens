@@ -22,16 +22,19 @@
  * player or of the owner on a disband) or clan members change to this server, also as an unknown sender (an address that is not one of the other
  * servers, with another member id) or with a raw payload, answering the sync answer it got, and a local team player is moved to a fake server or to the given server
  * address (the team move a room change to that server starts, its arrival sent there while the player client stays
- * here, so that server holds the pending arrival until the player walks there); a method of the teams or clans sync of this server (or of one of its parts, like the team arrivals) answers false or is delayed for the next calls
- * (a refused arrival, restored by the group reset); a new setup releases the answers still held, and their state is read
+ * here, so that server holds the pending arrival until the player walks there); a new setup releases the answers still held, and their state is read
  * with the unanswered servers, remote members, remote members names, outdated update ids, the membership id of every
  * member (local and remote) and the membership ids ended on this server (kept by the sync of the group kind) of the
- * group (a team or a clan by the given kind, else by the kind of the last fake servers setup).
+ * group (a team or a clan by the given kind, else by the kind of the last fake servers setup). The teams sync requests
+ * recorder (TeamSyncRequestsRecorder) and the teams or clans sync method overrides (TeamSyncMethodOverrides) are
+ * registered with these endpoints.
  *
  */
 
 const { LiveObjectsOverrides } = require('./live-objects-overrides');
 const { TeamArrivalTimerProbe } = require('./team-arrival-timer-probe');
+const { TeamSyncRequestsRecorder } = require('./team-sync-requests-recorder');
+const { TeamSyncMethodOverrides } = require('./team-sync-method-overrides');
 const { TeamMemberSession } = require('../../../lib/teams/server/team-member-session');
 const { TeamsConst } = require('../../../lib/teams/constants');
 const { GameConst } = require('../../../lib/game/constants');
@@ -261,16 +264,6 @@ class TeamsProbe
             }
             return response.json({moved: await team.serversSync.moveMemberToServer(playerSchema, serverUrl)});
         });
-        app.post('/api/e2e/teams/sync-method-failure', (request, response) => {
-            let syncKey = sc.get(TeamsProbe.FAKE_GROUP_KINDS, String(sc.get(request.body, 'kind', 'teams')), TeamsProbe.FAKE_GROUP_KINDS.teams).syncKey;
-            response.json(LiveObjectsOverrides.overrideMethod(
-                sc.get(request.body, 'group', ''),
-                sc.getByPath(serverManager.featuresManager.featuresList, ['teams', 'package', syncKey, ...sc.get(request.body, 'targetKeys', [])]),
-                String(sc.get(request.body, 'methodKey', '')),
-                {callsKey: syncKey, failuresCount: Number(sc.get(request.body, 'failuresCount', 1)), delayMs: Number(sc.get(request.body, 'delayMs', 0)),
-                    passesCount: Number(sc.get(request.body, 'passesCount', 0)), rejects: true === sc.get(request.body, 'rejects', false)}
-            ));
-        });
         app.post('/api/e2e/teams/fake-servers/member-name', (request, response) => {
             let fakeServer = sc.get(TeamsProbe.fakeServers, String(sc.get(request.body, 'key', '')), false);
             if(!fakeServer){
@@ -347,6 +340,8 @@ class TeamsProbe
         });
         TeamsProbe.registerFakeServersEndpoints(serverManager);
         TeamArrivalTimerProbe.registerEndpoints(serverManager);
+        TeamSyncRequestsRecorder.registerEndpoints(serverManager);
+        TeamSyncMethodOverrides.registerEndpoints(serverManager);
         Logger.info('[teams-probe] Teams endpoints registered.');
     }
 
