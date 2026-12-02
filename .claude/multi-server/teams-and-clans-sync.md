@@ -42,7 +42,11 @@ disbanded and formed again by the same owner meanwhile sends the left message in
 ## Teams
 
 - Scene change to a room of this server: `EndPlayerHitChangePointTeamHandler.savePlayerTeam()` keeps the team for the
-  next scene, like on a single server.
+  next scene, like on a single server, in a changing room record with the membership ID, login count and team data of
+  the member, so while it changes the scene it still counts as a team member here and is listed to the other servers
+  like a pending arrival (`mapLocalPlayers()`). A record never claimed by a scene join within
+  `TeamsConst.SYNC.ARRIVAL_TIMEOUT_MS` (a client closed between both scenes) is dropped like an unclaimed arrival
+  (`dropUnclaimedArrival()`), so that member leaves the team like on a logout and a team left with one member ends.
 - Scene change to another server (`TeamsPlugin.savePlayerTeamOnRoomChange()` on `reldens.endPlayerHitChangePoint` and
   `reldens.playerRelocateToRoom`): the player leaves the team here (modifiers reverted), becomes a remote member, and an
   `arrive` request is sent to the destination with every member (local and remote). A failed or refused arrival
@@ -57,10 +61,11 @@ disbanded and formed again by the same owner meanwhile sends the left message in
   disband sent meanwhile reaches its copy. An arrival never claimed within `TeamsConst.SYNC.ARRIVAL_TIMEOUT_MS`
   (`dropUnclaimedArrival()`, its timer drops only the record it was started for, never a newer arrival of the same
   player) or whose join is rejected here (`reldens.sceneArrivalRejected`, a busy server, also on the server change game
-  room join, `dropRejectedArrivals()`) drops its record and the team copy without local members (kept while another
-  pending arrival still references it, `fetchPendingArrivals()`, also when its last local member moves away), and
-  sends the leave of that player with its session to the team servers (`dropArrival()`), so a team left with one
-  member ends there like on any member leave. A received leave (or an owner removal) of a pending player ends its
+  room join, `dropRejectedArrivals()`) is applied like a leave of that member (`dropArrival()`: its record dropped,
+  its membership ended, `removeTeamPlayer()` drops the remote entry the copy still had for it from before its arrival,
+  the team copy without local members unless another pending arrival still references it, `fetchPendingArrivals()`,
+  and ends a team left with one member), and sends the leave of that player with its session to the team servers, so
+  a team left with one member ends there like on any member leave. A received leave (or an owner removal) of a pending player ends its
   membership and keeps its record, which is no pending arrival any more (a changing room record counts only while the
   team holds its membership), so its next join here sends the left message and consumes it; its timer or a rejected
   join only drops that ended record, never touching a newer membership of the player (`dropArrival()`). A received
@@ -88,7 +93,14 @@ disbanded and formed again by the same owner meanwhile sends the left message in
   is applied, so a leave ignored as an older login never ends the current membership it names
   (`TeamMemberSession.fetchEndedMembershipId()`). The leave
   or disband is sent also when a `reldens.beforeTeamDisband` listener stops the local disband or update, since the
-  members removed here already left.
+  members removed here already left. A leave or removal that leaves this server with no local member and no live
+  pending arrival drops its team copy, unless that listener stopped the local update (like a stopped disband keeps the
+  team). The members a leave counts (the team of two that ends, the disband) are the local players, the remote players
+  and the live changing room records of the team, a member changing the scene here or a pending arrival
+  (`TeamCrossServerStateSync.fetchMemberIds()`, also for a received leave and the owner removal validation), so a leave
+  never ends a team of three where one member is changing the scene, the owner can remove a member changing the scene,
+  and a disband ends the membership of those records too. A removed member with an older remote entry and a newer
+  record (a lost leave) gets both memberships ended (`removeSinglePlayer()`).
 
 ## Clans
 
