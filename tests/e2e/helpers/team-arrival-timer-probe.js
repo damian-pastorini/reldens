@@ -4,7 +4,7 @@
  *
  * Server side e2e endpoints that drive the TeamsConst.SYNC.ARRIVAL_TIMEOUT_MS timer of a team arrival without waiting
  * for it: the pending arrival record of a player (and its team copy) is captured, like the timer receiveArrival starts
- * keeps them, and firing it later runs the timer callback (teamCrossServerStateSync.dropUnclaimedArrival) with that
+ * keeps them, and firing it later runs the timer callback (teamCrossServerStateSync.arrivals.dropUnclaimedArrival) with that
  * captured record, also after a newer arrival of the same player replaced it; a fired capture is consumed. The expiry
  * of an ended membership kept by the teams or the clans sync is moved to the past the same way, so the next ended
  * membership drops it without waiting for TeamsConst.SYNC.ENDED_MEMBERSHIP_LIFETIME_MS.
@@ -38,7 +38,7 @@ class TeamArrivalTimerProbe
         delete TeamArrivalTimerProbe.capturedArrivals[playerId];
         return {
             fired: true,
-            dropped: await teamsPlugin.teamCrossServerStateSync.dropUnclaimedArrival(playerId, captured.team, captured.arrival)
+            dropped: await teamsPlugin.teamCrossServerStateSync.arrivals.dropUnclaimedArrival(playerId, captured.team, captured.arrival)
         };
     }
 
