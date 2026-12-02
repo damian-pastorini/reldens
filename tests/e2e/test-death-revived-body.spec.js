@@ -21,10 +21,11 @@
  * collision, counts as blocked by it). A
  * player revived in place while the other player stands on its death position (ISSUE #557) revives on the nearest free
  * tile, one to WorldConst.ARRIVAL_FREE_TILE_RADIUS tiles away, and its REVIVED message carries that position; with the
- * eight tiles around its death tile closed too (their path finder grid nodes made not walkable, a dead end, the
- * diagonal tiles are searched too), no tile is free within that radius and the player revives on its death position
- * (the warning logged, the physics then pushes: the REVIVED message is sent after the stats save, so it can carry the
- * pushed position, never a neighbour tile center and always within a tile of the death position).
+ * four straight tiles around its death tile closed too (their path finder grid nodes made not walkable, a dead end), a
+ * diagonal tile counts only when both tiles next to it are walkable, so no diagonal is reached across a corner, no
+ * tile is free within that radius and the player revives on its death position (the warning logged, the physics then
+ * pushes: the REVIVED message is sent after the stats save, so it can carry the pushed position, never a neighbour tile
+ * center and always within a tile of the death position).
  *
  */
 
@@ -58,7 +59,8 @@ class TestDeathRevivedBody
     static WALL_KEYS = {'1,0': 'ArrowRight', '-1,0': 'ArrowLeft', '0,1': 'ArrowDown', '0,-1': 'ArrowUp'};
     static QUIET_MS = 1500;
     static WALL_CONTACT = 'wall';
-    static NEIGHBOUR_OFFSETS = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
+    static NEIGHBOUR_OFFSETS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    static DIAGONAL_OFFSETS = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
 
     static async runRevivedBodyTest(context)
     {
@@ -232,7 +234,7 @@ class TestDeathRevivedBody
         await DeathReviveSteps.expectAliveInForest(context);
         let revivedMessage = [...await RoomMessagesRecorder.fetchMessages(context.page, GameConst.REVIVED)].pop();
         let revivedPosition = [Math.round(revivedMessage?.x), Math.round(revivedMessage?.y)];
-        let neighbourCenters = TestDeathRevivedBody.NEIGHBOUR_OFFSETS.map(offset => [
+        let neighbourCenters = [...TestDeathRevivedBody.NEIGHBOUR_OFFSETS, ...TestDeathRevivedBody.DIAGONAL_OFFSETS].map(offset => [
             (deadTile[0] + offset[0]) * Navigation.TILE_SIZE + Navigation.TILE_SIZE / 2,
             (deadTile[1] + offset[1]) * Navigation.TILE_SIZE + Navigation.TILE_SIZE / 2
         ].join(','));
