@@ -34,8 +34,9 @@ The `LoginManager` creates one check per names route, each a signed messenger of
    `release` message to every server, which removes only the holds of that hold ID; it answers whether every server
    confirmed it.
 
-The values are compared lowercase and every hold is defined as an own property of `heldValues`, so a value like
-`__proto__` (whose plain assignment would change the object prototype and hold nothing) is held like any other. The
+The values are compared lowercase and the holds are a list of entries (`heldValues`: the value, its hold ID and its
+expiration), so a value like `__proto__` (which as an object key would change the object prototype and hold nothing)
+is held like any other. The
 expired holds are removed on every hold, and a message must carry the expected
 number of values (2 for the users route, 1 for the players route), each a non empty string of at most 255 characters,
 a hold ID of `GameConst.NAMES_CHECK.HOLD_ID_LENGTH` characters and the `check` or `release` action.
