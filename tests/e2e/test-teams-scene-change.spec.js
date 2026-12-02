@@ -12,7 +12,8 @@
  * owner disbands and forms again with another player while the member join to the forest is held never joins that new
  * team of the same owner (its scene change record names the ended membership); and a member whose client disconnects
  * while its join to the forest is held joins its team again on its next login (the record keeps the membership the
- * team still holds). The cases that end with a
+ * team still holds); and a late leave of an older membership of a member whose join is held (sent by the TeamsProbe
+ * fake server C) never drops its scene change record, so it joins its team (ISSUE #553). The cases that end with a
  * team of three disband it before the pages close, so the reset never meets the crash of a member of a team of three
  * leaving by a disconnection (ISSUE #140).
  *
@@ -39,6 +40,7 @@ class TestTeamsSceneChange
 
     static GROUP_NAME = 'team';
     static SETTLE_MS = 1500;
+    static OLDER_MEMBERSHIP_ID = 'e2eOlderMembershipOfTheMember';
 
     static async enter(context, playersCount, membersCount)
     {
@@ -235,6 +237,26 @@ class TestTeamsSceneChange
         await TeamSteps.expectMemberBox(member, owner);
     }
 
+    static async runLateOlderLeaveInTransitTest(context)
+    {
+        let {gameConfig} = context;
+        let [owner, member] = await TestTeamsSceneChange.enter(context, 2, 1);
+        let joinGate = await TestTeamsSceneChange.holdForestJoin(context, owner, member);
+        await TeamSteps.setupFakeServers(context, 'teams', owner.playerId);
+        await TeamSteps.sendAsFakeServer(gameConfig, 'c', TeamsConst.SYNC.LEAVE, owner.playerId, {
+            playerId: String(member.playerId),
+            membershipId: TestTeamsSceneChange.OLDER_MEMBERSHIP_ID
+        });
+        joinGate.isHeld = false;
+        await Navigation.waitForRoom(member.page, Login.FOREST_ROOM_NAME, TimeConstants.ROOM_TRANSITION);
+        await TeamSteps.expectTeams(
+            gameConfig,
+            [[owner.playerId, TeamSteps.sortedIds([owner, member, ...TeamSteps.FAKE_MEMBERS])]],
+            'A late leave of an older membership never drops the scene change record of the newer one, the member joins'
+        );
+        await TeamSteps.expectMemberBox(member, owner);
+    }
+
     static async holdForestJoin(context, owner, member)
     {
         let joinGate = {isHeld: true};
@@ -308,6 +330,9 @@ class TestTeamsSceneChange
             });
             test('a member disconnected while it changes the scene joins its team again on its next login', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestTeamsSceneChange.runRejoinAfterDisconnectInTransitTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
+            });
+            test('a late leave of an older membership never drops the scene change record of the newer one, which joins', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
+                await TestTeamsSceneChange.runLateOlderLeaveInTransitTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
             });
             test('team update received before the UI scene exists shows the box once the scene is created', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestTeamsSceneChange.runUpdateBeforeUiSceneTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
