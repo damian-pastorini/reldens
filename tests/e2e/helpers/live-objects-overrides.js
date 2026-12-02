@@ -6,7 +6,8 @@
  * read on every use: the enemies "killScore" and "autoRecovery", or a nested value reached by its path like
  * "rewards/0/hasDropBody", the teleport NPC options and destinations) or of a
  * live body (the movement speed of a player or an object) or of the scene room itself (a flag read when the room was
- * created, like the players last state handler), make the next calls of a method (of a scene room or of another live
+ * created, like the players last state handler, or a nested value reached by its path, like the walkable flag of a tile
+ * node of the room path finder grid "roomWorld/pathFinder/grid/nodes/row/column/walkable"), make the next calls of a method (of a scene room or of another live
  * server object, like the kill score subscriber) fail the way the method fails on a storage error (rejected, like the
  * stats save, or answering false, like the state save, after the given passed calls that still run the method, like the
  * first unit of a reward of several units, the calls after the given failures run the method, and the calls
@@ -131,11 +132,14 @@ class LiveObjectsOverrides
 
     static changeRoomProperty(room, groupKey, propertyKey, value)
     {
-        if(!sc.hasOwn(room, propertyKey)){
+        let pathKeys = propertyKey.split('/');
+        let lastKey = pathKeys.pop();
+        let target = LiveObjectsOverrides.fetchPathTarget(room, pathKeys);
+        if(!sc.isObject(target) || !sc.hasOwn(target, lastKey)){
             return {error: 'Property '+propertyKey+' not found in room '+room.roomName+'.'};
         }
-        LiveObjectsOverrides.changeProperty(groupKey, room, propertyKey, value, false);
-        return {propertyKey, value: room[propertyKey]};
+        LiveObjectsOverrides.changeProperty(groupKey, target, lastKey, value, false);
+        return {propertyKey, value: target[lastKey]};
     }
 
     static overrideMethod(groupKey, target, methodKey, behavior)
