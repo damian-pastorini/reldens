@@ -51,7 +51,7 @@ class TestTeamChangingRoomMemberships extends BaseTest
             let joinMessages = [];
             let arrivingMember = {player_id: '6', playerName: 'player6', sessionId: 's6', loginCount: 5};
             results.push(await CreatePlayerTeamHandler.joinExistentTeam(
-                {send: (type, message) => joinMessages.push(message.act)},
+                {ref: {readyState: 1}, send: (type, message) => joinMessages.push(message.act)},
                 arrivingMember,
                 teamsPlugin
             ));
@@ -180,7 +180,7 @@ class TestTeamChangingRoomMemberships extends BaseTest
             let joinMessages = [];
             let nextSceneMember = {player_id: '5', playerName: 'player5', sessionId: 's5-next', loginCount: 6};
             let nextSceneJoin = await CreatePlayerTeamHandler.joinExistentTeam(
-                {send: (type, message) => joinMessages.push(message.act)},
+                {ref: {readyState: 1}, send: (type, message) => joinMessages.push(message.act)},
                 nextSceneMember,
                 teamsPlugin
             );
