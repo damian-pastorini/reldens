@@ -48,8 +48,9 @@ disbanded and formed again by the same owner meanwhile sends the left message in
   `arrive` request is sent to the destination with every member (local and remote). A failed or refused arrival
   removes the player from the team, sends its client the team left message and sends the update to the other servers.
   When no local member is left, this server drops its team copy.
-- Arrival (`receiveArrival()`): the destination creates the team copy when it does not have it (the owner entry must
-  come from a configured server or be this server), applies the members, and joins the player when it is already in a
+- Arrival (`TeamArrivals.receiveArrival()`, `lib/teams/server/team-arrivals.js`, the `arrivals` of the teams sync,
+  which also holds the methods below): the destination creates the team copy when it does not have it (the owner
+  entry must come from a configured server or be this server), applies the members, and joins the player when it is already in a
   scene here, or keeps it in `teamChangingRoomPlayers` (with its received data) so it joins on its scene join. An
   arrival for a player already in a team here is refused. A pending arrival is sent as a member of this server in its
   updates and answers (`mapLocalPlayers()`), so the other servers keep this server as a team server and a leave or
@@ -58,8 +59,10 @@ disbanded and formed again by the same owner meanwhile sends the left message in
   player) or whose join is rejected here (`reldens.sceneArrivalRejected`, a busy server, also on the server change game
   room join, `dropRejectedArrivals()`) drops its record and the team copy without local members (kept while another
   pending arrival still references it, `fetchPendingArrivals()`, also when its last local member moves away), and
-  sends the leave of that player with its login count to the team servers (`dropArrival()`), so a team left with one
-  member ends there like on any member leave. A received leave for a pending player drops its record.
+  sends the leave of that player with its session to the team servers (`dropArrival()`), so a team left with one
+  member ends there like on any member leave. A received leave (or an owner removal) of a pending player ends its
+  membership and keeps its record, which is no pending arrival any more (a changing room record counts only while the
+  team holds its membership), so its next join here sends the left message and consumes it.
 - Updates: `TeamUpdatesHandler.updateTeamPlayers()` only sends the members to the local clients. The `update` (this
   server local members) goes to the team servers only (the remote members servers and the unanswered ones, listed by
   the sync): right away and awaited on a join
@@ -73,7 +76,9 @@ disbanded and formed again by the same owner meanwhile sends the left message in
   (`loginCount`, next to its data, never sent to the clients). A received leave is ignored when its membership is not
   the one the receiver holds for that player (for the owner on a disband, the player left and joined again meanwhile)
   or its login count is lower than the one the receiver knows (`TeamMemberSession.fetchStaleLeaveReason()`,
-  `fetchSession()`), so a late leave never touches the newer membership or login of the player nor a newer team with
+  `fetchSession()`, which reads a member playing here, then its changing room record for this team, a pending arrival
+  or a scene change while the team holds its membership, then its remote entry; a removed member with such a record
+  gets its membership ended and its next join here gets the left message, also on an owner removal), so a late leave never touches the newer membership or login of the player nor a newer team with
   the same ID, while the same login after a scene change (a new session ID), a newer login, a real leave or disband
   after an unanswered update and an unknown count or membership apply. The received membership is kept as ended when it
   is not the one held here for that player (or the team is unknown here), while the held one ends only when the leave
