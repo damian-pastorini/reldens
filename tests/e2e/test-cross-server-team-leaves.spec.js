@@ -19,7 +19,8 @@
  * no players there while its member on server-2 is still told it left, like a member on the same server (code audit
  * untested path, team-leave.js cancelled disband), and the owner removing its member on server-2 from a team of three
  * with the leave update stopped by a reldens.beforeTeamDisband listener (continueLeave false) still drops that member
- * on server-2 (asked by real-issues for the ISSUE #532 fix); and a third player joining on server-1 the team whose member plays
+ * on server-2 (asked by real-issues for the ISSUE #532 fix), and server-2 drops its team copy left without local
+ * players (ISSUE #556); and a third player joining on server-1 the team whose member plays
  * on server-2 is listed in the team box of that member (code audit untested path, team-join.js update to the servers);
  * and a team member teleported by the town NPC to the second house on server-2 keeps its team box there and server-2
  * holds the team with the owner on server-1 (code audit untested path, teams plugin playerRelocateToRoom); a team
@@ -158,9 +159,12 @@ class TestCrossServerTeamLeaves
         await TeamSteps.expectMemberBox(member, owner);
         await TeamSteps.cancelEvent(context, 'reldens.beforeTeamDisband', 'continueLeave');
         await RoomMessagesRecorder.sendMessage(owner.page, {act: TeamsConst.ACTIONS.TEAM_REMOVE, remove: String(member.playerId)});
-        let keptTeams = [[owner.playerId, TeamSteps.sortedIds([owner, stayer])]];
-        await TeamSteps.expectTeams(gameConfig, keptTeams, 'Server-1 removes the member');
-        await TeamSteps.expectTeams(secondServerConfig, keptTeams, 'Server-2 drops the removed member like on a normal removal');
+        await TeamSteps.expectTeams(gameConfig, [[owner.playerId, TeamSteps.sortedIds([owner, stayer])]], 'Server-1 removes the member');
+        await TeamSteps.expectTeams(
+            secondServerConfig,
+            [],
+            'Server-2 drops the removed member like on a normal removal, and its team copy left without local players (ISSUE #556)'
+        );
         await expect(page.locator('#box-'+TeamsConst.KEY+owner.playerId), 'The removed member on server-2 is told it left')
             .toHaveCount(0, {timeout: TimeConstants.SERVER_RESPONSE});
     }
