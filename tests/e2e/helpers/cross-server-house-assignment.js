@@ -12,7 +12,9 @@
  * the second house from the town, logs the player in the town with its chat recorded and the server-1 blocking on
  * (server-1 then asks server-2 for its status before a move into the second house), checks a move from the town placed on a change point is refused with the reconnect
  * error modal and the player does not enter the next room, and reads, after a quiet time, whether the client shows the
- * session ended modal and the server-2 snapshot of a player that arrived in the second house.
+ * session ended modal and the server-2 snapshot of a player that arrived in the second house; and walks a player in the
+ * second house off its entry (to a walkable tile above it), so the next player arriving there is never pushed onto the
+ * house exit (ISSUE #557).
  *
  */
 
@@ -27,6 +29,8 @@ const { Login } = require('./login');
 const { Navigation } = require('./navigation');
 const { TimeConstants } = require('./time-constants');
 const { RoomObjectsApi } = require('./room-objects-api');
+const { RoomMovementApi } = require('./room-movement-api');
+const { WalkableTileLocator } = require('./walkable-tile-locator');
 const { ChatSteps } = require('./chat-steps');
 const { LoginServerApi } = require('./login-server-api');
 const { Selectors } = require('../selectors');
@@ -40,6 +44,7 @@ class CrossServerHouseAssignment
     static SECOND_HOUSE = 'reldens-house-2';
     static SECOND_SERVER = 'server-2';
     static QUIET_MS = 1500;
+    static ENTRY_CLEAR_TILES = 2;
     static LONG_CACHE_MS = 600000;
     static READ_SESSION_ID = () => window.reldens.activeRoomEvents.room.sessionId;
 
@@ -135,6 +140,25 @@ class CrossServerHouseAssignment
             topology,
             ChangePointsSteps.buildWalk(topology, [Login.TOWN_ROOM_NAME, nextRoomName])[0]
         );
+    }
+
+    static async clearHouseEntry(secondServerConfig, player)
+    {
+        let houseName = CrossServerHouseAssignment.SECOND_HOUSE;
+        let fetchPlayerTile = async () => [await RoomMovementApi.fetchPlayer(secondServerConfig, houseName, player.playerName)].map(
+            playerState => [playerState.currentCol, playerState.currentRow]
+        )[0];
+        let entryTile = await fetchPlayerTile();
+        let clearTiles = CrossServerHouseAssignment.ENTRY_CLEAR_TILES;
+        let tiles = await RoomMovementApi.fetchTiles(secondServerConfig, houseName, entryTile, clearTiles + 1);
+        let clearTile = WalkableTileLocator.findWalkableNearOffset(tiles, entryTile, [0, -clearTiles]);
+        expect(clearTile, 'The house has a walkable tile above its entry '+entryTile.join(',')).toBeTruthy();
+        let clearPoint = WalkableTileLocator.worldPoint(clearTile);
+        await Navigation.moveToWorldPoint(player.page, clearPoint.x, clearPoint.y);
+        await expect.poll(fetchPlayerTile, {
+            message: 'The player walks off the house entry, so a player arriving there is never pushed onto the house exit (ISSUE #557)',
+            timeout: TimeConstants.SERVER_RESPONSE
+        }).toEqual(clearTile);
     }
 
     static async loginWithTownObserver(context)
