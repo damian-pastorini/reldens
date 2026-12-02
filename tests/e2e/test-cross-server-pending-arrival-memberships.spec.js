@@ -9,12 +9,14 @@
  * the member walks into the second house, joins the team there and both servers list it; and the owner playing on
  * server-2 removing a member whose arrival is pending there drops that arrival, the leave the fake server C gets carries
  * the membership of the removed member and that member walking in never rejoins the team; and a leave of the current
- * membership of the pending arrival drops it, the member walking in is not in the team; and the timer of a pending
+ * membership of the only pending arrival of the server-2 copy (no local players) drops it and that copy, server-2
+ * answers the applied leave as done (ISSUE #556) and the member walking in is not in the team; and the timer of a pending
  * arrival removed by a leave of its membership, fired (TeamArrivalTimerProbe) after the fake server C listed that member
- * with a new membership, keeps that new membership listed on server-2 and never ends it (ISSUE #555), the same for the
+ * with a new membership, keeps that new membership listed on server-2 and never ends it (ISSUE #555; the owner plays on
+ * server-2, so the team stays there), the same for the
  * busy rejection of the member join on server-2 and for a late leave of the ended membership, with C holding its update
- * answers once it listed that membership (its answers list only its own member) and no leave sent by server-2; the
- * ended record never keeps the server-2 team copy, so a refused arrival drops the copy with no local players; and a new arrival of the
+ * answers once it listed that membership (its answers list only its own member) and no leave sent by server-2; a late
+ * arrival of the ended membership is refused and drops the team copy it created on server-2; and a new arrival of the
  * member with a new membership replaces the ended record and the member walking in joins the team.
  *
  */
@@ -42,12 +44,21 @@ class TestCrossServerPendingArrivalMemberships
     static OLDER_MEMBERSHIP_ID = 'e2eOlderMembershipOfTheMember';
     static NEW_MEMBERSHIP_ID = 'e2eNewMembershipOfTheMemberOnC';
 
-    static async enterPendingArrival(context)
+    static async enterPendingArrival(context, isOwnerOnSecondServer = false, playersCount = 2)
     {
         let {gameConfig} = context;
         let secondServerConfig = await CrossServerHouseAssignment.assignHouseToSecondServer(context);
-        let [member, owner] = await TeamSteps.enterPlayers(context, 2);
-        await TeamSteps.formTeam(gameConfig, owner, [member]);
+        let [member, owner, ...others] = await TeamSteps.enterPlayers(context, playersCount);
+        await TeamSteps.formTeam(gameConfig, owner, [member, ...others]);
+        if(isOwnerOnSecondServer){
+            await CrossServerHouseAssignment.walkFromTown(context, CrossServerHouseAssignment.SECOND_HOUSE, owner);
+            await CrossServerHouseAssignment.clearHouseEntry(secondServerConfig, owner);
+            await TeamSteps.expectTeams(
+                secondServerConfig,
+                [[owner.playerId, TeamSteps.sortedIds([owner, member, ...others])]],
+                'Server-2 holds the team of the owner that moved there'
+            );
+        }
         let secondServerUrl = E2eServerInstances.forServer(gameConfig, CrossServerHouseAssignment.SECOND_SERVER).serverBaseUrl;
         await TeamSteps.moveToServer(gameConfig, {serverUrl: secondServerUrl}, owner.playerId, member);
         await TeamSteps.setupFakeServers(Object.assign({}, context, {gameConfig: secondServerConfig}), 'teams', owner.playerId);
@@ -55,7 +66,7 @@ class TestCrossServerPendingArrivalMemberships
             await TestCrossServerPendingArrivalMemberships.fetchPendingArrival(secondServerConfig, member),
             'Server-2 holds the pending arrival of the member'
         ).toBe(true);
-        return {secondServerConfig, member, owner};
+        return {secondServerConfig, member, owner, others};
     }
 
     static async fetchPendingArrival(serverConfig, player)
@@ -80,14 +91,14 @@ class TestCrossServerPendingArrivalMemberships
         await TeamSteps.expectTeams(gameConfig, [[owner.playerId, TeamSteps.sortedIds([owner, member])]], 'Server-1 lists the member');
     }
 
-    static async expectPendingMemberJoins(context, team, message)
+    static async expectPendingMemberJoins(context, team, message, otherMembers = TeamSteps.FAKE_MEMBERS)
     {
         let {secondServerConfig, member, owner} = team;
         expect(await TestCrossServerPendingArrivalMemberships.fetchPendingArrival(secondServerConfig, member), message+': pending').toBe(true);
         await CrossServerHouseAssignment.walkFromTown(context, CrossServerHouseAssignment.SECOND_HOUSE);
         await TeamSteps.expectTeams(
             secondServerConfig,
-            [[owner.playerId, TeamSteps.sortedIds([owner, member, ...TeamSteps.FAKE_MEMBERS])]],
+            [[owner.playerId, TeamSteps.sortedIds([owner, member, ...otherMembers])]],
             message+': joined'
         );
         await TeamSteps.expectMemberBox(member, owner);
@@ -98,10 +109,17 @@ class TestCrossServerPendingArrivalMemberships
         let {secondServerConfig, member, owner} = await TestCrossServerPendingArrivalMemberships.enterPendingArrival(context);
         let currentMembershipId = (await TeamSteps.fetchFakeServersState(secondServerConfig, owner.playerId, 'teams'))
             .membershipIds[member.playerId];
-        await TeamSteps.sendAsFakeServer(secondServerConfig, 'c', TeamsConst.SYNC.LEAVE, owner.playerId, {
-            playerId: String(member.playerId),
-            membershipId: currentMembershipId
-        });
+        expect(
+            await TeamSteps.sendAsFakeServer(secondServerConfig, 'c', TeamsConst.SYNC.LEAVE, owner.playerId, {
+                playerId: String(member.playerId),
+                membershipId: currentMembershipId
+            }),
+            'Server-2 answers the applied leave of the only pending arrival of its team copy as done'
+        ).toEqual({isSuccess: true});
+        expect(
+            Object.keys(sc.get((await TeamSteps.fetchState(secondServerConfig)), 'teams', {})),
+            'The leave of the only pending arrival drops the server-2 team copy without local players'
+        ).toEqual([]);
         await TestCrossServerPendingArrivalMemberships.expectMemberOutOfTeam(
             context,
             {secondServerConfig, owner, member},
@@ -122,7 +140,7 @@ class TestCrossServerPendingArrivalMemberships
 
     static async enterEndedArrival(context, isNewMembershipListed)
     {
-        let entered = await TestCrossServerPendingArrivalMemberships.enterPendingArrival(context);
+        let entered = await TestCrossServerPendingArrivalMemberships.enterPendingArrival(context, isNewMembershipListed);
         let {secondServerConfig, member, owner} = entered;
         let state = await TeamSteps.fetchFakeServersState(secondServerConfig, owner.playerId, 'teams');
         let captured = await SecurityApi.request(secondServerConfig, 'POST', '/api/e2e/teams/arrival-timer/capture', {playerId: member.playerId});
@@ -213,32 +231,11 @@ class TestCrossServerPendingArrivalMemberships
         );
     }
 
-    static async runEndedRecordDropsCopyTest(context)
+    static async sendArrival(ended, membershipId)
     {
-        let ended = await TestCrossServerPendingArrivalMemberships.enterEndedArrival(context, false);
-        let {secondServerConfig, member, owner} = ended;
-        let sent = await SecurityApi.request(secondServerConfig, 'POST', '/api/e2e/teams/fake-servers/send', {
-            key: 'c',
-            action: TeamsConst.SYNC.ARRIVE,
-            groupId: String(owner.playerId),
-            rawPayload: {
-                arrivingPlayerId: String(member.playerId),
-                players: {[member.playerId]: {serverUrl: ended.state.servers.c.serverUrl, membershipId: ended.endedMembershipId}}
-            }
-        });
-        expect(sent.answer, 'The arrival of the ended membership is refused: '+sent.error).toBe(false);
-        expect(
-            Object.keys(sc.get((await TeamSteps.fetchState(secondServerConfig)), 'teams', {})),
-            'The ended record of the removed arrival never keeps the server-2 team copy without local players'
-        ).toEqual([]);
-    }
-
-    static async runNewArrivalOverEndedRecordTest(context)
-    {
-        let ended = await TestCrossServerPendingArrivalMemberships.enterEndedArrival(context, false);
         let {secondServerConfig, member, owner, state} = ended;
         let players = {[owner.playerId]: {serverUrl: E2eServerInstances.fetchAllServersUrls()[0], membershipId: state.membershipIds[owner.playerId]}};
-        players[member.playerId] = {serverUrl: state.servers.c.serverUrl, membershipId: ended.newMembershipId};
+        players[member.playerId] = {serverUrl: state.servers.c.serverUrl, membershipId};
         for(let player of [owner, member]){
             players[player.playerId].data = {player_id: player.playerId, name: player.playerName};
         }
@@ -248,34 +245,42 @@ class TestCrossServerPendingArrivalMemberships
             groupId: String(owner.playerId),
             rawPayload: {arrivingPlayerId: String(member.playerId), players}
         });
-        expect(sent.sent, 'The new arrival of the member is sent to server-2: '+sent.error).toBe(true);
+        expect(sent.sent, 'The arrival of the member is sent to server-2: '+sent.error).toBe(true);
+        return sent.answer;
+    }
+
+    static async runEndedArrivalLeavesNoCopyTest(context)
+    {
+        let ended = await TestCrossServerPendingArrivalMemberships.enterEndedArrival(context, false);
+        let isArrivalApplied = await TestCrossServerPendingArrivalMemberships.sendArrival(ended, ended.endedMembershipId);
+        expect(isArrivalApplied, 'The late arrival of the ended membership is refused').toBe(false);
+        expect(
+            Object.keys(sc.get((await TeamSteps.fetchState(ended.secondServerConfig)), 'teams', {})),
+            'The refused arrival of the ended membership never leaves on server-2 the team copy it created'
+        ).toEqual([]);
+    }
+
+    static async runNewArrivalOverEndedRecordTest(context)
+    {
+        let ended = await TestCrossServerPendingArrivalMemberships.enterEndedArrival(context, false);
+        expect(
+            Object.keys(sc.get((await TeamSteps.fetchState(ended.secondServerConfig)), 'teams', {})),
+            'The leave of the only pending arrival dropped the server-2 team copy'
+        ).toEqual([]);
+        await TestCrossServerPendingArrivalMemberships.sendArrival(ended, ended.newMembershipId);
         await TestCrossServerPendingArrivalMemberships.expectPendingMemberJoins(
             context,
             ended,
-            'The new arrival replaces the ended record and the member joins on server-2 with its new membership'
+            'The new arrival replaces the ended record, creates the team copy with the players it lists and the member joins with its new membership',
+            []
         );
     }
 
     static async runOwnerRemovesPendingArrivalTest(context)
     {
-        let {gameConfig} = context;
-        let secondServerConfig = await CrossServerHouseAssignment.assignHouseToSecondServer(context);
-        let [member, owner, third] = await TeamSteps.enterPlayers(context, 3);
-        await TeamSteps.formTeam(gameConfig, owner, [member, third]);
-        await CrossServerHouseAssignment.walkFromTown(context, CrossServerHouseAssignment.SECOND_HOUSE, owner);
-        await TeamSteps.expectTeams(
-            secondServerConfig,
-            [[owner.playerId, TeamSteps.sortedIds([owner, member, third])]],
-            'Server-2 holds the team of the owner that moved there'
-        );
-        let secondServerUrl = E2eServerInstances.forServer(gameConfig, CrossServerHouseAssignment.SECOND_SERVER).serverBaseUrl;
-        await TeamSteps.moveToServer(gameConfig, {serverUrl: secondServerUrl}, owner.playerId, member);
-        await TeamSteps.setupFakeServers(Object.assign({}, context, {gameConfig: secondServerConfig}), 'teams', owner.playerId);
+        let {secondServerConfig, member, owner, others} = await TestCrossServerPendingArrivalMemberships.enterPendingArrival(context, true, 3);
+        let third = others[0];
         let membershipId = (await TeamSteps.fetchFakeServersState(secondServerConfig, owner.playerId, 'teams')).membershipIds[member.playerId];
-        expect(
-            await TestCrossServerPendingArrivalMemberships.fetchPendingArrival(secondServerConfig, member),
-            'Server-2 holds the pending arrival of the member'
-        ).toBe(true);
         await RoomMessagesRecorder.sendMessage(owner.page, {act: TeamsConst.ACTIONS.TEAM_REMOVE, remove: String(member.playerId)});
         await expect.poll(
             async () => (await TeamSteps.fetchFakeServersState(secondServerConfig, owner.playerId, 'teams')).servers.c.requests.filter(
@@ -313,13 +318,13 @@ class TestCrossServerPendingArrivalMemberships
             test('a late leave of the ended membership of a removed pending arrival keeps the newer membership listed by another server', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerPendingArrivalMemberships.runEndedArrivalLateLeaveTest({page, secondPage, gameConfig, e2eGroup, longRun});
             });
-            test('the ended record of a removed pending arrival never keeps the team copy without local players', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
-                await TestCrossServerPendingArrivalMemberships.runEndedRecordDropsCopyTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            test('a late arrival of the ended membership of a removed pending arrival is refused and leaves no team copy', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerPendingArrivalMemberships.runEndedArrivalLeavesNoCopyTest({page, secondPage, gameConfig, e2eGroup, longRun});
             });
             test('a new arrival with a new membership replaces the ended record of a removed pending arrival and joins', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerPendingArrivalMemberships.runNewArrivalOverEndedRecordTest({page, secondPage, gameConfig, e2eGroup, longRun});
             });
-            test('a leave of the current membership of a pending arrival drops that arrival', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+            test('a leave of the current membership of the only pending arrival drops it and the team copy, answered as done', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerPendingArrivalMemberships.runCurrentMembershipLeaveTest({page, secondPage, gameConfig, e2eGroup, longRun});
             });
         });
