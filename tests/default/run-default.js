@@ -10,6 +10,7 @@
 const { FileHandler } = require('@reldens/server-utils');
 const { Logger, sc } = require('@reldens/utils');
 const { DatabaseResetUtility } = require('../database-reset-utility');
+const { BaseTest } = require('../base-test');
 const { ServerLauncher } = require('./server-launcher');
 const readline = require('readline/promises');
 
@@ -90,7 +91,7 @@ class RunDefault
         try {
             return sc.toJsonString(arg);
         } catch(error) {
-            return '[not serializable '+sc.get(arg?.constructor, 'name', 'object')+': '+error.message+']';
+            return '[not serializable object: '+error.message+']';
         }
     }
 
@@ -236,7 +237,7 @@ class RunDefault
     {
         let methods = [];
         for(let prototype = Object.getPrototypeOf(testInstance);
-            null !== prototype && 'BaseTest' !== prototype.constructor.name;
+            null !== prototype && BaseTest.prototype !== prototype;
             prototype = Object.getPrototypeOf(prototype)){
             this.collectPrototypeTestMethods(prototype, testInstance, methods);
         }
@@ -299,7 +300,7 @@ class RunDefault
 module.exports.RunDefault = RunDefault;
 
 process.on('unhandledRejection', (reason) => {
-    Logger.log(100, '', 'Unhandled Rejection reason: '+reason);
+    Logger.log(100, '', 'Unhandled Rejection reason: '+reason+'\n'+sc.get(reason, 'stack', ''));
     process.exit(1);
 });
 
