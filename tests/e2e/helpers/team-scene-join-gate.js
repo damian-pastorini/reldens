@@ -4,10 +4,12 @@
  *
  * Holds the join of a team member to its next room after it hits the change point of its room to that room (the town
  * to the forest by default; the matchmake route of its page waits for the gate), so a test changes its team while the
- * member changes the scene; the release opens the gate, waits for the member in the next room with its own player
- * created in the scene (a change point hit before that crashes the client reconnect, ISSUE #563) and polls the teams
- * until they are the expected ones. The scene change record of a held member whose client closes (a page reload) is
- * expired by capturing its TeamsConst.SYNC.ARRIVAL_TIMEOUT_MS timer and firing it (TeamArrivalTimerProbe, ISSUE #561).
+ * member changes the scene (the held member, also the owner, is out of the listed team players meanwhile); the release
+ * opens the gate, waits for the member in the next room with its own player created in the scene (a change point hit
+ * before that crashes the client reconnect, ISSUE #563) and polls the teams until they are the expected ones. The scene
+ * change record of a held member whose client closes (a page reload) is expired by capturing its
+ * TeamsConst.SYNC.ARRIVAL_TIMEOUT_MS timer and firing it (TeamArrivalTimerProbe, ISSUE #561); the same capture and fire
+ * drive the record of a pending team arrival.
  *
  */
 
@@ -33,7 +35,7 @@ class TeamSceneJoinGate
         expect(placed.position, 'The member is placed on the change point to '+nextRoomName+': '+placed.error).toBeTruthy();
         await TeamSteps.expectTeams(
             gameConfig,
-            [[owner.playerId, TeamSteps.sortedIds([owner, ...stayingMembers])]],
+            [[owner.playerId, TeamSteps.sortedIds([owner, ...stayingMembers].filter(player => member !== player))]],
             'The member is out of the team players while it changes the scene'
         );
         return joinGate;
@@ -51,14 +53,25 @@ class TeamSceneJoinGate
         await TeamSteps.expectTeams(gameConfig, expectedTeams, message);
     }
 
+    static async captureRecord(serverConfig, player, message)
+    {
+        let captured = await SecurityApi.request(serverConfig, 'POST', '/api/e2e/teams/arrival-timer/capture', {playerId: player.playerId});
+        expect(captured.captured, message+': '+captured.error).toBe(true);
+    }
+
+    static async fireRecord(serverConfig, player, message)
+    {
+        let fired = await SecurityApi.request(serverConfig, 'POST', '/api/e2e/teams/arrival-timer/fire', {playerId: player.playerId});
+        expect(fired.fired, message+': '+fired.error).toBe(true);
+        return fired;
+    }
+
     static async expireHeldRecord(serverConfig, member, joinGate)
     {
-        let captured = await SecurityApi.request(serverConfig, 'POST', '/api/e2e/teams/arrival-timer/capture', {playerId: member.playerId});
-        expect(captured.captured, 'The scene change record of the held member is captured: '+captured.error).toBe(true);
+        await TeamSceneJoinGate.captureRecord(serverConfig, member, 'The scene change record of the held member is captured');
         await member.page.reload();
         joinGate.isHeld = false;
-        let fired = await SecurityApi.request(serverConfig, 'POST', '/api/e2e/teams/arrival-timer/fire', {playerId: member.playerId});
-        expect(fired.fired, 'The scene change record timer fires without a scene join: '+fired.error).toBe(true);
+        await TeamSceneJoinGate.fireRecord(serverConfig, member, 'The scene change record timer fires without a scene join');
     }
 
 }
