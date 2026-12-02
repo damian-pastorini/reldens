@@ -21,8 +21,10 @@
  * collision, counts as blocked by it). A
  * player revived in place while the other player stands on its death position (ISSUE #557) revives on the nearest free
  * tile, one to WorldConst.ARRIVAL_FREE_TILE_RADIUS tiles away, and its REVIVED message carries that position; with the
- * four tiles around its death tile closed too (their path finder grid nodes made not walkable, a dead end), no tile is
- * free within that radius and the player revives on its death position (the warning logged, the physics then pushes).
+ * eight tiles around its death tile closed too (their path finder grid nodes made not walkable, a dead end, the
+ * diagonal tiles are searched too), no tile is free within that radius and the player revives on its death position
+ * (the warning logged, the physics then pushes: the REVIVED message is sent after the stats save, so it can carry the
+ * pushed position, never a neighbour tile center and always within a tile of the death position).
  *
  */
 
@@ -56,7 +58,7 @@ class TestDeathRevivedBody
     static WALL_KEYS = {'1,0': 'ArrowRight', '-1,0': 'ArrowLeft', '0,1': 'ArrowDown', '0,-1': 'ArrowUp'};
     static QUIET_MS = 1500;
     static WALL_CONTACT = 'wall';
-    static NEIGHBOUR_OFFSETS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    static NEIGHBOUR_OFFSETS = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
 
     static async runRevivedBodyTest(context)
     {
@@ -229,11 +231,21 @@ class TestDeathRevivedBody
         }
         await DeathReviveSteps.expectAliveInForest(context);
         let revivedMessage = [...await RoomMessagesRecorder.fetchMessages(context.page, GameConst.REVIVED)].pop();
+        let revivedPosition = [Math.round(revivedMessage?.x), Math.round(revivedMessage?.y)];
+        let neighbourCenters = TestDeathRevivedBody.NEIGHBOUR_OFFSETS.map(offset => [
+            (deadTile[0] + offset[0]) * Navigation.TILE_SIZE + Navigation.TILE_SIZE / 2,
+            (deadTile[1] + offset[1]) * Navigation.TILE_SIZE + Navigation.TILE_SIZE / 2
+        ].join(','));
         expect(
-            [Math.round(revivedMessage?.x), Math.round(revivedMessage?.y)],
+            [
+                neighbourCenters.includes(revivedPosition.join(',')),
+                Math.hypot(revivedPosition[0] - dead.x, revivedPosition[1] - dead.y) < Navigation.TILE_SIZE
+            ],
             'A player revived in place whose death tile is taken and every tile around it closed keeps its death position'
-                +' (no free tile within WorldConst.ARRIVAL_FREE_TILE_RADIUS)'
-        ).toEqual([dead.x, dead.y]);
+                +' (no free tile within WorldConst.ARRIVAL_FREE_TILE_RADIUS): no neighbour tile center, and the REVIVED'
+                +' message, read after the stats save, carries that position or the physics push from the other player'
+                +' (dead at '+sc.toJsonString([dead.x, dead.y])+', revived at '+sc.toJsonString(revivedPosition)+')'
+        ).toEqual([false, true]);
     }
 
     static async runOtherPlayerBodyTest(context)
