@@ -72,6 +72,36 @@ class TestTeamChangingRoomMemberships extends BaseTest
         });
     }
 
+    async testTheTimerOfAnEndedArrivalNeverTouchesANewerMembership()
+    {
+        await this.test('the timer of an arrival whose membership ended only drops its record and never removes the newer membership of that player (ISSUE #555)', async () => {
+            let sentRequests = [];
+            let team = ClanFixturesBuilder.createTeamWithMemberships(this.serversUrls, sentRequests);
+            let serversSync = team.serversSync;
+            let changingRoomPlayers = serversSync.teamsPlugin.teamChangingRoomPlayers;
+            await serversSync.arrivals.receiveArrival('1', {
+                arrivingPlayerId: '6',
+                players: {6: ClanFixturesBuilder.createMemberEntry(this.serversUrls.self, 6, 'm6')}
+            });
+            let endedArrival = changingRoomPlayers['6'];
+            await serversSync.receiveLeave('1', {playerId: '6', loginCount: 5, membershipId: 'm6'});
+            let newerEntry = ClanFixturesBuilder.createMemberEntry(this.serversUrls.b, 6, 'm6-b');
+            serversSync.receiveUpdate('1', {serverUrl: this.serversUrls.b, players: {2: team.remotePlayers[2], 6: newerEntry}});
+            let sentBeforeTimer = sentRequests.length;
+            let timerResult = await serversSync.arrivals.dropUnclaimedArrival('6', team, endedArrival);
+            this.assert.deepStrictEqual(
+                [
+                    timerResult,
+                    Object.keys(changingRoomPlayers),
+                    team.remotePlayers['6'].membershipId,
+                    Object.keys(serversSync.removedMembershipIds),
+                    sentRequests.length - sentBeforeTimer
+                ],
+                [false, [], 'm6-b', ['m6'], 0]
+            );
+        });
+    }
+
     async testTheOwnerRemovalOfAMemberChangingTheSceneEndsItsMembership()
     {
         await this.test('a member changing the scene keeps its record on a late leave of an older membership, the owner removal ends it, sends its membership and its next join gets the left message (ISSUES #553 and #554)', async () => {
