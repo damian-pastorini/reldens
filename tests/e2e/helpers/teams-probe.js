@@ -162,8 +162,9 @@ class TeamsProbe
             return response.status(404).json({isSuccess: false});
         }
         let action = String(sc.get(request.body, 'action', ''));
-        let membershipId = String(sc.get(sc.toJson(String(sc.get(request.body, 'payload', '')), {}), 'membershipId', ''));
-        fakeServer.requests.push({action, targetId: String(sc.get(request.body, 'targetId', '')), membershipId});
+        let payload = sc.toJson(String(sc.get(request.body, 'payload', '')), {});
+        let targetId = String(sc.get(request.body, 'targetId', ''));
+        fakeServer.requests.push({action, targetId, membershipId: String(sc.get(payload, 'membershipId', '')), playerId: String(sc.get(payload, 'playerId', ''))});
         if('fail' === fakeServer.mode){
             return response.status(500).json({isSuccess: false});
         }
@@ -253,7 +254,7 @@ class TeamsProbe
         app.post('/api/e2e/teams/move-member', async (request, response) => {
             let fakeServer = sc.get(TeamsProbe.fakeServers, String(sc.get(request.body, 'key', '')), {});
             let serverUrl = String(sc.get(request.body, 'serverUrl', sc.get(fakeServer, 'serverUrl', '')));
-            let team = TeamsProbe.fetchGroup(serverManager, String(sc.get(request.body, 'groupId', '')));
+            let team = TeamsProbe.fetchGroup(serverManager, String(sc.get(request.body, 'groupId', '')), TeamsProbe.FAKE_GROUP_KINDS.teams);
             let playerSchema = sc.get(team ? team.players : {}, String(sc.get(request.body, 'playerId', '')), false);
             if('' === serverUrl || !playerSchema){
                 return response.json({error: 'Server or team player not found.'});
@@ -266,7 +267,8 @@ class TeamsProbe
                 sc.get(request.body, 'group', ''),
                 sc.getByPath(serverManager.featuresManager.featuresList, ['teams', 'package', syncKey, ...sc.get(request.body, 'targetKeys', [])]),
                 String(sc.get(request.body, 'methodKey', '')),
-                {callsKey: syncKey, failuresCount: Number(sc.get(request.body, 'failuresCount', 1)), rejects: false, delayMs: Number(sc.get(request.body, 'delayMs', 0))}
+                {callsKey: syncKey, failuresCount: Number(sc.get(request.body, 'failuresCount', 1)), delayMs: Number(sc.get(request.body, 'delayMs', 0)),
+                    passesCount: Number(sc.get(request.body, 'passesCount', 0)), rejects: true === sc.get(request.body, 'rejects', false)}
             ));
         });
         app.post('/api/e2e/teams/fake-servers/member-name', (request, response) => {
