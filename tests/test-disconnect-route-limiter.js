@@ -91,6 +91,7 @@ class TestDisconnectRouteLimiter extends BaseTest
             }};
             let app = {post: (path, ...handlers) => postedRoutes[path] = handlers, get: () => true, use: () => true};
             await listeners['reldens.serverBeforeListen']({serverManager: {app, appServerFactory}});
+            clearInterval(loginManager.staleSessionsInterval);
             let [routeLimiter, routeHandler] = postedRoutes[GameConst.ROUTE_PATHS.DISCONNECT_USER];
             let body = UserDisconnectionBuilder.createRequestBody(userDisconnection, 'victim');
             let passedRequests = [];
@@ -98,10 +99,8 @@ class TestDisconnectRouteLimiter extends BaseTest
                 routeLimiter(request, {}, () => passedRequests.push(request.body.targetId));
             }
             let homeLimitedRoutes = [];
-            let serverManager = Object.create(ServerManager.prototype);
-            serverManager.app = {use: (path) => homeLimitedRoutes.push(path)};
-            serverManager.appServerFactory = appServerFactory;
-            serverManager.enableRoutesRateLimit();
+            let serverManager = {app: {use: (path) => homeLimitedRoutes.push(path)}, appServerFactory};
+            ServerManager.prototype.enableRoutesRateLimit.call(serverManager);
             this.assert.deepStrictEqual(
                 [
                     passedRequests,
