@@ -63,7 +63,9 @@ disbanded and formed again by the same owner meanwhile sends the left message in
   member ends there like on any member leave. A received leave (or an owner removal) of a pending player ends its
   membership and keeps its record, which is no pending arrival any more (a changing room record counts only while the
   team holds its membership), so its next join here sends the left message and consumes it; its timer or a rejected
-  join only drops that ended record, never touching a newer membership of the player (`dropArrival()`).
+  join only drops that ended record, never touching a newer membership of the player (`dropArrival()`). A received
+  leave of one member (`removeTeamPlayer()`) drops the team copy left with no local member and no live pending arrival,
+  and answers true once applied, also when no client here gets the update.
 - Updates: `TeamUpdatesHandler.updateTeamPlayers()` only sends the members to the local clients. The `update` (this
   server local members) goes to the team servers only (the remote members servers and the unanswered ones, listed by
   the sync): right away and awaited on a join
