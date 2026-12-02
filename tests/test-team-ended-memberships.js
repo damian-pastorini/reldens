@@ -192,7 +192,7 @@ class TestTeamEndedMemberships extends BaseTest
             let memberMessages = [];
             let nextSceneMember = {player_id: '5', playerName: 'player5', sessionId: 's5-next', loginCount: 6};
             let sceneJoin = await CreatePlayerTeamHandler.joinExistentTeam(
-                {send: (type, message) => memberMessages.push(message.act)},
+                {ref: {readyState: 1}, send: (type, message) => memberMessages.push(message.act)},
                 nextSceneMember,
                 teamsPlugin
             );
