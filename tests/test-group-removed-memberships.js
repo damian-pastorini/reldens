@@ -150,12 +150,12 @@ class TestGroupRemovedMemberships extends BaseTest
             let team = this.createTeamWithMemberships([], {});
             let serversSync = team.serversSync;
             await serversSync.receiveLeave('1', {playerId: '2', loginCount: 5});
-            let refusedArrival = await serversSync.receiveArrival('1', {
+            let refusedArrival = await serversSync.arrivals.receiveArrival('1', {
                 arrivingPlayerId: '2',
                 players: {2: ClanFixturesBuilder.createMemberEntry(this.serversUrls.self, 2, 'm2')}
             });
             let recordsAfterRefusal = Object.keys(serversSync.teamsPlugin.teamChangingRoomPlayers);
-            let pendingArrival = await serversSync.receiveArrival('1', {
+            let pendingArrival = await serversSync.arrivals.receiveArrival('1', {
                 arrivingPlayerId: '2',
                 players: {2: ClanFixturesBuilder.createMemberEntry(this.serversUrls.self, 2, 'm2-new')}
             });
