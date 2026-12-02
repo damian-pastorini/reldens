@@ -11,7 +11,9 @@
  * #539, a leave is ignored only when its login count is lower than the one known here); and by the membership they end
  * (ISSUE #549): a leave or a disband with a membership that is not the current one of that member or of the owner is
  * ignored, one with the current membership is applied, and a leave or a disband ignored for its older login keeps the
- * current membership it carries live (never ended), every kept member membership checked not ended.
+ * current membership it carries live (never ended), every kept member membership checked not ended; and a leave of the
+ * owner ID is a disband (ISSUE #564): with the current membership of the owner it removes the team, with an older
+ * login or another membership of the owner it is ignored like a disband.
  *
  */
 
@@ -117,6 +119,33 @@ class TestCrossServerTeamReceivedLeaves
             title: 'a received disband with the current membership of the owner playing here removes the team',
             fetchLeave: (owner, member, counts, memberships) => ({
                 playerId: '',
+                loginCount: counts[owner.playerId],
+                membershipId: memberships[owner.playerId]
+            }),
+            fetchKeptIds: () => false
+        },
+        {
+            title: 'a received leave of the owner ID with an older login and the current membership of the owner is ignored and keeps that membership',
+            fetchLeave: (owner, member, counts, memberships) => ({
+                playerId: String(owner.playerId),
+                loginCount: counts[owner.playerId] - 1,
+                membershipId: memberships[owner.playerId]
+            }),
+            fetchKeptIds: (owner, member, fakeIds) => [owner.playerId, member.playerId, ...fakeIds]
+        },
+        {
+            title: 'a received leave of the owner ID with a membership that is not the current one of the owner is ignored',
+            fetchLeave: (owner, member, counts) => ({
+                playerId: String(owner.playerId),
+                loginCount: counts[owner.playerId],
+                membershipId: TestCrossServerTeamReceivedLeaves.ENDED_MEMBERSHIP_ID
+            }),
+            fetchKeptIds: (owner, member, fakeIds) => [owner.playerId, member.playerId, ...fakeIds]
+        },
+        {
+            title: 'a received leave of the owner ID with the current membership of the owner playing here disbands the team',
+            fetchLeave: (owner, member, counts, memberships) => ({
+                playerId: String(owner.playerId),
                 loginCount: counts[owner.playerId],
                 membershipId: memberships[owner.playerId]
             }),
