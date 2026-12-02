@@ -14,7 +14,10 @@
  * memberships kept
  * for TeamsConst.SYNC.ENDED_MEMBERSHIP_LIFETIME_MS (ISSUE #552): the membership of the member of B removed by the owner
  * is kept as ended, once its expiry is moved to the past (TeamArrivalTimerProbe) the removal of the member of C drops
- * it and keeps the newer one, and once dropped an older list of B carrying it adds that member again.
+ * it and keeps the newer one, and once dropped an older list of B carrying it adds that member again; and a team
+ * arrival refused by server-2 for the last member playing on server-1 (the owner walked off the second house entry on
+ * server-2, the fake servers listed on server-1) tells the mover it left, server-1 drops its team copy, sends its update
+ * without local members and server-2 stops listing the mover (ISSUE #556, moveMemberToServer).
  *
  */
 
@@ -26,6 +29,7 @@ const { SecurityApi } = require('./helpers/security-api');
 const { E2eServerInstances } = require('./helpers/e2e-server-instances');
 const { TimeConstants } = require('./helpers/time-constants');
 const { TeamsConst } = require('../../lib/teams/constants');
+const { sc } = require('@reldens/utils');
 let test = BaseE2eTest.test;
 let expect = BaseE2eTest.expect;
 
@@ -230,6 +234,32 @@ class TestCrossServerMembershipArrivals
         return {owner, member, fakeState, expiringFakeMember, expiredMembershipId: membershipIds[0]};
     }
 
+    static async runRefusedArrivalLastLocalMemberTest(context)
+    {
+        let {page, gameConfig, e2eGroup} = context;
+        let secondServerConfig = await CrossServerHouseAssignment.assignHouseToSecondServer(context);
+        let [mover, owner] = await TeamSteps.enterPlayers(context, 2);
+        await TeamSteps.formTeam(gameConfig, owner, [mover]);
+        await CrossServerHouseAssignment.walkFromTown(context, CrossServerHouseAssignment.SECOND_HOUSE, owner);
+        await CrossServerHouseAssignment.clearHouseEntry(secondServerConfig, owner);
+        await TeamSteps.setupFakeServers(context, 'teams', owner.playerId);
+        let fetchUpdatesCount = async () => (await TeamSteps.fetchFakeServersState(gameConfig, owner.playerId, 'teams')).servers.c.requests.filter(
+            sentRequest => TeamsConst.SYNC.UPDATE === sentRequest.action
+        ).length;
+        let updatesCount = await fetchUpdatesCount();
+        await TeamSteps.refuseNextArrival(secondServerConfig, e2eGroup);
+        await CrossServerHouseAssignment.walkFromTown(context, CrossServerHouseAssignment.SECOND_HOUSE);
+        await expect(page.locator('#box-'+TeamsConst.KEY+owner.playerId), 'The last local member whose arrival was refused is told it left')
+            .toHaveCount(0, {timeout: TimeConstants.SERVER_RESPONSE});
+        await TeamSteps.expectTeams(gameConfig, [], 'Server-1 drops the team copy its last local member left (ISSUE #556)');
+        await expect.poll(fetchUpdatesCount, {message: 'Server-1 sends its update without local members', timeout: TimeConstants.SERVER_RESPONSE})
+            .toBeGreaterThan(updatesCount);
+        await expect.poll(
+            async () => sc.get(sc.get((await TeamSteps.fetchState(secondServerConfig)).teams, owner.playerId, {}), 'playersIds', []),
+            {message: 'Server-2 stops listing the member server-1 dropped', timeout: TimeConstants.SERVER_RESPONSE}
+        ).not.toContain(mover.playerId);
+    }
+
     static async runDroppedMembershipListedAgainTest(context)
     {
         let {gameConfig} = context;
@@ -270,6 +300,9 @@ class TestCrossServerMembershipArrivals
             });
             test('an expired ended membership is dropped by the next ended membership, which is kept', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerMembershipArrivals.runExpiredMembershipDroppedTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('a refused team arrival of the last local member drops the server-1 team copy and server-2 stops listing it', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerMembershipArrivals.runRefusedArrivalLastLocalMemberTest({page, secondPage, gameConfig, e2eGroup, longRun});
             });
             test('an older list carrying a dropped ended membership adds that member again', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerMembershipArrivals.runDroppedMembershipListedAgainTest({page, secondPage, gameConfig, e2eGroup, longRun});
