@@ -16,14 +16,15 @@
  * is kept as ended, once its expiry is moved to the past (TeamArrivalTimerProbe) the removal of the member of C drops
  * it and keeps the newer one, and once dropped an older list of B carrying it adds that member again; and a team
  * arrival refused by server-2 for the last member playing on server-1 (the owner walked off the second house entry on
- * server-2, the fake servers listed on server-1) tells the mover it left, server-1 drops its team copy, sends its update
- * without local members and server-2 stops listing the mover (ISSUE #556, moveMemberToServer).
+ * server-2, the fake servers listed on server-1) tells the mover it left, server-1 drops its team copy, sends the leave
+ * of the mover (ISSUE #569, never an update) and server-2 stops listing the mover (ISSUE #556, moveMemberToServer).
  *
  */
 
 const { BaseE2eTest } = require('./base-e2e-test');
 const { CrossServerHouseAssignment } = require('./helpers/cross-server-house-assignment');
 const { TeamSteps } = require('./helpers/team-steps');
+const { TeamOwnerRemovalSteps } = require('./helpers/team-owner-removal-steps');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
 const { SecurityApi } = require('./helpers/security-api');
 const { E2eServerInstances } = require('./helpers/e2e-server-instances');
@@ -242,18 +243,19 @@ class TestCrossServerMembershipArrivals
         await TeamSteps.formTeam(gameConfig, owner, [mover]);
         await CrossServerHouseAssignment.walkFromTown(context, CrossServerHouseAssignment.SECOND_HOUSE, owner);
         await CrossServerHouseAssignment.clearHouseEntry(secondServerConfig, owner);
-        await TeamSteps.setupFakeServers(context, 'teams', owner.playerId);
-        let fetchUpdatesCount = async () => (await TeamSteps.fetchFakeServersState(gameConfig, owner.playerId, 'teams')).servers.c.requests.filter(
-            sentRequest => TeamsConst.SYNC.UPDATE === sentRequest.action
-        ).length;
-        let updatesCount = await fetchUpdatesCount();
+        let fakeState = await TeamOwnerRemovalSteps.setupFakeServers(context, owner);
         await TeamSteps.refuseNextArrival(secondServerConfig, e2eGroup);
         await CrossServerHouseAssignment.walkFromTown(context, CrossServerHouseAssignment.SECOND_HOUSE);
         await expect(page.locator('#box-'+TeamsConst.KEY+owner.playerId), 'The last local member whose arrival was refused is told it left')
             .toHaveCount(0, {timeout: TimeConstants.SERVER_RESPONSE});
         await TeamSteps.expectTeams(gameConfig, [], 'Server-1 drops the team copy its last local member left (ISSUE #556)');
-        await expect.poll(fetchUpdatesCount, {message: 'Server-1 sends its update without local members', timeout: TimeConstants.SERVER_RESPONSE})
-            .toBeGreaterThan(updatesCount);
+        await TeamOwnerRemovalSteps.expectOnlyDisbandSent(
+            gameConfig,
+            owner,
+            fakeState,
+            'Server-1 sends the leave of the member whose arrival was refused, never an update (ISSUE #569)',
+            mover
+        );
         await expect.poll(
             async () => sc.get(sc.get((await TeamSteps.fetchState(secondServerConfig)).teams, owner.playerId, {}), 'playersIds', []),
             {message: 'Server-2 stops listing the member server-1 dropped', timeout: TimeConstants.SERVER_RESPONSE}
