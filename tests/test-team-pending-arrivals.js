@@ -4,7 +4,8 @@
  *
  * Tests the team arrivals a server waits for, on a team with members on three servers: a pending arrival is sent as a
  * member of this server in the update answers (so the other servers keep this server for a leave or disband) and a
- * received leave for it drops its record and the team copy; an arrival for a player already in a team here is refused;
+ * received leave for it ends its membership (its record stays for the left message of its join) and drops the team
+ * copy; an arrival for a player already in a team here is refused;
  * an unclaimed arrival or a rejected scene join drops its record and the team copy without local members, and sends the
  * leave of that player with its session to the team servers (ISSUE #523); and that leave ends the team of one on the
  * owner server while a team with another member continues (ISSUE #524).
@@ -41,9 +42,9 @@ class TestTeamPendingArrivals extends BaseTest
 
     async testAPendingArrivalIsAMemberOfThisServerUntilItsLeave()
     {
-        await this.test('a pending arrival is sent as a member of this server in the update answers and a leave for it drops its record and the team copy (ISSUE #523)', async () => {
+        await this.test('a pending arrival is sent as a member of this server in the update answers and a leave for it ends its membership, keeps its record for the left message and drops the team copy (ISSUES #523 and #554)', async () => {
             let serversSync = this.createRecordedServersSync([]);
-            await serversSync.receiveArrival('7', {arrivingPlayerId: '6', players: this.arrivalPlayers});
+            await serversSync.arrivals.receiveArrival('7', {arrivingPlayerId: '6', players: this.arrivalPlayers});
             let updateAnswer = serversSync.receiveUpdate('7', {serverUrl: this.serversUrls.b, players: {7: this.arrivalPlayers[7]}});
             let leaveResult = await serversSync.receiveLeave('7', {playerId: '6', loginCount: 3});
             this.assert.deepStrictEqual(
@@ -53,10 +54,11 @@ class TestTeamPendingArrivals extends BaseTest
                     updateAnswer.players[6].loginCount,
                     updateAnswer.players[6].data.sessionId,
                     leaveResult,
-                    serversSync.teamsPlugin.teamChangingRoomPlayers,
+                    Object.keys(serversSync.teamsPlugin.teamChangingRoomPlayers),
+                    Object.keys(serversSync.removedMembershipIds),
                     Object.keys(serversSync.teamsPlugin.teams)
                 ],
-                [['6'], this.serversUrls.self, 3, 's6', true, {}, ['1']]
+                [['6'], this.serversUrls.self, 3, 's6', true, ['6'], ['m6'], ['1']]
             );
         });
     }
@@ -67,14 +69,14 @@ class TestTeamPendingArrivals extends BaseTest
             let sentRequests = [];
             let serversSync = this.createRecordedServersSync(sentRequests);
             serversSync.localPlayers['5'] = {playerSchema: {player_id: '5', currentTeam: 1}, client: {send: () => true}};
-            let refusedArrival = await serversSync.receiveArrival('7', {arrivingPlayerId: '5', players: this.arrivalPlayers});
+            let refusedArrival = await serversSync.arrivals.receiveArrival('7', {arrivingPlayerId: '5', players: this.arrivalPlayers});
             let teamsAfterRefusal = Object.keys(serversSync.teamsPlugin.teams);
-            let pendingArrival = await serversSync.receiveArrival('7', {arrivingPlayerId: '6', players: this.arrivalPlayers});
+            let pendingArrival = await serversSync.arrivals.receiveArrival('7', {arrivingPlayerId: '6', players: this.arrivalPlayers});
             let pendingTeamId = serversSync.teamsPlugin.teamChangingRoomPlayers['6'].teamId;
             let teamCopy = serversSync.teamsPlugin.teams[7];
             let drops = [
-                await serversSync.dropUnclaimedArrival('5', teamCopy, {teamId: 7}),
-                await serversSync.dropUnclaimedArrival('6', teamCopy, serversSync.teamsPlugin.teamChangingRoomPlayers['6'])
+                await serversSync.arrivals.dropUnclaimedArrival('5', teamCopy, {teamId: 7}),
+                await serversSync.arrivals.dropUnclaimedArrival('6', teamCopy, serversSync.teamsPlugin.teamChangingRoomPlayers['6'])
             ];
             this.assert.deepStrictEqual(
                 [
@@ -106,10 +108,10 @@ class TestTeamPendingArrivals extends BaseTest
         await this.test('a rejected scene join drops the pending arrivals of the user players and sends their leaves, a record of a deleted team is only dropped (ISSUE #523)', async () => {
             let sentRequests = [];
             let serversSync = this.createRecordedServersSync(sentRequests);
-            await serversSync.receiveArrival('7', {arrivingPlayerId: '6', players: this.arrivalPlayers});
+            await serversSync.arrivals.receiveArrival('7', {arrivingPlayerId: '6', players: this.arrivalPlayers});
             serversSync.teamsPlugin.teamChangingRoomPlayers['4'] = {teamId: 1};
             serversSync.teamsPlugin.teamChangingRoomPlayers['8'] = {teamId: 99};
-            await serversSync.dropRejectedArrivals({related_players: [{id: 6}, {id: 4}, {id: 8}, {id: 9}]});
+            await serversSync.arrivals.dropRejectedArrivals({related_players: [{id: 6}, {id: 4}, {id: 8}, {id: 9}]});
             this.assert.deepStrictEqual(
                 [serversSync.teamsPlugin.teamChangingRoomPlayers, Object.keys(serversSync.teamsPlugin.teams), sentRequests],
                 [
@@ -137,7 +139,7 @@ class TestTeamPendingArrivals extends BaseTest
                 {serverUrl: 'http://unknown:8080', data: {name: 'owner7', player_id: 7}}
             ]){
                 let players = ownerEntry ? {7: ownerEntry, 6: arrivingEntry} : {6: arrivingEntry};
-                results.push(await serversSync.receiveArrival('7', {arrivingPlayerId: '6', players}));
+                results.push(await serversSync.arrivals.receiveArrival('7', {arrivingPlayerId: '6', players}));
             }
             this.assert.deepStrictEqual(
                 [results, Object.keys(serversSync.teamsPlugin.teams), serversSync.teamsPlugin.teamChangingRoomPlayers],
@@ -159,12 +161,12 @@ class TestTeamPendingArrivals extends BaseTest
                 playerSchema: {player_id: '5', playerName: 'player5', currentTeam: false, stats: {}, statsBase: {}},
                 client: {send: (type, message) => localMessages.push(Object.keys(sc.get(message, 'players', {})))}
             };
-            await serversSync.receiveArrival('7', {arrivingPlayerId: '5', players});
+            await serversSync.arrivals.receiveArrival('7', {arrivingPlayerId: '5', players});
             players[6] = {serverUrl: this.serversUrls.b, loginCount: 3, data: {name: 'player6', player_id: 6, sessionId: 's6'}};
             await serversSync.receiveUpdate('7', {serverUrl: this.serversUrls.b, players: {7: players[7], 6: players[6]}});
-            await serversSync.receiveArrival('7', {arrivingPlayerId: '6', players: Object.assign({}, players, {6: this.arrivalPlayers[6]})});
+            await serversSync.arrivals.receiveArrival('7', {arrivingPlayerId: '6', players: Object.assign({}, players, {6: this.arrivalPlayers[6]})});
             localMessages.length = 0;
-            await serversSync.dropRejectedArrivals({related_players: [{id: 6}]});
+            await serversSync.arrivals.dropRejectedArrivals({related_players: [{id: 6}]});
             let teamCopy = serversSync.teamsPlugin.teams[7];
             this.assert.deepStrictEqual(
                 [Object.keys(teamCopy.players), Object.keys(teamCopy.remotePlayers), localMessages, sentRequests.map(request => request[3])],
@@ -178,12 +180,12 @@ class TestTeamPendingArrivals extends BaseTest
         await this.test('the timer of a claimed arrival never drops a newer arrival of the same player to the same team (ISSUE #541)', async () => {
             let sentRequests = [];
             let serversSync = this.createRecordedServersSync(sentRequests);
-            await serversSync.receiveArrival('7', {arrivingPlayerId: '6', players: this.arrivalPlayers});
+            await serversSync.arrivals.receiveArrival('7', {arrivingPlayerId: '6', players: this.arrivalPlayers});
             let claimedArrival = serversSync.teamsPlugin.teamChangingRoomPlayers['6'];
             delete serversSync.teamsPlugin.teamChangingRoomPlayers['6'];
-            await serversSync.receiveArrival('7', {arrivingPlayerId: '6', players: this.arrivalPlayers});
+            await serversSync.arrivals.receiveArrival('7', {arrivingPlayerId: '6', players: this.arrivalPlayers});
             let newerArrival = serversSync.teamsPlugin.teamChangingRoomPlayers['6'];
-            let staleDrop = await serversSync.dropUnclaimedArrival('6', serversSync.teamsPlugin.teams[7], claimedArrival);
+            let staleDrop = await serversSync.arrivals.dropUnclaimedArrival('6', serversSync.teamsPlugin.teams[7], claimedArrival);
             this.assert.deepStrictEqual(
                 [staleDrop, serversSync.teamsPlugin.teamChangingRoomPlayers['6'] === newerArrival, Object.keys(serversSync.teamsPlugin.teams), sentRequests],
                 [false, true, ['1', '7'], []]
@@ -198,11 +200,11 @@ class TestTeamPendingArrivals extends BaseTest
             let players = Object.assign({
                 9: {serverUrl: this.serversUrls.self, loginCount: 2, data: {name: 'player9', player_id: 9, sessionId: 's9'}}
             }, this.arrivalPlayers);
-            await serversSync.receiveArrival('7', {arrivingPlayerId: '6', players});
-            await serversSync.receiveArrival('7', {arrivingPlayerId: '9', players});
-            await serversSync.dropRejectedArrivals({related_players: [{id: 6}]});
+            await serversSync.arrivals.receiveArrival('7', {arrivingPlayerId: '6', players});
+            await serversSync.arrivals.receiveArrival('7', {arrivingPlayerId: '9', players});
+            await serversSync.arrivals.dropRejectedArrivals({related_players: [{id: 6}]});
             let teamsAfterFirstDrop = Object.keys(serversSync.teamsPlugin.teams);
-            await serversSync.dropRejectedArrivals({related_players: [{id: 9}]});
+            await serversSync.arrivals.dropRejectedArrivals({related_players: [{id: 9}]});
             let teamsAfterLastDrop = Object.keys(serversSync.teamsPlugin.teams);
             serversSync.teamsPlugin.teamChangingRoomPlayers['8'] = {teamId: 1};
             let owner = serversSync.teamsPlugin.teams[1].owner;
