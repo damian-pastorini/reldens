@@ -10,7 +10,7 @@
  * fake servers play other game servers on the teams or the clans sync route, so a live team or clan has remote members
  * on several other servers at once: every fake server is a path of this server (its address joins the other servers of
  * that sync for the spec group, restored by the group reset) with one remote member put in the group; it records every signed
- * request it gets (the action and the team id) and answers the way its mode says: "answer" (success with its member,
+ * request it gets (the action, the team id and the membership id its payload names) and answers the way its mode says: "answer" (success with its member,
  * every member entry it sends carrying the membership id the fake server got at its setup, like a real server does),
  * "fail" (an error status, like a server that does not answer) or "hold" (an update answer waits until the release, the
  * leaves are answered at once, so a spec acts while the update waits for it) or "hold-all" (every request waits until
@@ -22,7 +22,7 @@
  * player or of the owner on a disband) or clan members change to this server, also as an unknown sender (an address that is not one of the other
  * servers, with another member id) or with a raw payload, answering the sync answer it got, and a local team player is moved to a fake server or to the given server
  * address (the team move a room change to that server starts, its arrival sent there while the player client stays
- * here, so that server holds the pending arrival until the player walks there); a method of the teams or clans sync of this server answers false for the next calls
+ * here, so that server holds the pending arrival until the player walks there); a method of the teams or clans sync of this server (or of one of its parts, like the team arrivals) answers false or is delayed for the next calls
  * (a refused arrival, restored by the group reset); a new setup releases the answers still held, and their state is read
  * with the unanswered servers, remote members, remote members names, outdated update ids, the membership id of every
  * member (local and remote) and the membership ids ended on this server (kept by the sync of the group kind) of the
@@ -162,7 +162,8 @@ class TeamsProbe
             return response.status(404).json({isSuccess: false});
         }
         let action = String(sc.get(request.body, 'action', ''));
-        fakeServer.requests.push({action, targetId: String(sc.get(request.body, 'targetId', ''))});
+        let membershipId = String(sc.get(sc.toJson(String(sc.get(request.body, 'payload', '')), {}), 'membershipId', ''));
+        fakeServer.requests.push({action, targetId: String(sc.get(request.body, 'targetId', '')), membershipId});
         if('fail' === fakeServer.mode){
             return response.status(500).json({isSuccess: false});
         }
@@ -263,7 +264,7 @@ class TeamsProbe
             let syncKey = sc.get(TeamsProbe.FAKE_GROUP_KINDS, String(sc.get(request.body, 'kind', 'teams')), TeamsProbe.FAKE_GROUP_KINDS.teams).syncKey;
             response.json(LiveObjectsOverrides.overrideMethod(
                 sc.get(request.body, 'group', ''),
-                sc.getByPath(serverManager.featuresManager.featuresList, ['teams', 'package', syncKey]),
+                sc.getByPath(serverManager.featuresManager.featuresList, ['teams', 'package', syncKey, ...sc.get(request.body, 'targetKeys', [])]),
                 String(sc.get(request.body, 'methodKey', '')),
                 {callsKey: syncKey, failuresCount: Number(sc.get(request.body, 'failuresCount', 1)), rejects: false, delayMs: Number(sc.get(request.body, 'delayMs', 0))}
             ));
