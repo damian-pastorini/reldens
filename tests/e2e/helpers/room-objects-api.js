@@ -276,6 +276,15 @@ class RoomObjectsApi
         });
     }
 
+    static async relocatePlayer(page, gameConfig, roomName, destinationRoomName)
+    {
+        return await SecurityApi.request(gameConfig, 'POST', '/api/e2e/room-objects/relocate-player', {
+            roomName,
+            destinationRoomName,
+            sessionId: await page.evaluate(() => window.reldens.activeRoomEvents.room.sessionId)
+        });
+    }
+
     static async placeEnemiesOnLine(page, gameConfig, roomName, bodyKeys, tilesStep, direction, timeout)
     {
         let line = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/room-objects/place-enemies-on-line', {
