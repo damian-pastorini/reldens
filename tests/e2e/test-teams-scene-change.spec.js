@@ -191,8 +191,7 @@ class TestTeamsSceneChange
         let joinGate = await TeamSceneJoinGate.holdForestJoin(context.gameConfig, players[0], member);
         await RoomMessagesRecorder.sendMessage(players[0].page, {act: TeamsConst.ACTIONS.TEAM_LEAVE});
         await TeamSteps.expectTeams(context.gameConfig, [], 'The owner deletes the team');
-        await TeamSceneJoinGate.releaseForestJoin(joinGate, member);
-        await TeamSteps.expectTeams(context.gameConfig, [], 'The member arrives with no team');
+        await TeamSceneJoinGate.releaseForestJoin(joinGate, member, context.gameConfig, [], 'The member arrives with no team');
         await expect(member.page.locator(players[0].teamBox), 'The member has no team box').toHaveCount(0);
         expect(
             (await GameplayE2eStateApi.fetchPlayer(context.gameConfig, Login.FOREST_ROOM_NAME, member.playerName)).scene,
@@ -208,8 +207,9 @@ class TestTeamsSceneChange
         await RoomMessagesRecorder.sendMessage(owner.page, {act: TeamsConst.ACTIONS.TEAM_LEAVE});
         await TeamSteps.expectTeams(gameConfig, [], 'The owner disbands the team while the member changes the scene');
         await TeamSteps.formTeam(gameConfig, owner, [third]);
-        await TeamSceneJoinGate.releaseForestJoin(joinGate, member);
-        await TeamSteps.expectTeams(
+        await TeamSceneJoinGate.releaseForestJoin(
+            joinGate,
+            member,
             gameConfig,
             [[owner.playerId, TeamSteps.sortedIds([owner, third])]],
             'The member of the disbanded team never joins the new team of the same owner after its scene change'
@@ -244,8 +244,9 @@ class TestTeamsSceneChange
             playerId: String(member.playerId),
             membershipId: TestTeamsSceneChange.OLDER_MEMBERSHIP_ID
         });
-        await TeamSceneJoinGate.releaseForestJoin(joinGate, member);
-        await TeamSteps.expectTeams(
+        await TeamSceneJoinGate.releaseForestJoin(
+            joinGate,
+            member,
             gameConfig,
             [[owner.playerId, TeamSteps.sortedIds([owner, member, ...TeamSteps.FAKE_MEMBERS])]],
             'A late leave of an older membership never drops the scene change record of the newer one, the member joins'
@@ -262,8 +263,9 @@ class TestTeamsSceneChange
         let membershipId = (await TeamSteps.fetchFakeServersState(gameConfig, owner.playerId, 'teams')).membershipIds[member.playerId];
         expect(membershipId, 'The member changing the scene keeps its membership in the team').toBeTruthy();
         await TeamSteps.sendAsFakeServer(gameConfig, 'c', TeamsConst.SYNC.LEAVE, owner.playerId, {playerId: String(member.playerId), membershipId});
-        await TeamSceneJoinGate.releaseForestJoin(joinGate, member);
-        await TeamSteps.expectTeams(
+        await TeamSceneJoinGate.releaseForestJoin(
+            joinGate,
+            member,
             gameConfig,
             [[owner.playerId, TeamSteps.sortedIds([owner, ...TeamSteps.FAKE_MEMBERS])]],
             'A leave of the current membership of a member changing the scene removes it, its join never adds it back'
