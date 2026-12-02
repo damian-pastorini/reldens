@@ -102,6 +102,26 @@ class TestTeamChangingRoomMemberships extends BaseTest
         });
     }
 
+    async testALeaveOfTheOnlyPendingArrivalDropsTheTeamCopy()
+    {
+        await this.test('a received leave of the only pending arrival of a team copy without local players drops that copy, the left message record stays (ISSUE #556)', async () => {
+            let serversSync = ClanFixturesBuilder.createTeamWithMemberships(this.serversUrls, []).serversSync;
+            let teamsPlugin = serversSync.teamsPlugin;
+            let arrivalPlayers = {
+                7: ClanFixturesBuilder.createMemberEntry(this.serversUrls.b, 7, 'm7'),
+                8: ClanFixturesBuilder.createMemberEntry(this.serversUrls.c, 8, 'm8'),
+                6: ClanFixturesBuilder.createMemberEntry(this.serversUrls.self, 6, 'm6')
+            };
+            await serversSync.arrivals.receiveArrival('7', {arrivingPlayerId: '6', players: arrivalPlayers});
+            let teamsWithTheCopy = Object.keys(teamsPlugin.teams);
+            let leaveResult = await serversSync.receiveLeave('7', {playerId: '6', loginCount: 5, membershipId: 'm6'});
+            this.assert.deepStrictEqual(
+                [teamsWithTheCopy, leaveResult, Object.keys(teamsPlugin.teams), Object.keys(teamsPlugin.teamChangingRoomPlayers)],
+                [['1', '7'], true, ['1'], ['6']]
+            );
+        });
+    }
+
     async testTheOwnerRemovalOfAMemberChangingTheSceneEndsItsMembership()
     {
         await this.test('a member changing the scene keeps its record on a late leave of an older membership, the owner removal ends it, sends its membership and its next join gets the left message (ISSUES #553 and #554)', async () => {
