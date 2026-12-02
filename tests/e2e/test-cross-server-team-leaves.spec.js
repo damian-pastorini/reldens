@@ -23,8 +23,7 @@
  * on server-2 is listed in the team box of that member (code audit untested path, team-join.js update to the servers);
  * and a team member teleported by the town NPC to the second house on server-2 keeps its team box there and server-2
  * holds the team with the owner on server-1 (code audit untested path, teams plugin playerRelocateToRoom); a team
- * arrival refused by server-2 in a team of three keeps the other two on server-1 and drops the mover from their boxes;
- * a team of two whose members both walk into the second house is dropped on server-1 and held by server-2; and a player
+ * arrival refused by server-2 in a team of three keeps the other two on server-1 and drops the mover from their boxes; * a team of two whose members both walk into the second house is dropped on server-1 and held by server-2; and a player
  * joining on server-1 a clan whose member plays on server-2 is listed online by that member (code audit untested
  * paths, team-cross-server-state-sync.js moveMemberToServer and clan-join.js updates to the servers); and a clan
  * disband of the owner on server-1 cancelled by a reldens.beforeClanDisband listener (the memberships deleted, the clan
