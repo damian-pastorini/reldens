@@ -127,6 +127,33 @@ class TestCrossServerPendingArrivalMemberships
         );
     }
 
+    static async runRemovalEndsBothMembershipsTest(context)
+    {
+        let {secondServerConfig, member, owner} = await TestCrossServerPendingArrivalMemberships.enterPendingArrival(context, true);
+        let state = await TeamSteps.fetchFakeServersState(secondServerConfig, owner.playerId, 'teams');
+        let newerMembershipId = state.membershipIds[member.playerId];
+        let olderMembershipId = TestCrossServerPendingArrivalMemberships.OLDER_MEMBERSHIP_ID;
+        let senderUrl = state.servers.c.serverUrl;
+        await TeamSteps.sendStaleUpdate(secondServerConfig, owner.playerId, senderUrl, member, olderMembershipId, 'c');
+        await TeamSteps.sendAsFakeServer(secondServerConfig, 'c', TeamsConst.SYNC.LEAVE, owner.playerId, {
+            playerId: String(member.playerId),
+            membershipId: newerMembershipId
+        });
+        let fetchMemberState = async () => [await TeamSteps.fetchFakeServersState(secondServerConfig, owner.playerId, 'teams')].map(
+            removedState => ({
+                isListed: removedState.team.remotePlayersIds.includes(member.playerId),
+                isEnded: [olderMembershipId, newerMembershipId].map(membershipId => removedState.endedMembershipIds.includes(membershipId))
+            })
+        ).shift();
+        let removed = {isListed: false, isEnded: [true, true]};
+        await expect.poll(fetchMemberState, {message: 'The removal ends the older remote and the newer pending memberships', timeout: TimeConstants.SERVER_RESPONSE})
+            .toEqual(removed);
+        for(let membershipId of [newerMembershipId, olderMembershipId]){
+            await TeamSteps.sendStaleUpdate(secondServerConfig, owner.playerId, senderUrl, member, membershipId, 'c');
+        }
+        expect(await fetchMemberState(), 'A late update listing either membership never adds the removed member back').toEqual(removed);
+    }
+
     static async expectMemberOutOfTeam(context, team, message)
     {
         let {secondServerConfig, owner, member} = team;
@@ -234,19 +261,10 @@ class TestCrossServerPendingArrivalMemberships
     static async sendArrival(ended, membershipId)
     {
         let {secondServerConfig, member, owner, state} = ended;
-        let players = {[owner.playerId]: {serverUrl: E2eServerInstances.fetchAllServersUrls()[0], membershipId: state.membershipIds[owner.playerId]}};
-        players[member.playerId] = {serverUrl: state.servers.c.serverUrl, membershipId};
-        for(let player of [owner, member]){
-            players[player.playerId].data = {player_id: player.playerId, name: player.playerName};
-        }
-        let sent = await SecurityApi.request(secondServerConfig, 'POST', '/api/e2e/teams/fake-servers/send', {
-            key: 'c',
-            action: TeamsConst.SYNC.ARRIVE,
-            groupId: String(owner.playerId),
-            rawPayload: {arrivingPlayerId: String(member.playerId), players}
+        return await TeamSteps.sendFakeArrival(secondServerConfig, owner, member, {
+            [owner.playerId]: {serverUrl: E2eServerInstances.fetchAllServersUrls()[0], membershipId: state.membershipIds[owner.playerId]},
+            [member.playerId]: {serverUrl: state.servers.c.serverUrl, membershipId}
         });
-        expect(sent.sent, 'The arrival of the member is sent to server-2: '+sent.error).toBe(true);
-        return sent.answer;
     }
 
     static async runEndedArrivalLeavesNoCopyTest(context)
@@ -326,6 +344,9 @@ class TestCrossServerPendingArrivalMemberships
             });
             test('a leave of the current membership of the only pending arrival drops it and the team copy, answered as done', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerPendingArrivalMemberships.runCurrentMembershipLeaveTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('a removal ends the older remote membership and the newer pending one, a late update never adds them back', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerPendingArrivalMemberships.runRemovalEndsBothMembershipsTest({page, secondPage, gameConfig, e2eGroup, longRun});
             });
         });
     }
