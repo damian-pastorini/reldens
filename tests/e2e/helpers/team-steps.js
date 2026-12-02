@@ -222,6 +222,7 @@ class TeamSteps
             isUnknownSender
         });
         expect(sent.sent, 'The fake server '+key+' sends its '+action+' to this server: '+sent.error).toBe(true);
+        return sent.answer;
     }
 
     static async sendStaleUpdate(gameConfig, groupId, senderUrl, player, membershipId, fakeServerKey = 'b')
