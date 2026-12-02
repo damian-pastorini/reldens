@@ -34,17 +34,6 @@ class TestTeamEndedMemberships extends BaseTest
         this.clanServers = new ClanServersBuilder();
     }
 
-    createTeam()
-    {
-        let team = ClanFixturesBuilder.createTeamOnThreeServers(this.serversUrls, []);
-        team.owner.currentTeam = 1;
-        team.membershipIds[1] = 'm1';
-        team.remotePlayers[2].membershipId = 'm2';
-        team.remotePlayers[3].membershipId = 'm3';
-        team.serversSync.sendRequest = async () => ({response: {isSuccess: true, players: {}}, isServerDown: false});
-        return team;
-    }
-
     createArrivalPlayers(ownerMembershipId, arrivingMembershipId)
     {
         return {
@@ -57,14 +46,14 @@ class TestTeamEndedMemberships extends BaseTest
     async testATeamDroppedAndCreatedAgainKeepsItsEndedMemberships()
     {
         await this.test('a team copy dropped when its last local member moved away and created again by an arrival never adds back a member removed before (ISSUE #548)', async () => {
-            let team = this.createTeam();
+            let team = ClanFixturesBuilder.createTeamWithMemberships(this.serversUrls, []);
             let serversSync = team.serversSync;
             let teams = serversSync.teamsPlugin.teams;
             await TeamLeave.execute({}, team.owner, serversSync.teamsPlugin, '2');
             let isOwnerMoved = await serversSync.moveMemberToServer(team.owner, this.serversUrls.b);
             let teamsAfterMove = Object.keys(teams);
             let arrivalPayload = {arrivingPlayerId: '6', players: this.createArrivalPlayers('m1', 'm6')};
-            let isArrivalKept = await serversSync.receiveArrival('1', arrivalPayload);
+            let isArrivalKept = await serversSync.arrivals.receiveArrival('1', arrivalPayload);
             this.assert.deepStrictEqual(
                 [
                     isOwnerMoved,
@@ -82,15 +71,15 @@ class TestTeamEndedMemberships extends BaseTest
     async testADisbandedTeamIsNeverCreatedAgainByAnOlderArrival()
     {
         await this.test('a team disbanded here is never created again by an arrival sent before the disband, a new team of the same owner is (ISSUE #548)', async () => {
-            let team = this.createTeam();
+            let team = ClanFixturesBuilder.createTeamWithMemberships(this.serversUrls, []);
             let serversSync = team.serversSync;
             let teams = serversSync.teamsPlugin.teams;
             let disbandResult = await TeamLeave.execute({}, team.owner, serversSync.teamsPlugin, false);
             let olderArrival = {arrivingPlayerId: '6', players: this.createArrivalPlayers('m1', 'm6')};
-            let isOlderArrivalKept = await serversSync.receiveArrival('1', olderArrival);
+            let isOlderArrivalKept = await serversSync.arrivals.receiveArrival('1', olderArrival);
             let teamsAfterOlderArrival = Object.keys(teams);
             let newArrival = {arrivingPlayerId: '6', players: this.createArrivalPlayers('m1-new', 'm6-new')};
-            let isNewArrivalKept = await serversSync.receiveArrival('1', newArrival);
+            let isNewArrivalKept = await serversSync.arrivals.receiveArrival('1', newArrival);
             this.assert.deepStrictEqual(
                 [
                     disbandResult,
@@ -108,7 +97,7 @@ class TestTeamEndedMemberships extends BaseTest
     async testALateLeaveNeverRemovesANewerMembership()
     {
         await this.test('a late leave or disband of an ended membership is ignored and kept as ended, the one of the current membership applies and a disband ends every member (ISSUE #549)', async () => {
-            let team = this.createTeam();
+            let team = ClanFixturesBuilder.createTeamWithMemberships(this.serversUrls, []);
             let serversSync = team.serversSync;
             let newMember = {player_id: '4', playerName: 'player4', sessionId: 's4', loginCount: 6};
             team.join(newMember, {send: () => true}, 'm4-new');
@@ -140,7 +129,7 @@ class TestTeamEndedMemberships extends BaseTest
     async testAnIgnoredOlderLoginLeaveKeepsTheCurrentMembership()
     {
         await this.test('a leave or disband ignored as an older login keeps the current membership it names, a leave of another membership or an unknown team ends it (ISSUE #551)', async () => {
-            let team = this.createTeam();
+            let team = ClanFixturesBuilder.createTeamWithMemberships(this.serversUrls, []);
             let serversSync = team.serversSync;
             team.join({player_id: '4', playerName: 'player4', sessionId: 's4', loginCount: 6}, {send: () => true}, 'm4');
             let results = [
@@ -163,14 +152,14 @@ class TestTeamEndedMemberships extends BaseTest
     {
         await this.test('a member leaving a team of two sends its own leave, which ends the team only where that membership is still held (ISSUE #549)', async () => {
             let sentPayloads = [];
-            let senderTeam = this.createTeam();
+            let senderTeam = ClanFixturesBuilder.createTeamWithMemberships(this.serversUrls, []);
             delete senderTeam.remotePlayers[3];
             senderTeam.serversSync.sendRequest = async (serverUrl, action, targetId, payload) => {
                 sentPayloads.push([serverUrl, action, targetId, payload]);
                 return {response: {isSuccess: true}, isServerDown: false};
             };
             let leaveResult = await TeamLeave.execute({}, senderTeam.owner, senderTeam.serversSync.teamsPlugin, '2');
-            let receiverTeam = this.createTeam();
+            let receiverTeam = ClanFixturesBuilder.createTeamWithMemberships(this.serversUrls, []);
             delete receiverTeam.remotePlayers[3];
             let receivedLeave = await receiverTeam.serversSync.receiveLeave('1', sentPayloads[0][3]);
             this.assert.deepStrictEqual(
@@ -188,7 +177,7 @@ class TestTeamEndedMemberships extends BaseTest
     async testASceneChangeNeverJoinsATeamFormedAgain()
     {
         await this.test('a member changing the scene while its team was disbanded and formed again by the owner gets the left message, a pending arrival joins (ISSUE #550)', async () => {
-            let team = this.createTeam();
+            let team = ClanFixturesBuilder.createTeamWithMemberships(this.serversUrls, []);
             let teamsPlugin = team.serversSync.teamsPlugin;
             let changingMember = {player_id: '5', playerName: 'player5', sessionId: 's5', loginCount: 6, currentTeam: 1};
             team.join(changingMember, {send: () => true}, 'm5');
@@ -208,7 +197,7 @@ class TestTeamEndedMemberships extends BaseTest
                 teamsPlugin
             );
             let arrivalPayload = {arrivingPlayerId: '6', players: this.createArrivalPlayers('m1-new', 'm6')};
-            await team.serversSync.receiveArrival('1', arrivalPayload);
+            await team.serversSync.arrivals.receiveArrival('1', arrivalPayload);
             let arrivingMember = {player_id: '6', playerName: 'player6', sessionId: 's6', loginCount: 5};
             await CreatePlayerTeamHandler.joinExistentTeam({send: () => true}, arrivingMember, teamsPlugin);
             this.assert.deepStrictEqual(
@@ -221,11 +210,11 @@ class TestTeamEndedMemberships extends BaseTest
     async testADroppedArrivalEndsItsMembership()
     {
         await this.test('an arrival dropped by a rejected scene join ends its membership here (ISSUE #548)', async () => {
-            let team = this.createTeam();
+            let team = ClanFixturesBuilder.createTeamWithMemberships(this.serversUrls, []);
             let serversSync = team.serversSync;
-            await serversSync.receiveArrival('1', {arrivingPlayerId: '6', players: this.createArrivalPlayers('m1', 'm6')});
+            await serversSync.arrivals.receiveArrival('1', {arrivingPlayerId: '6', players: this.createArrivalPlayers('m1', 'm6')});
             let pendingMembership = team.membershipIds['6'];
-            await serversSync.dropRejectedArrivals({related_players: [{id: 6}]});
+            await serversSync.arrivals.dropRejectedArrivals({related_players: [{id: 6}]});
             this.assert.deepStrictEqual(
                 [pendingMembership, team.membershipIds, Object.keys(serversSync.removedMembershipIds)],
                 ['m6', {1: 'm1'}, ['m6']]
@@ -261,7 +250,7 @@ class TestTeamEndedMemberships extends BaseTest
     async testTheEndedMembershipsAreDroppedAfterTheirLifetime()
     {
         await this.test('an ended membership is kept for its lifetime and dropped by the next ended membership after it (ISSUE #552)', async () => {
-            let team = this.createTeam();
+            let team = ClanFixturesBuilder.createTeamWithMemberships(this.serversUrls, []);
             let serversSync = team.serversSync;
             let startTime = Date.now();
             serversSync.keepEndedMembership('m-old');
