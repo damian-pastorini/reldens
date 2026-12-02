@@ -18,6 +18,7 @@ const { Body } = require('p2');
 const { RandomMovementBaseTest } = require('./fixtures/random-movement-base-test');
 const { WorldWalkableNodesAroundProvider } = require('../lib/world/server/world-walkable-nodes-around-provider');
 const { RoomScene } = require('../lib/rooms/server/scene');
+const { CollisionsManager } = require('../lib/world/server/collisions-manager');
 const { Battle } = require('../lib/actions/server/battle');
 const { WorldConst } = require('../lib/world/constants');
 const { GameConst } = require('../lib/game/constants');
@@ -114,6 +115,16 @@ class TestWorldWalkableNodesAround extends RandomMovementBaseTest
         };
     }
 
+    createArrivalRoom(roomWorld, playerBodySize)
+    {
+        return {
+            roomWorld,
+            collisionsManager: new CollisionsManager(false),
+            playerBodyWidth: playerBodySize,
+            playerBodyHeight: playerBodySize
+        };
+    }
+
     createArrivalBody(tile, size, collisionGroup = WorldConst.COLLISIONS.PLAYER, collisionResponse = true)
     {
         return {
@@ -139,7 +150,8 @@ class TestWorldWalkableNodesAround extends RandomMovementBaseTest
                 this.createArrivalBody({x: 5, y: 5}, 24, WorldConst.COLLISIONS.OBJECT),
                 {collisionResponse: false}
             );
-            let removedWorld = Object.assign(this.createArrivalWorld([], [playerOnSpot]), {removeBodies: [playerOnSpot]});
+            let removedWorld = this.createArrivalWorld([], [playerOnSpot]);
+            removedWorld.removeBodies = [playerOnSpot];
             let pressedWall = Object.assign(
                 this.createArrivalBody({x: 6, y: 5}, 32, WorldConst.COLLISIONS.WALL),
                 {type: Body.STATIC}
@@ -149,30 +161,22 @@ class TestWorldWalkableNodesAround extends RandomMovementBaseTest
             let freeSpotWorld = this.createArrivalWorld([], [this.createArrivalBody({x: 8, y: 5}, 24)]);
             let sensorWorld = this.createArrivalWorld([], [sensorObject]);
             let respawningEnemyWorld = this.createArrivalWorld([], [respawningEnemy]);
-            let provider = WorldWalkableNodesAroundProvider;
+            let arrivalCases = [
+                {world: noPathFinderWorld, position: center, isIgnoredBody: isNoBodyIgnored},
+                {world: freeSpotWorld, position: {x: 170, y: 181}, isIgnoredBody: isNoBodyIgnored},
+                {world: sensorWorld, position: center, isIgnoredBody: isNoBodyIgnored},
+                {world: respawningEnemyWorld, position: center, isIgnoredBody: isNoBodyIgnored},
+                {world: this.createArrivalWorld([], [playerOnSpot]), position: center, isIgnoredBody: (body) => body === playerOnSpot},
+                {world: removedWorld, position: center, isIgnoredBody: isNoBodyIgnored},
+                {world: pressedWallWorld, position: {x: 182, y: 176}, isIgnoredBody: isNoBodyIgnored},
+                {world: this.createArrivalWorld([], [playerOnSpot], noPlayersMask), position: center, isIgnoredBody: isNoBodyIgnored}
+            ];
             this.assert.deepStrictEqual(
-                [
-                    provider.fetchFreePlayerPosition(noPathFinderWorld, center, 24, 24, isNoBodyIgnored),
-                    provider.fetchFreePlayerPosition(freeSpotWorld, {x: 170, y: 181}, 24, 24, isNoBodyIgnored),
-                    provider.fetchFreePlayerPosition(sensorWorld, center, 24, 24, isNoBodyIgnored),
-                    provider.fetchFreePlayerPosition(respawningEnemyWorld, center, 24, 24, isNoBodyIgnored),
-                    provider.fetchFreePlayerPosition(
-                        this.createArrivalWorld([], [playerOnSpot]),
-                        center,
-                        24,
-                        24,
-                        (body) => body === playerOnSpot
-                    ),
-                    provider.fetchFreePlayerPosition(removedWorld, center, 24, 24, isNoBodyIgnored),
-                    provider.fetchFreePlayerPosition(pressedWallWorld, {x: 182, y: 176}, 24, 24, isNoBodyIgnored),
-                    provider.fetchFreePlayerPosition(
-                        this.createArrivalWorld([], [playerOnSpot], noPlayersMask),
-                        center,
-                        24,
-                        24,
-                        isNoBodyIgnored
-                    )
-                ],
+                arrivalCases.map(arrivalCase => WorldWalkableNodesAroundProvider.fetchFreePlayerPosition(
+                    this.createArrivalRoom(arrivalCase.world, 24),
+                    arrivalCase.position,
+                    arrivalCase.isIgnoredBody
+                )),
                 [center, {x: 170, y: 181}, center, center, center, center, {x: 182, y: 176}, center]
             );
         });
@@ -191,11 +195,11 @@ class TestWorldWalkableNodesAround extends RandomMovementBaseTest
             let objectWorld = this.createArrivalWorld([], [collidingObject]);
             this.assert.deepStrictEqual(
                 [
-                    provider.fetchFreePlayerPosition(playerWorld, center, 24, 24, isNoBodyIgnored),
-                    provider.fetchFreePlayerPosition(objectWorld, center, 24, 24, isNoBodyIgnored),
-                    provider.fetchFreePlayerPosition(closedWorld, center, 24, 24, isNoBodyIgnored)
+                    provider.fetchFreePlayerPosition(this.createArrivalRoom(playerWorld, 24), center, isNoBodyIgnored),
+                    provider.fetchFreePlayerPosition(this.createArrivalRoom(objectWorld, 24), center, isNoBodyIgnored),
+                    provider.fetchFreePlayerPosition(this.createArrivalRoom(closedWorld, 24), center, isNoBodyIgnored)
                 ],
-                [{x: 208, y: 176}, {x: 208, y: 176}, center]
+                [{x: 176, y: 144}, {x: 176, y: 144}, center]
             );
         });
     }
@@ -207,13 +211,11 @@ class TestWorldWalkableNodesAround extends RandomMovementBaseTest
             let wallTiles = Array.from({length: 10}, (value, row) => [{x: 4, y: row}, {x: 6, y: row}]).flat();
             this.assert.deepStrictEqual(
                 WorldWalkableNodesAroundProvider.fetchFreePlayerPosition(
-                    this.createArrivalWorld(wallTiles, players),
+                    this.createArrivalRoom(this.createArrivalWorld(wallTiles, players), 24),
                     {x: 176, y: 176},
-                    24,
-                    24,
                     () => false
                 ),
-                {x: 176, y: 272}
+                {x: 176, y: 80}
             );
         });
     }
@@ -225,10 +227,34 @@ class TestWorldWalkableNodesAround extends RandomMovementBaseTest
             let changePoint = this.createArrivalBody({x: 6, y: 5}, 32, WorldConst.COLLISIONS.WALL);
             let changePointWorld = this.createArrivalWorld([{x: 6, y: 5}, {x: 4, y: 5}], [enemy, changePoint]);
             let provider = WorldWalkableNodesAroundProvider;
-            let freePosition = provider.fetchFreePlayerPosition(changePointWorld, {x: 176, y: 176}, 48, 48, () => false);
+            let changePointRoom = this.createArrivalRoom(changePointWorld, 48);
+            let freePosition = provider.fetchFreePlayerPosition(changePointRoom, {x: 176, y: 176}, () => false);
             this.assert.deepStrictEqual(
                 [freePosition, provider.isBoxOverlapping(freePosition, 48, 48, [{aabb: changePoint.getAABB()}])],
-                [{x: 144, y: 208}, false]
+                [{x: 176, y: 112}, false]
+            );
+        });
+    }
+
+    async testATileSizedBoxTouchingAnotherBodyCountsAsOverlapping()
+    {
+        await this.test('a player box as big as a tile touching another body edge to edge counts as overlapping (p2 AABB), so the free tile is the first one that touches nothing (ISSUE #557)', async () => {
+            let occupiedWorld = this.createArrivalWorld([], [this.createArrivalBody({x: 5, y: 5}, 32)]);
+            this.assert.deepStrictEqual(
+                [
+                    WorldWalkableNodesAroundProvider.isBoxOverlapping(
+                        {x: 176, y: 144},
+                        32,
+                        32,
+                        [{aabb: this.createArrivalBody({x: 5, y: 5}, 32).getAABB()}]
+                    ),
+                    WorldWalkableNodesAroundProvider.fetchFreePlayerPosition(
+                        this.createArrivalRoom(occupiedWorld, 32),
+                        {x: 176, y: 176},
+                        () => false
+                    )
+                ],
+                [true, {x: 176, y: 112}]
             );
         });
     }
@@ -248,13 +274,19 @@ class TestWorldWalkableNodesAround extends RandomMovementBaseTest
             }),
             events: {emit: async () => true},
             state: {
-                createPlayerSchema: (userModel, sessionId) => ({player_id: userModel.id, sessionId, state: {x: 176, y: 176}, stats: {}}),
+                createPlayerSchema: (userModel, sessionId) => ({
+                    player_id: userModel.id,
+                    sessionId,
+                    state: {x: 176, y: 176},
+                    stats: {}
+                }),
                 addPlayerToState: (playerSchema, sessionId) => {
                     players[sessionId] = playerSchema;
                 }
             },
             handlePlayerLastState: () => false,
             randomPlayerState: false,
+            collisionsManager: new CollisionsManager(false),
             playerBodyWidth: 24,
             playerBodyHeight: 24,
             playerBySessionIdFromState: (sessionId) => players[sessionId]
@@ -266,16 +298,17 @@ class TestWorldWalkableNodesAround extends RandomMovementBaseTest
         await this.test('room joins on a taken return point place each player on its own free tile before its body is created, the old body of the same player is ignored (ISSUE #557)', async () => {
             let players = {s1: {player_id: 1}};
             let createdBodies = [];
-            let roomWorld = this.createArrivalWorld([], [Object.assign(this.createArrivalBody({x: 5, y: 5}, 24), {playerId: 's1'})]);
-            let room = this.createJoiningRoom(roomWorld, players, createdBodies);
+            let oldSessionBody = Object.assign(this.createArrivalBody({x: 5, y: 5}, 24), {playerId: 's1'});
+            let room = this.createJoiningRoom(this.createArrivalWorld([], [oldSessionBody]), players, createdBodies);
             for(let joining of [{sessionId: 's2', id: 2}, {sessionId: 's3', id: 3}, {sessionId: 's1-new', id: 1}]){
-                await RoomScene.prototype.createPlayerOnScene.call(room, {sessionId: joining.sessionId}, {id: joining.id}, false);
+                let client = {sessionId: joining.sessionId};
+                await RoomScene.prototype.createPlayerOnScene.call(room, client, {id: joining.id}, false);
             }
             this.assert.deepStrictEqual(
                 [createdBodies, [players.s2.state, players.s3.state]],
                 [
-                    [['s2', 208, 176], ['s3', 144, 176], ['s1-new', 176, 176]],
-                    [{x: 208, y: 176}, {x: 144, y: 176}]
+                    [['s2', 176, 144], ['s3', 208, 176], ['s1-new', 176, 176]],
+                    [{x: 176, y: 144}, {x: 208, y: 176}]
                 ]
             );
         });
@@ -290,6 +323,7 @@ class TestWorldWalkableNodesAround extends RandomMovementBaseTest
             let roomWorld = this.createArrivalWorld([], [this.createArrivalBody({x: 5, y: 5}, 24)]);
             let room = {
                 roomWorld: Object.assign(roomWorld, {removeBodies: [body], addBody: () => true}),
+                collisionsManager: new CollisionsManager(false),
                 playerBodyWidth: 24,
                 playerBodyHeight: 24,
                 activePlayerBySessionId: () => true,
@@ -300,7 +334,7 @@ class TestWorldWalkableNodesAround extends RandomMovementBaseTest
             let reviveResult = await new Battle({events: {}}).revivePlayer(room, body, targetSchema, 'hp', {});
             this.assert.deepStrictEqual(
                 [reviveResult, body.position, targetSchema.state, broadcasts],
-                [true, [208, 176], {x: 208, y: 176}, [{act: GameConst.REVIVED, t: 'revived', x: 208, y: 176}]]
+                [true, [176, 144], {x: 176, y: 144}, [{act: GameConst.REVIVED, t: 'revived', x: 176, y: 144}]]
             );
         });
     }
