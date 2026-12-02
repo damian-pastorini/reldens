@@ -13,7 +13,8 @@
  * team of the same owner (its scene change record names the ended membership); and a member whose client disconnects
  * while its join to the forest is held joins its team again on its next login (the record keeps the membership the
  * team still holds); and a late leave of an older membership of a member whose join is held (sent by the TeamsProbe
- * fake server C) never drops its scene change record, so it joins its team (ISSUE #553). The cases that end with a
+ * fake server C) never drops its scene change record, so it joins its team (ISSUE #553), while a leave of its current
+ * membership removes it and its join closes its team box (ISSUE #554). The cases that end with a
  * team of three disband it before the pages close, so the reset never meets the crash of a member of a team of three
  * leaving by a disconnection (ISSUE #140).
  *
@@ -21,9 +22,9 @@
 
 const { BaseE2eTest } = require('./base-e2e-test');
 const { TeamSteps } = require('./helpers/team-steps');
+const { TeamSceneJoinGate } = require('./helpers/team-scene-join-gate');
 const { ChatSteps } = require('./helpers/chat-steps');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
-const { RoomObjectsApi } = require('./helpers/room-objects-api');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { SecurityApi } = require('./helpers/security-api');
@@ -187,12 +188,10 @@ class TestTeamsSceneChange
     {
         let players = await TestTeamsSceneChange.enter(context, 2, 1);
         let member = players[1];
-        let joinGate = await TestTeamsSceneChange.holdForestJoin(context, players[0], member);
+        let joinGate = await TeamSceneJoinGate.holdForestJoin(context.gameConfig, players[0], member);
         await RoomMessagesRecorder.sendMessage(players[0].page, {act: TeamsConst.ACTIONS.TEAM_LEAVE});
         await TeamSteps.expectTeams(context.gameConfig, [], 'The owner deletes the team');
-        joinGate.isHeld = false;
-        await Navigation.waitForRoom(member.page, Login.FOREST_ROOM_NAME, TimeConstants.ROOM_TRANSITION);
-        await member.page.waitForTimeout(TestTeamsSceneChange.SETTLE_MS);
+        await TeamSceneJoinGate.releaseForestJoin(joinGate, member);
         await TeamSteps.expectTeams(context.gameConfig, [], 'The member arrives with no team');
         await expect(member.page.locator(players[0].teamBox), 'The member has no team box').toHaveCount(0);
         expect(
@@ -205,13 +204,11 @@ class TestTeamsSceneChange
     {
         let {gameConfig} = context;
         let [owner, member, third] = await TestTeamsSceneChange.enter(context, 3, 1);
-        let joinGate = await TestTeamsSceneChange.holdForestJoin(context, owner, member);
+        let joinGate = await TeamSceneJoinGate.holdForestJoin(gameConfig, owner, member);
         await RoomMessagesRecorder.sendMessage(owner.page, {act: TeamsConst.ACTIONS.TEAM_LEAVE});
         await TeamSteps.expectTeams(gameConfig, [], 'The owner disbands the team while the member changes the scene');
         await TeamSteps.formTeam(gameConfig, owner, [third]);
-        joinGate.isHeld = false;
-        await Navigation.waitForRoom(member.page, Login.FOREST_ROOM_NAME, TimeConstants.ROOM_TRANSITION);
-        await member.page.waitForTimeout(TestTeamsSceneChange.SETTLE_MS);
+        await TeamSceneJoinGate.releaseForestJoin(joinGate, member);
         await TeamSteps.expectTeams(
             gameConfig,
             [[owner.playerId, TeamSteps.sortedIds([owner, third])]],
@@ -224,7 +221,7 @@ class TestTeamsSceneChange
     {
         let {gameConfig, longRun} = context;
         let [owner, member] = await TestTeamsSceneChange.enter(context, 2, 1);
-        let joinGate = await TestTeamsSceneChange.holdForestJoin(context, owner, member);
+        let joinGate = await TeamSceneJoinGate.holdForestJoin(gameConfig, owner, member);
         await member.page.reload();
         joinGate.isHeld = false;
         await Login.loginRootPlayer(member.page, gameConfig, longRun, '2');
@@ -241,14 +238,13 @@ class TestTeamsSceneChange
     {
         let {gameConfig} = context;
         let [owner, member] = await TestTeamsSceneChange.enter(context, 2, 1);
-        let joinGate = await TestTeamsSceneChange.holdForestJoin(context, owner, member);
+        let joinGate = await TeamSceneJoinGate.holdForestJoin(gameConfig, owner, member);
         await TeamSteps.setupFakeServers(context, 'teams', owner.playerId);
         await TeamSteps.sendAsFakeServer(gameConfig, 'c', TeamsConst.SYNC.LEAVE, owner.playerId, {
             playerId: String(member.playerId),
             membershipId: TestTeamsSceneChange.OLDER_MEMBERSHIP_ID
         });
-        joinGate.isHeld = false;
-        await Navigation.waitForRoom(member.page, Login.FOREST_ROOM_NAME, TimeConstants.ROOM_TRANSITION);
+        await TeamSceneJoinGate.releaseForestJoin(joinGate, member);
         await TeamSteps.expectTeams(
             gameConfig,
             [[owner.playerId, TeamSteps.sortedIds([owner, member, ...TeamSteps.FAKE_MEMBERS])]],
@@ -257,26 +253,22 @@ class TestTeamsSceneChange
         await TeamSteps.expectMemberBox(member, owner);
     }
 
-    static async holdForestJoin(context, owner, member)
+    static async runCurrentLeaveInTransitTest(context)
     {
-        let joinGate = {isHeld: true};
-        await member.page.route('**/matchmake/*/'+Login.FOREST_ROOM_NAME, async (route) => {
-            await expect.poll(() => joinGate.isHeld, {timeout: TimeConstants.ROOM_TRANSITION}).toBe(false);
-            await route.continue();
-        });
-        let placed = await RoomObjectsApi.placePlayerOnChangePoint(
-            member.page,
-            context.gameConfig,
-            Login.TOWN_ROOM_NAME,
-            Login.FOREST_ROOM_NAME
-        );
-        expect(placed.position, 'The member is placed on the change point to the forest: '+placed.error).toBeTruthy();
+        let {gameConfig} = context;
+        let [owner, member] = await TestTeamsSceneChange.enter(context, 2, 1);
+        let joinGate = await TeamSceneJoinGate.holdForestJoin(gameConfig, owner, member);
+        await TeamSteps.setupFakeServers(context, 'teams', owner.playerId);
+        let membershipId = (await TeamSteps.fetchFakeServersState(gameConfig, owner.playerId, 'teams')).membershipIds[member.playerId];
+        expect(membershipId, 'The member changing the scene keeps its membership in the team').toBeTruthy();
+        await TeamSteps.sendAsFakeServer(gameConfig, 'c', TeamsConst.SYNC.LEAVE, owner.playerId, {playerId: String(member.playerId), membershipId});
+        await TeamSceneJoinGate.releaseForestJoin(joinGate, member);
         await TeamSteps.expectTeams(
-            context.gameConfig,
-            [[owner.playerId, [owner.playerId]]],
-            'The member is out of the team while it changes the scene'
+            gameConfig,
+            [[owner.playerId, TeamSteps.sortedIds([owner, ...TeamSteps.FAKE_MEMBERS])]],
+            'A leave of the current membership of a member changing the scene removes it, its join never adds it back'
         );
-        return joinGate;
+        await expect(member.page.locator(owner.teamBox), 'The removed member gets its team box closed on its join').toHaveCount(0);
     }
 
     static async runUpdateBeforeUiSceneTest(context)
@@ -333,6 +325,9 @@ class TestTeamsSceneChange
             });
             test('a late leave of an older membership never drops the scene change record of the newer one, which joins', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestTeamsSceneChange.runLateOlderLeaveInTransitTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
+            });
+            test('a leave of the current membership of a member changing the scene removes it and closes its team box on its join', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
+                await TestTeamsSceneChange.runCurrentLeaveInTransitTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
             });
             test('team update received before the UI scene exists shows the box once the scene is created', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestTeamsSceneChange.runUpdateBeforeUiSceneTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
