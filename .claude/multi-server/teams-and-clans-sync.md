@@ -52,12 +52,19 @@ disbanded and formed again by the same owner meanwhile sends the left message in
 - Scene change to another server (`TeamsPlugin.savePlayerTeamOnRoomChange()` on `reldens.endPlayerHitChangePoint` and
   `reldens.playerRelocateToRoom`): the player leaves the team here (modifiers reverted), becomes a remote member, and an
   `arrive` request is sent to the destination with every member (local and remote). A failed or refused arrival
-  removes the player from the team, sends its client the team left message and sends the update to the other servers;
-  a failed arrival of the owner disbands the team here and sends the disband (an empty player ID with the owner session)
-  to the team servers instead, so a destination that applied the arrival but lost its answer disbands its copy too. A
-  failed arrival answered after the team was disbanded meanwhile (or replaced by a new team of the same owner) changes
-  nothing (`dropFailedMover()`), since that disband already sent its leave to the team servers, the destination
-  included, and a removal on that stale team never deletes the new one (`removeTeamPlayer()`).
+  removes the player from the team, sends its client the team left message and sends its leave (with its session) to
+  the team servers, the destination included, so a destination that applied the arrival but lost its answer removes
+  that member there too (its join gets the left message) and a team left with one member ends on every server; a
+  failed arrival of the owner disbands the team here and sends the disband (an empty player ID with the owner session)
+  instead, so that destination disbands its copy too. A
+  failed arrival whose mover membership ended while it waited (the team disbanded meanwhile, also replaced by a new
+  team of the same owner, or a received leave of the mover) changes nothing (`dropFailedMover()`, the membership is kept
+  as removed), since that removal already sent its leave to the team servers, the destination included; a team copy
+  only dropped meanwhile (another local member moved away first) or a mover entry only dropped by a received update of
+  the destination (sent before it applied the arrival) still ends the mover membership, so the owner still sends its
+  disband and a member is still removed with its leave, always also to the destination; a removal on a stale team
+  never deletes the new one
+  (`removeTeamPlayer()`).
   When no local member is left, this server drops its team copy.
 - Arrival (`TeamArrivals.receiveArrival()`, `lib/teams/server/team-arrivals.js`, the `arrivals` of the teams sync,
   which also holds the methods below): the destination creates the team copy when it does not have it (the owner
