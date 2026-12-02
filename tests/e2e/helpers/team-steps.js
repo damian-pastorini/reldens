@@ -237,6 +237,22 @@ class TeamSteps
         expect(sent.sent, 'The older update listing the ended membership arrives: '+sent.error).toBe(true);
     }
 
+    static async sendFakeArrival(gameConfig, owner, arriving, entries)
+    {
+        let players = {};
+        for(let player of [owner, arriving]){
+            players[player.playerId] = Object.assign({data: {player_id: player.playerId, name: player.playerName}}, entries[player.playerId]);
+        }
+        let sent = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/send', {
+            key: 'c',
+            action: TeamsConst.SYNC.ARRIVE,
+            groupId: String(owner.playerId),
+            rawPayload: {arrivingPlayerId: String(arriving.playerId), players}
+        });
+        expect(sent.sent, 'The fake server c sends the arrival of '+arriving.playerName+': '+sent.error).toBe(true);
+        return sent.answer;
+    }
+
     static async moveToServer(gameConfig, target, teamId, player)
     {
         let moved = await SecurityApi.request(
