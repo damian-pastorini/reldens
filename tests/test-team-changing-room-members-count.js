@@ -65,7 +65,7 @@ class TestTeamChangingRoomMembersCount extends BaseTest
         let joinMessages = [];
         let nextSceneMember = {player_id: playerId, playerName: 'player'+playerId, sessionId: 'next', loginCount: 6};
         await CreatePlayerTeamHandler.joinExistentTeam(
-            {send: (type, message) => joinMessages.push(message.act)},
+            {ref: {readyState: 1}, send: (type, message) => joinMessages.push(message.act)},
             nextSceneMember,
             teamsPlugin
         );
@@ -212,9 +212,8 @@ class TestTeamChangingRoomMembersCount extends BaseTest
             this.addLocalMember(team, '4', []);
         }
         await this.changeTheScene(team, '5');
-        let changingRoomRecord = teamsPlugin.teamChangingRoomPlayers['5'];
         return [
-            await team.serversSync.arrivals.dropUnclaimedArrival('5', team, changingRoomRecord),
+            await team.serversSync.arrivals.dropUnclaimedArrival('5', team, teamsPlugin.teamChangingRoomPlayers['5']),
             Object.keys(teamsPlugin.teams),
             Object.keys(teamsPlugin.teamChangingRoomPlayers),
             Object.keys(team.serversSync.removedMembershipIds),
@@ -245,7 +244,7 @@ class TestTeamChangingRoomMembersCount extends BaseTest
                 arrivingPlayerId: '2',
                 players: {2: ClanFixturesBuilder.createMemberEntry(this.serversUrls.self, 2, 'm2-new')}
             });
-            serversSync.removeSinglePlayer(team, '2');
+            await serversSync.removeSinglePlayer(team, '2');
             this.assert.deepStrictEqual(
                 [Object.keys(serversSync.removedMembershipIds), Object.keys(team.remotePlayers), team.membershipIds],
                 [['m2', 'm2-new'], ['3'], {1: 'm1'}]
