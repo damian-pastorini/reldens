@@ -122,6 +122,49 @@ class TestTeamChangingRoomMemberships extends BaseTest
         });
     }
 
+    async leaveAsTheLastLocalMember(isLeaveStopped)
+    {
+        let sentRequests = [];
+        let serversSync = ClanFixturesBuilder.createTeamWithMemberships(this.serversUrls, sentRequests).serversSync;
+        let teamsPlugin = serversSync.teamsPlugin;
+        teamsPlugin.events = {
+            emit: async (eventName, event) => isLeaveStopped
+                && 'reldens.beforeTeamDisband' === eventName
+                && Object.assign(event, {continueLeave: false})
+        };
+        let localMember = {player_id: '6', playerName: 'player6', sessionId: 's6', loginCount: 5, currentTeam: false};
+        serversSync.localPlayers['6'] = {playerSchema: localMember, client: {ref: {readyState: 1}, send: () => true}};
+        await serversSync.arrivals.receiveArrival('7', {
+            arrivingPlayerId: '6',
+            players: {
+                7: ClanFixturesBuilder.createMemberEntry(this.serversUrls.b, 7, 'm7'),
+                8: ClanFixturesBuilder.createMemberEntry(this.serversUrls.c, 8, 'm8'),
+                6: ClanFixturesBuilder.createMemberEntry(this.serversUrls.self, 6, 'm6')
+            }
+        });
+        let teamsWithTheCopy = Object.keys(teamsPlugin.teams);
+        await TeamLeave.execute({}, localMember, teamsPlugin);
+        return [
+            teamsWithTheCopy,
+            Object.keys(teamsPlugin.teams),
+            sentRequests.map(sentRequest => [sentRequest[0], sentRequest[1], sentRequest[3].playerId])
+        ];
+    }
+
+    async testTheLastLocalMemberLeavingDropsTheTeamCopy()
+    {
+        await this.test('the last local member leaving a team copy drops it unless a listener stops the local leave, the leave is sent in both cases (ISSUE #558)', async () => {
+            let sentLeaves = [
+                [this.serversUrls.b, TeamsConst.SYNC.LEAVE, '6'],
+                [this.serversUrls.c, TeamsConst.SYNC.LEAVE, '6']
+            ];
+            this.assert.deepStrictEqual(
+                [await this.leaveAsTheLastLocalMember(false), await this.leaveAsTheLastLocalMember(true)],
+                [[['1', '7'], ['1'], sentLeaves], [['1', '7'], ['1', '7'], sentLeaves]]
+            );
+        });
+    }
+
     async testTheOwnerRemovalOfAMemberChangingTheSceneEndsItsMembership()
     {
         await this.test('a member changing the scene keeps its record on a late leave of an older membership, the owner removal ends it, sends its membership and its next join gets the left message (ISSUES #553 and #554)', async () => {
@@ -141,7 +184,7 @@ class TestTeamChangingRoomMemberships extends BaseTest
                 nextSceneMember,
                 teamsPlugin
             );
-            let sentLeave = {playerId: '5', loginCount: 0, membershipId: 'm5'};
+            let sentLeave = {playerId: '5', loginCount: 6, membershipId: 'm5'};
             this.assert.deepStrictEqual(
                 [
                     staleLeave,
