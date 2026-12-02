@@ -14,6 +14,8 @@
  * and the move is accepted after the cached status expired; and a guest of server-1 crossing into the second house (a
  * guest room) is accepted by server-2 with its generated password, with no modal and no failed login counted there
  * (a teleport and a death teleport join the next room through the same client reconnection with the same guest data).
+ * A team arrival server-2 refuses tells the mover it left, ends its team of two on server-1, and server-1 sends server-2
+ * the refused arrival and then the leave of the mover, never an update (ISSUE #522, ISSUE #569).
  *
  */
 
@@ -27,6 +29,7 @@ const { CharacterCreation } = require('./helpers/character-creation');
 const { MovementScenario } = require('./helpers/movement-scenario');
 const { ChatSteps } = require('./helpers/chat-steps');
 const { TeamSteps } = require('./helpers/team-steps');
+const { TeamOwnerRemovalSteps } = require('./helpers/team-owner-removal-steps');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
 const { Navigation } = require('./helpers/navigation');
@@ -164,11 +167,18 @@ class TestCrossServerAvailability
         let teamBox = page.locator('#box-'+TeamsConst.KEY+owner.playerId);
         await expect(teamBox, 'The mover shows its team box before the move').toHaveCount(1, {timeout: TimeConstants.SERVER_RESPONSE});
         await TeamSteps.refuseNextArrival(secondServerConfig, e2eGroup);
+        await TeamOwnerRemovalSteps.recordSentRequests(gameConfig, e2eGroup);
         await CrossServerHouseAssignment.walkFromTown(context, CrossServerHouseAssignment.SECOND_HOUSE);
         await TeamSteps.expectTeams(gameConfig, [], 'Server-1 drops the mover whose team arrival was refused and the team of one ends');
         await expect(teamBox, 'The mover whose team arrival was refused is told it left the team').toHaveCount(0, {
             timeout: TimeConstants.SERVER_RESPONSE
         });
+        await TeamOwnerRemovalSteps.expectSentRequests(
+            gameConfig,
+            page,
+            [TeamsConst.SYNC.ARRIVE, TeamsConst.SYNC.LEAVE].map(action => ({serverUrl: secondServerConfig.serverBaseUrl, action, targetId: String(owner.playerId)})),
+            'Server-1 sends the refused arrival and then the leave of the mover to server-2, never an update (ISSUE #569)'
+        );
     }
 
     static async updateAfterBusyArrival(context, playersCount)
