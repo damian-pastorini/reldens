@@ -281,7 +281,7 @@ class TestTeamCrossServerStateSync extends BaseTest
 
     async testAFailedArrivalDropsTheMember()
     {
-        await this.test('a failed arrival drops the member, sends it the team left (ISSUE #522) and disbands the team of two', async () => {
+        await this.test('a failed arrival drops the member, sends it the team left (ISSUE #522) and disbands the team of two, its leave to the down server is not answered (ISSUE #569)', async () => {
             let teamSetup = this.createServersWithTeam();
             let isMoved = true;
             await this.withServersFetch(teamSetup.servers, async () => {
@@ -292,7 +292,7 @@ class TestTeamCrossServerStateSync extends BaseTest
             }, false);
             this.assert.deepStrictEqual(
                 [isMoved, teamSetup.servers.first.teams, [...teamSetup.messages.owner].pop().act, teamSetup.owner.currentTeam, [...teamSetup.messages.member].pop().act],
-                [true, {}, TeamsConst.ACTIONS.TEAM_LEFT, false, TeamsConst.ACTIONS.TEAM_LEFT]
+                [false, {}, TeamsConst.ACTIONS.TEAM_LEFT, false, TeamsConst.ACTIONS.TEAM_LEFT]
             );
         });
     }
