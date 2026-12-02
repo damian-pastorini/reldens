@@ -110,7 +110,7 @@ class ChangePointsSteps
         if(0 < maximumDistance){
             expect(
                 Math.hypot(placed.x - expectedPosition[0], placed.y - expectedPosition[1]),
-                'The player stands on the default return point of the room, or next to it pushed by another player there'
+                'The player stands on the default return point of the room, or on a free tile next to it when another player stands there'
             ).toBeLessThan(maximumDistance);
             return;
         }
