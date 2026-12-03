@@ -56,15 +56,6 @@ class TestGroupRemovedMemberships extends BaseTest
         return playerSchema;
     }
 
-    mapRemoteMemberships(group)
-    {
-        let memberships = {};
-        for(let playerId of Object.keys(group.remotePlayers)){
-            memberships[playerId] = group.remotePlayers[playerId].membershipId;
-        }
-        return memberships;
-    }
-
     async testATeamMemberRemovedByTheOwnerIsNeverAddedBackByAnOlderUpdate()
     {
         await this.test('a remote and a local member removed by the owner are not added back by an update a server sent before the removal, a new membership is (ISSUE #544)', async () => {
@@ -80,7 +71,7 @@ class TestGroupRemovedMemberships extends BaseTest
                 4: ClanFixturesBuilder.createMemberEntry(this.serversUrls.b, 4, 'm4')
             };
             serversSync.receiveUpdate('1', {serverUrl: this.serversUrls.b, players: olderEntries});
-            let membershipsAfterOlderUpdate = this.mapRemoteMemberships(team);
+            let membershipsAfterOlderUpdate = this.clanServers.mapRemoteMemberships(team);
             let newEntry = ClanFixturesBuilder.createMemberEntry(this.serversUrls.b, 2, 'm2-new');
             serversSync.receiveUpdate('1', {serverUrl: this.serversUrls.b, players: {2: newEntry}});
             this.assert.deepStrictEqual(
@@ -89,7 +80,7 @@ class TestGroupRemovedMemberships extends BaseTest
                     Object.keys(team.serversSync.removedMembershipIds),
                     team.membershipIds,
                     membershipsAfterOlderUpdate,
-                    this.mapRemoteMemberships(team)
+                    this.clanServers.mapRemoteMemberships(team)
                 ],
                 [[true, true], ['m2', 'm4'], {}, {3: 'm3'}, {2: 'm2-new', 3: 'm3'}]
             );
@@ -120,7 +111,7 @@ class TestGroupRemovedMemberships extends BaseTest
                     sentRequests.map(sentRequest => [sentRequest[0], sentRequest[1]]),
                     Object.keys(team.serversSync.removedMembershipIds),
                     Object.keys(team.players),
-                    this.mapRemoteMemberships(team)
+                    this.clanServers.mapRemoteMemberships(team)
                 ],
                 [[true, true], true, [[this.serversUrls.b, TeamsConst.SYNC.UPDATE]], ['m3', 'm5'], ['1'], {2: 'm2'}]
             );
@@ -138,7 +129,7 @@ class TestGroupRemovedMemberships extends BaseTest
             delete entryWithoutMembership.membershipId;
             serversSync.receiveUpdate('1', {serverUrl: this.serversUrls.c, players: {3: entryWithoutMembership}});
             this.assert.deepStrictEqual(
-                [Object.keys(team.serversSync.removedMembershipIds), this.mapRemoteMemberships(team)],
+                [Object.keys(team.serversSync.removedMembershipIds), this.clanServers.mapRemoteMemberships(team)],
                 [[], {2: 'm2', 3: ''}]
             );
         });
@@ -260,38 +251,17 @@ class TestGroupRemovedMemberships extends BaseTest
         });
     }
 
-    createClanMemberEntry(membershipId)
-    {
-        return {
-            serverUrl: this.clanServers.secondServerUrl,
-            loginCount: 0,
-            membershipId,
-            data: {name: 'Member', player_id: '2', sessionId: '', sharedProperties: {atk: {label: 'ATK', value: 90, max: 100}}}
-        };
-    }
-
-    receiveClanMemberUpdates(servers)
-    {
-        let clanSync = servers.first.clanCrossServerStateSync;
-        let clan = servers.firstClan.clan;
-        let senderUrl = this.clanServers.secondServerUrl;
-        clanSync.receiveUpdate('10', {serverUrl: senderUrl, players: {2: this.createClanMemberEntry('502')}});
-        let membershipsAfterOlderUpdate = this.mapRemoteMemberships(clan);
-        clanSync.receiveUpdate('10', {serverUrl: senderUrl, players: {2: this.createClanMemberEntry('503')}});
-        return [Object.keys(clan.serversSync.removedMembershipIds), membershipsAfterOlderUpdate, this.mapRemoteMemberships(clan)];
-    }
-
     async testAClanMemberRemovedByTheOwnerIsNeverAddedBackByAnOlderUpdate()
     {
         await this.test('a remote clan member removed by the owner is dropped here and not added back by an older update, a new membership of it is (ISSUE #544)', async () => {
             let servers = await this.clanServers.createServersWithTheMemberOnline();
-            let membershipsBeforeRemoval = this.mapRemoteMemberships(servers.firstClan.clan);
+            let membershipsBeforeRemoval = this.clanServers.mapRemoteMemberships(servers.firstClan.clan);
             servers.first.dataServer = {getEntity: () => ({delete: async () => true})};
             servers.firstClan.clan.serversSync.sendToServers = async () => true;
             let ownerSchema = servers.firstClan.players['1'].playerSchema;
             let removeResult = await ClanLeave.execute(ownerSchema, servers.first, '2');
             this.assert.deepStrictEqual(
-                [membershipsBeforeRemoval, removeResult, ...this.receiveClanMemberUpdates(servers)],
+                [membershipsBeforeRemoval, removeResult, ...this.clanServers.receiveMemberUpdates(servers)],
                 [{2: '502'}, true, ['502'], {}, {2: '503'}]
             );
         });
@@ -308,7 +278,11 @@ class TestGroupRemovedMemberships extends BaseTest
             servers.first.storedClanModel = {related_clan_members: [ownerMember]};
             let changeResult = await servers.first.clanCrossServerStateSync.receiveMembersChange('10', false);
             this.assert.deepStrictEqual(
-                [changeResult, Object.keys(servers.firstClan.clan.players), ...this.receiveClanMemberUpdates(servers)],
+                [
+                    changeResult,
+                    Object.keys(servers.firstClan.clan.players),
+                    ...this.clanServers.receiveMemberUpdates(servers)
+                ],
                 [true, ['1'], ['502'], {}, {2: '503'}]
             );
         });
@@ -322,7 +296,7 @@ class TestGroupRemovedMemberships extends BaseTest
             servers.first.storedClanModel = {related_clan_members: [ownerMember]};
             let changeResult = await servers.first.clanCrossServerStateSync.receiveMembersChange('10', false);
             this.assert.deepStrictEqual(
-                [changeResult, ...this.receiveClanMemberUpdates(servers)],
+                [changeResult, ...this.clanServers.receiveMemberUpdates(servers)],
                 [true, ['502'], {}, {2: '503'}]
             );
         });
