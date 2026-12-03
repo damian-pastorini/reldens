@@ -89,6 +89,10 @@ class TestCrossServerAdminCounts
         expect(Math.max(...fetched.arrivalsMs), 'Every silent server gets its status request before the first one times out')
             .toBeLessThan(timeoutMs);
         expect(fetched.elapsedMs, 'The silent servers cost one timeout and not one each').toBeLessThan(2 * timeoutMs);
+        expect(
+            fetched.requestsShapes,
+            'Every status request is a POST with the nonce and the token in its body and nothing in its URL'
+        ).toEqual(new Array(silentServersCount).fill({bodyKeys: ['nonce', 'token'], queryKeys: []}));
     }
 
     static async fetchReportTimeout(gameConfig)
