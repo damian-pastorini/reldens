@@ -14,7 +14,8 @@
  * and the move is accepted after the cached status expired; and a guest of server-1 crossing into the second house (a
  * guest room) is accepted by server-2 with its generated password, with no modal and no failed login counted there
  * (a teleport and a death teleport join the next room through the same client reconnection with the same guest data).
- * A team arrival server-2 refuses tells the mover it left, ends its team of two on server-1, and server-1 sends server-2
+ * Two status requests of server-2 refreshed one after the other (the cached status expired) are both answered, each
+ * one with its own nonce and one-use token. A team arrival server-2 refuses tells the mover it left, ends its team of two on server-1, and server-1 sends server-2
  * the refused arrival and then the leave of the mover, never an update (ISSUE #522, ISSUE #569).
  *
  */
@@ -158,6 +159,24 @@ class TestCrossServerAvailability
         );
     }
 
+    static async runRefreshedStatusesTest(context)
+    {
+        let {gameConfig} = context;
+        let secondServerConfig = await CrossServerHouseAssignment.assignHouseToSecondServer(context);
+        let refreshedStatuses = [];
+        for(let refreshIndex = 0; 2 > refreshIndex; refreshIndex++){
+            let refreshed = await SecurityApi.request(gameConfig, 'POST', TestCrossServerAvailability.REMOTE_STATUS_PATH, {
+                expire: true,
+                serverUrl: secondServerConfig.serverBaseUrl
+            });
+            refreshedStatuses.push([refreshed.status.isReachable, refreshed.status.error]);
+        }
+        expect(
+            refreshedStatuses,
+            'Two refreshed status requests of server-2 are both answered, each one with its own one-use token'
+        ).toEqual([[true, ''], [true, '']]);
+    }
+
     static async runRefusedTeamArrivalTest(context)
     {
         let {page, gameConfig, e2eGroup} = context;
@@ -296,6 +315,9 @@ class TestCrossServerAvailability
             });
             test('a move rejected by an unreachable server-2 keeps the player that stays on server-1 in its team', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerAvailability.runRejectedMoveKeepsTeamTest({page, secondPage, gameConfig, e2eGroup, longRun});
+            });
+            test('two refreshed status requests of server-2 are both answered with their own one-use tokens', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerAvailability.runRefreshedStatusesTest({page, secondPage, gameConfig, e2eGroup, longRun});
             });
             test('a mover whose team arrival server-2 refuses is told it left the team', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerAvailability.runRefusedTeamArrivalTest({page, secondPage, gameConfig, e2eGroup, longRun});
