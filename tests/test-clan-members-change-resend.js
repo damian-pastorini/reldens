@@ -133,7 +133,7 @@ class TestClanMembersChangeResend extends BaseTest
 
     async testALocalJoinDuringTheMembersLoadLoadsThemAgain()
     {
-        await this.test('a received members change whose load started before a local join loads the members again and keeps the joined member online', async () => {
+        await this.test('a received members change whose load started before a local join loads the members again, keeps the joined member online and never ends its membership', async () => {
             let receiver = this.createReceiver([{playerId: '2', playerName: 'Member', atk: 90}]);
             let receivingChange = receiver.receiveChange();
             await timersPromises.setImmediate();
@@ -147,9 +147,10 @@ class TestClanMembersChangeResend extends BaseTest
                     receiver.loads.length,
                     Object.keys(receiver.clan.members),
                     Object.keys(receiver.clan.players),
-                    joinerMessages.indexOf(TeamsConst.ACTIONS.CLAN_REMOVED)
+                    joinerMessages.indexOf(TeamsConst.ACTIONS.CLAN_REMOVED),
+                    Object.keys(receiver.teamsPlugin.clanCrossServerStateSync.removedMembershipIds)
                 ],
-                [true, 2, ['1', '2', '3'], ['2', '3'], -1]
+                [true, 2, ['1', '2', '3'], ['2', '3'], -1, []]
             );
         });
     }
@@ -168,8 +169,14 @@ class TestClanMembersChangeResend extends BaseTest
             await timersPromises.setImmediate();
             receiver.loads[1].resolve([this.clanServers.storedMembers[0]]);
             this.assert.deepStrictEqual(
-                [await receivingChange, removeResult, receiver.loads.length, Object.keys(receiver.clan.members)],
-                [true, true, 2, ['1']]
+                [
+                    await receivingChange,
+                    removeResult,
+                    receiver.loads.length,
+                    Object.keys(receiver.clan.members),
+                    Object.keys(receiver.teamsPlugin.clanCrossServerStateSync.removedMembershipIds)
+                ],
+                [true, true, 2, ['1'], ['502']]
             );
         });
     }
@@ -212,9 +219,10 @@ class TestClanMembersChangeResend extends BaseTest
                     await receivingChange,
                     receiver.loads.length,
                     Object.keys(receiver.clan.members),
-                    Object.keys(receiver.clan.players)
+                    Object.keys(receiver.clan.players),
+                    Object.keys(receiver.teamsPlugin.clanCrossServerStateSync.removedMembershipIds)
                 ],
-                [true, 1, ['1', '2'], ['2']]
+                [true, 1, ['1', '2'], ['2'], []]
             );
         });
     }
