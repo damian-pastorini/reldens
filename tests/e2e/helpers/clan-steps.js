@@ -4,9 +4,12 @@
  *
  * The steps of the clans specs: the clan rows of the group players preserved (the memberships of every player first and
  * then the clans they own, so the group restore deletes every membership a case creates before the clans they point
- * to), a clan created, an invite, an answer, a member joined by an invite and its accept, a leave
+ * to), a clan created, an invite, an answer, a member joined by an invite and its accept (or joined again with a new
+ * clan_members row), a leave
  * and a remove sent with the clan messages a client sends, the create answer a client received, the stored clans and
- * memberships, and the loaded clans of the server (TeamsProbe); and the group players entered with a clan level
+ * memberships, and the loaded clans of the server (TeamsProbe); an older clan update listing a member with the given
+ * membership (sent by a TeamsProbe fake server with the given sender address) never listing that member again on the
+ * server nor in the clan panel of the given viewer; and the group players entered with a clan level
  * modifier of the stat atk seeded, the clan created by the first player and the given members joined (each player with
  * its stored atk and its chat recorded again), the live atk of a player with or without that modifier, and a player
  * out of its clan (the create form, the modifier reverted and its only clan chat line).
@@ -154,6 +157,15 @@ class ClanSteps
         await ClanSteps.expectMembers(gameConfig, clanId, expectedIds, 'The member joined');
     }
 
+    static async joinAgain(gameConfig, ownerPlayer, memberPlayer, clanId, oldMembershipId)
+    {
+        await ClanSteps.join(gameConfig, ownerPlayer, memberPlayer, clanId, [ownerPlayer.playerId, memberPlayer.playerId]);
+        expect(
+            [...await ClanSteps.fetchStoredMemberships(gameConfig, memberPlayer.playerId)].shift().id,
+            'The member joins the clan again with a new clan_members row'
+        ).not.toBe(oldMembershipId);
+    }
+
     static async leave(player, clanId, removeId = false)
     {
         let message = {act: false === removeId ? TeamsConst.ACTIONS.CLAN_LEAVE : TeamsConst.ACTIONS.CLAN_REMOVE, id: clanId};
@@ -191,6 +203,18 @@ class ClanSteps
             message,
             timeout: TimeConstants.SERVER_RESPONSE
         }).toEqual(players.map(player => player.playerId).sort((idA, idB) => idA - idB));
+    }
+
+    static async expectStaleUpdateKeepsOut(serverConfig, stale, viewer, message)
+    {
+        let {clanId, senderUrl, member, membershipId} = stale;
+        await TeamSteps.sendStaleUpdate(serverConfig, clanId, senderUrl, member, membershipId, stale.fakeKey);
+        await viewer.page.waitForTimeout(TeamSteps.SETTLE_MS);
+        expect(
+            (await TeamSteps.fetchFakeServersState(serverConfig, clanId, 'clans')).team.remotePlayersIds,
+            message
+        ).not.toContain(member.playerId);
+        await expect(viewer.page.locator('.clan-player-'+member.playerId), message+': not listed').toHaveCount(0);
     }
 
     static async fetchStoredClans(gameConfig, filters)
