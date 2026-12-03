@@ -14,7 +14,9 @@
  * client received; and the live teams and pending invites of the server (TeamsProbe); the TeamsProbe fake servers B and
  * C set up with one remote member each in a team or a clan, the answer mode of one of them, its member renamed, the
  * release of its held update answers (all, the oldest or the newest one, as answers or failures), its own signed
- * update, leave or clan members change sent to this server, a team player moved to it, the wait for its held answers count, the wait for the name
+ * update, leave or clan members change sent to this server, an older update of another server listing one member with
+ * the given membership (the stale update a server sent before that membership ended), a team player moved to it, the
+ * wait for its held answers count, the wait for the name
  * of the member of C and their state (the requests they got, the unanswered servers, remote members, their names and
  * the outdated update ids of the group); two updates held by C with its member renamed between them, the late
  * answer of the first one checked against the newer data of the second one; and a town player life lowered so its
@@ -187,6 +189,7 @@ class TeamSteps
     {
         let failure = await SecurityApi.request(serverConfig, 'POST', '/api/e2e/teams/sync-method-failure', {
             group,
+            targetKeys: ['arrivals'],
             methodKey: 'receiveArrival',
             failuresCount: 1
         });
@@ -219,6 +222,35 @@ class TeamSteps
             isUnknownSender
         });
         expect(sent.sent, 'The fake server '+key+' sends its '+action+' to this server: '+sent.error).toBe(true);
+        return sent.answer;
+    }
+
+    static async sendStaleUpdate(gameConfig, groupId, senderUrl, player, membershipId, fakeServerKey = 'b')
+    {
+        let staleEntry = {serverUrl: senderUrl, membershipId, data: {player_id: player.playerId, name: player.playerName}};
+        let sent = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/send', {
+            key: fakeServerKey,
+            action: TeamsConst.SYNC.UPDATE,
+            groupId: String(groupId),
+            rawPayload: {serverUrl: senderUrl, players: {[player.playerId]: staleEntry}}
+        });
+        expect(sent.sent, 'The older update listing the ended membership arrives: '+sent.error).toBe(true);
+    }
+
+    static async sendFakeArrival(gameConfig, owner, arriving, entries)
+    {
+        let players = {};
+        for(let player of [owner, arriving]){
+            players[player.playerId] = Object.assign({data: {player_id: player.playerId, name: player.playerName}}, entries[player.playerId]);
+        }
+        let sent = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/teams/fake-servers/send', {
+            key: 'c',
+            action: TeamsConst.SYNC.ARRIVE,
+            groupId: String(owner.playerId),
+            rawPayload: {arrivingPlayerId: String(arriving.playerId), players}
+        });
+        expect(sent.sent, 'The fake server c sends the arrival of '+arriving.playerName+': '+sent.error).toBe(true);
+        return sent.answer;
     }
 
     static async moveToServer(gameConfig, target, teamId, player)
@@ -271,12 +303,12 @@ class TeamSteps
         expect(renamed.name, 'The member of the fake server '+key+' is renamed: '+renamed.error).toBe(name);
     }
 
-    static async fetchFakeServersState(gameConfig, groupId)
+    static async fetchFakeServersState(gameConfig, groupId, kind = '')
     {
         return await SecurityApi.request(
             gameConfig,
             'GET',
-            '/api/e2e/teams/fake-servers/state?teamId='+encodeURIComponent(String(groupId))
+            '/api/e2e/teams/fake-servers/state?teamId='+encodeURIComponent(String(groupId))+'&kind='+encodeURIComponent(kind)
         );
     }
 

@@ -82,7 +82,7 @@ class TestTeamSceneChange extends BaseTest
             let sentMessages = [];
             let teamsPlugin = {teams: {}, teamChangingRoomPlayers: {2: {teamId: 1, leavingPlayerSessionId: 's2'}}};
             let member = {player_id: 2, playerName: 'player2', currentTeam: 1, state: {room_id: 114}};
-            let client = {send: (type, message) => sentMessages.push(message)};
+            let client = {ref: {readyState: 1}, send: (type, message) => sentMessages.push(message)};
             this.assert.strictEqual(await CreatePlayerTeamHandler.joinExistentTeam(client, member, teamsPlugin), false);
             this.assert.strictEqual(member.currentTeam, false);
             this.assert.deepStrictEqual(teamsPlugin.teamChangingRoomPlayers, {});
@@ -231,7 +231,7 @@ class TestTeamSceneChange extends BaseTest
                 [true, ['1', '4'], ['3'], true],
                 [true, ['1', '4'], ['3'], true],
                 [true, ['1', '4'], ['2', '3'], true],
-                [true, [], ['2', '3'], false]
+                [true, [], [], false]
             ]);
         });
     }

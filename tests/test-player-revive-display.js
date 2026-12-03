@@ -198,7 +198,7 @@ class TestPlayerReviveDisplay extends BaseTest
             let broadcasts = [];
             let addedBodies = [];
             let activatedStates = [];
-            let body = {id: 'player-body'};
+            let body = {id: 'player-body', position: [70, 80]};
             let otherBody = {id: 'bullet-body'};
             let targetSchema = {sessionId: 'revived', state: {x: 70, y: 80}, stats: {hp: 0}, statsBase: {hp: 100}};
             let room = {

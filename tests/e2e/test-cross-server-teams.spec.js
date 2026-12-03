@@ -11,7 +11,8 @@
  * for the group, so every change falls in one interval), and a server-2 that does not answer an update (its signed
  * tokens secret changed) gets its members dropped from the server-1 team until the next answered update adds them
  * again (ISSUE #484); with three players, the owner on server-1 removing the member that moved to server-2, and that
- * member leaving on server-2, drop it from the team on both servers (the received leaves by their login count are in
+ * member leaving on server-2, drop it from the team on both servers, and server-2, left without local players, drops
+ * its team copy (ISSUE #556 for the received removal, ISSUE #558 for the leave on server-2) (the received leaves by their login count are in
  * test-cross-server-team-received-leaves.spec.js); a two players team whose member on
  * server-2 server-1 dropped after an unanswered update is removed from server-1 once that member leaves on server-2 (the
  * disband, ISSUE #517); and a team invite
@@ -269,7 +270,11 @@ class TestCrossServerTeams
             isRemovedByOwner ? {act: TeamsConst.ACTIONS.TEAM_REMOVE, remove: mover.playerId} : {act: TeamsConst.ACTIONS.TEAM_LEAVE}
         );
         await TestCrossServerTeams.expectTeamOn(context.gameConfig, owner, [third], 'Server-1 keeps the team without the mover');
-        await TestCrossServerTeams.expectTeamOn(context.secondServerConfig, owner, [third], 'Server-2 removes the mover too');
+        await TeamSteps.expectTeams(
+            context.secondServerConfig,
+            [],
+            'Server-2 removes the mover, its only local member, and drops its team copy left without local players (ISSUE #556, ISSUE #558)'
+        );
     }
 
     static run()

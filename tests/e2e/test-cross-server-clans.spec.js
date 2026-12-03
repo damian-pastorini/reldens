@@ -258,6 +258,7 @@ class TestCrossServerClans
             {message: 'The members change C sends drops the remote players that are not stored clan members', timeout: TimeConstants.SERVER_RESPONSE}
         ).toEqual([]);
         await TeamSteps.releaseFakeServer(gameConfig, 'c');
+        await TeamSteps.setFakeServerMode(gameConfig, 'c', 'answer');
         await owner.page.waitForTimeout(TeamSteps.SETTLE_MS);
         expect(
             (await TeamSteps.fetchFakeServersState(gameConfig, clanId)).team.remotePlayersIds,

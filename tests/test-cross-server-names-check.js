@@ -63,12 +63,21 @@ class TestCrossServerNamesCheck extends BaseTest
     {
         return async (requestUrl, requestOptions) => {
             sentRequests.push(requestUrl);
-            let serverUrl = Object.keys(serversByUrl).find(url => requestUrl.startsWith(url));
             return {
                 ok: true,
-                json: async () => await serversByUrl[serverUrl].receiveRequest({body: sc.parseJson(requestOptions.body)})
+                json: async () => await serversByUrl[Object.keys(serversByUrl).find(url => requestUrl.startsWith(url))]
+                    .receiveRequest({body: sc.parseJson(requestOptions.body)})
             };
         };
+    }
+
+    mapHeldKeys(server)
+    {
+        let heldKeys = [];
+        for(let heldValue of server.heldValues){
+            heldKeys.push(heldValue.value);
+        }
+        return heldKeys;
     }
 
     async withServersPair(serversPair, testCallback)
@@ -90,7 +99,7 @@ class TestCrossServerNamesCheck extends BaseTest
                 this.assert.strictEqual(await singleServer.release(['Hero'], holdId), false);
             });
             this.assert.deepStrictEqual(sentRequests, []);
-            this.assert.deepStrictEqual(singleServer.heldValues, {});
+            this.assert.deepStrictEqual(singleServer.heldValues, []);
         });
     }
 
@@ -102,15 +111,15 @@ class TestCrossServerNamesCheck extends BaseTest
             await this.withServersPair(serversPair, async (sentRequests) => {
                 let holdId = await serversPair.serverA.holdEverywhere(['Hero']);
                 this.assert.strictEqual(String(holdId).length, this.holdIdLength);
-                heldKeys.push(Object.keys(serversPair.serverA.heldValues), Object.keys(serversPair.serverB.heldValues));
+                heldKeys.push(this.mapHeldKeys(serversPair.serverA), this.mapHeldKeys(serversPair.serverB));
                 await serversPair.serverA.release(['Hero'], this.holdId);
-                heldKeys.push(Object.keys(serversPair.serverA.heldValues), Object.keys(serversPair.serverB.heldValues));
+                heldKeys.push(this.mapHeldKeys(serversPair.serverA), this.mapHeldKeys(serversPair.serverB));
                 this.assert.strictEqual(await serversPair.serverA.release(['Hero'], holdId), true);
                 this.assert.deepStrictEqual(sentRequests, new Array(3).fill(this.serverBUrl+this.playerRoute));
             });
             this.assert.deepStrictEqual(
                 [heldKeys, serversPair.serverA.heldValues, serversPair.serverB.heldValues],
-                [[['hero'], ['hero'], ['hero'], ['hero']], {}, {}]
+                [[['hero'], ['hero'], ['hero'], ['hero']], [], []]
             );
         });
     }
@@ -122,8 +131,8 @@ class TestCrossServerNamesCheck extends BaseTest
             await this.withServersPair(serversPair, async () => {
                 this.assert.strictEqual(await serversPair.serverA.holdEverywhere(['Hero']), false);
             });
-            this.assert.deepStrictEqual(serversPair.serverA.heldValues, {});
-            this.assert.deepStrictEqual(serversPair.serverB.heldValues, {});
+            this.assert.deepStrictEqual(serversPair.serverA.heldValues, []);
+            this.assert.deepStrictEqual(serversPair.serverB.heldValues, []);
         });
     }
 
@@ -136,7 +145,7 @@ class TestCrossServerNamesCheck extends BaseTest
                 let holdId = await serversPair.serverA.holdEverywhere(['Hero']);
                 results.push(String(holdId).length);
                 results.push(await serversPair.serverB.holdEverywhere(['hero']));
-                results.push(Object.keys(serversPair.serverA.heldValues).length);
+                results.push(serversPair.serverA.heldValues.length);
                 await serversPair.serverA.release(['Hero'], holdId);
                 results.push(String(await serversPair.serverB.holdEverywhere(['hero'])).length);
             });
@@ -166,7 +175,7 @@ class TestCrossServerNamesCheck extends BaseTest
                 await serversPair.serverA.holdEverywhere(['Hero']);
             });
             serversPair.serverB.removeExpiredHolds(Date.now()+GameConst.NAMES_CHECK.REMOTE_HOLD_MS);
-            this.assert.deepStrictEqual(serversPair.serverB.heldValues, {});
+            this.assert.deepStrictEqual(serversPair.serverB.heldValues, []);
             this.assert.strictEqual(serversPair.serverB.hold(['Hero'], 1000, this.holdId), true);
         });
     }
@@ -182,7 +191,7 @@ class TestCrossServerNamesCheck extends BaseTest
                 let carolHoldId = await serverA.holdEverywhere(['carol', 'carol@test.com']);
                 this.assert.strictEqual(String(carolHoldId).length, this.holdIdLength);
             });
-            this.assert.deepStrictEqual(Object.keys(serversPair.serverB.heldValues), ['carol', 'carol@test.com']);
+            this.assert.deepStrictEqual(this.mapHeldKeys(serversPair.serverB), ['carol', 'carol@test.com']);
         });
     }
 
@@ -209,7 +218,7 @@ class TestCrossServerNamesCheck extends BaseTest
             }
             this.assert.deepStrictEqual(
                 [results, serverB.heldValues],
-                [new Array(invalidBodies.length).fill(this.rejected), {}]
+                [new Array(invalidBodies.length).fill(this.rejected), []]
             );
         });
     }
@@ -238,7 +247,7 @@ class TestCrossServerNamesCheck extends BaseTest
             results.push(await userRouteServer.receiveAction(checkAction, this.holdId, {values: ['bob']}));
             this.assert.deepStrictEqual(
                 [results, serverB.heldValues, userRouteServer.heldValues],
-                [new Array(invalidMessages.length + 1).fill(this.rejected), {}, {}]
+                [new Array(invalidMessages.length + 1).fill(this.rejected), [], []]
             );
         });
     }
@@ -260,7 +269,7 @@ class TestCrossServerNamesCheck extends BaseTest
                 await GlobalFetchStub.withFetch(failedResponse, async () => {
                     this.assert.strictEqual(await serverA.holdEverywhere(['Hero']), false);
                 });
-                this.assert.deepStrictEqual(serverA.heldValues, {});
+                this.assert.deepStrictEqual(serverA.heldValues, []);
             }
         });
     }
@@ -283,8 +292,8 @@ class TestCrossServerNamesCheck extends BaseTest
                 await serverB.receiveRequest({body})
             ];
             this.assert.deepStrictEqual(
-                [results, Object.keys(serverB.heldValues), serverC.heldValues],
-                [[this.rejected, {isSuccess: true}, this.rejected], ['hero'], {}]
+                [results, this.mapHeldKeys(serverB), serverC.heldValues],
+                [[this.rejected, {isSuccess: true}, this.rejected], ['hero'], []]
             );
         });
     }
@@ -303,7 +312,7 @@ class TestCrossServerNamesCheck extends BaseTest
             });
             this.assert.deepStrictEqual(
                 [holdResult, serverA.heldValues, serverB.heldValues, serverC.heldValues, sentRequests.length],
-                [false, {}, {}, {}, 4]
+                [false, [], [], [], 4]
             );
         });
     }
@@ -317,7 +326,7 @@ class TestCrossServerNamesCheck extends BaseTest
                 this.assert.strictEqual(await serverA.holdEverywhere(['Hero']), false);
             });
             this.assert.deepStrictEqual(sentRequests, []);
-            this.assert.deepStrictEqual(serverA.heldValues, {});
+            this.assert.deepStrictEqual(serverA.heldValues, []);
         });
     }
 

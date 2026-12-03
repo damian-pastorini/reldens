@@ -30,8 +30,8 @@ class ClanServersBuilder
         this.sharedProperties = {atk: {label: 'ATK', path: 'stats/atk', pathMax: 'statsBase/atk'}};
         /** @type {Array<Object>} */
         this.storedMembers = [
-            {player_id: 1, related_players: {name: 'ImRoot'}},
-            {player_id: 2, related_players: {name: 'Member'}}
+            {id: 501, player_id: 1, related_players: {name: 'ImRoot'}},
+            {id: 502, player_id: 2, related_players: {name: 'Member'}}
         ];
         /** @type {Object<string, string>} */
         this.roomsServers = {'reldens-town': this.firstServerUrl, 'reldens-house-2': this.secondServerUrl};
@@ -83,7 +83,11 @@ class ClanServersBuilder
             let playerSchema = ClanFixturesBuilder.createOwnerSchema(playerData.playerId, playerData.playerName);
             playerSchema.stats.atk = playerData.atk;
             playerData.messages = [];
-            clan.join(playerSchema, {ref: {readyState: 1}, send: (type, message) => playerData.messages.push(message)}, {});
+            clan.join(
+                playerSchema,
+                {ref: {readyState: 1}, send: (type, message) => playerData.messages.push(message)},
+                clan.members[playerData.playerId]
+            );
             players[playerData.playerId] = {playerSchema, messages: playerData.messages};
         }
         teamsPlugin.clans[10] = clan;

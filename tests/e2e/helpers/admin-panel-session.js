@@ -3,7 +3,8 @@
  * Reldens - Admin Panel Session
  *
  * The administration panel steps shared by the admin specs: the panel path, the login form, the login through the
- * browser, the session and token cookies and the success notification of a saved or deleted row.
+ * browser, the session and token cookies, the success notification of a saved or deleted row and the delete of the
+ * viewed row confirmed after its expected dialog warning.
  *
  */
 
@@ -15,6 +16,8 @@ const { GameConst } = require('../../../lib/game/constants');
 
 class AdminPanelSession
 {
+
+    static VISIBLE_DIALOG_MESSAGE = '.confirm-dialog:visible .dialog-message';
 
     static adminPath(gameConfig)
     {
@@ -56,14 +59,14 @@ class AdminPanelSession
         let rootUser = [
             ...await E2eSeedAndRestoreApi.loadRows(gameConfig, 'users', {username: gameConfig.e2eUsername})
         ].shift();
-        let uniqueKey = 'e2eadmin'+Date.now();
-        return await E2eSeedAndRestoreApi.createRow(gameConfig, e2eGroup, 'users', {
-            email: uniqueKey+'@yourgame.com',
-            username: uniqueKey,
+        let userRow = {
+            username: 'e2eadmin'+Date.now(),
             password: rootUser.password,
             role_id: roleId || rootUser.role_id,
             status: rootUser.status
-        });
+        };
+        userRow.email = userRow.username+'@yourgame.com';
+        return await E2eSeedAndRestoreApi.createRow(gameConfig, e2eGroup, 'users', userRow);
     }
 
     static async fetchSessionId(page)
@@ -121,6 +124,15 @@ class AdminPanelSession
         await expect(page.locator(Selectors.admin.notificationSuccess)).toBeVisible(
             { timeout: TimeConstants.forLongRun(TimeConstants.SERVER_RESPONSE, longRun) }
         );
+    }
+
+    static async confirmViewDelete(page, longRun, expectedWarning)
+    {
+        await page.click(Selectors.admin.deleteTopButton);
+        await expect(page.locator(AdminPanelSession.VISIBLE_DIALOG_MESSAGE)).toContainText(expectedWarning, {
+            timeout: TimeConstants.forLongRun(TimeConstants.UI_OPEN, longRun)
+        });
+        await page.locator(Selectors.admin.dialogConfirm+':visible').click({noWaitAfter: true});
     }
 
 }

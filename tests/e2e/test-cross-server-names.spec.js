@@ -6,7 +6,9 @@
  * routes rejecting a request without a valid token, and with a run where server-2 has its own database and every server
  * lists the others (crossServerNamesCheck in the run config, see the e2e testing guide) a username, an email and a player
  * name taken on server-1 are rejected on server-2, a guest on server-2 can not take a registered player name of
- * server-1, and the same username or player name sent to both servers at the same time is stored only once.
+ * server-1, and the same username or player name sent to both servers at the same time is stored only once (the server-1
+ * users or players create held, so the server-2 request always comes while server-1 holds the name), also the name
+ * "__proto__" the names holds must keep like any other name (ISSUE #546, PR #385 review comment 4744113050).
  *
  */
 
@@ -28,6 +30,8 @@ class TestCrossServerNames
 
     static SKIP_REASON = 'Needs a run with crossServerNamesCheck and server-2 on its own database (e2e testing guide)';
     static uniqueValuesCount = 0;
+    static PROTOTYPE_NAME = '__proto__';
+    static HELD_CREATE_MS = 2000;
 
     static isOwnDatabasesRun(gameConfig)
     {
@@ -140,25 +144,46 @@ class TestCrossServerNames
         expect(await TestCrossServerNames.countRowsOnBothServers(gameConfig, 'players', {name: playerName})).toBe(1);
     }
 
-    static async runSameUsernameAtTheSameTimeTest(page, gameConfig)
+    static async submitWhileFirstCreateHeld(gameConfig, e2eGroup, entityKey, submits)
     {
-        let username = TestCrossServerNames.createUniqueValue('e2eu');
+        let held = await SecurityApi.request(gameConfig, 'POST', '/api/e2e/live-objects/entity-method-override', {
+            group: e2eGroup,
+            entityKey,
+            methodKey: 'create',
+            delayMs: TestCrossServerNames.HELD_CREATE_MS
+        });
+        expect(held.methodKey, 'The server-1 '+entityKey+' create is held: '+held.error).toBe('create');
+        await submits[0]();
+        await expect.poll(
+            async () => (await SecurityApi.request(
+                gameConfig,
+                'GET',
+                '/api/e2e/live-objects/room-method-failures?callsKey=entity.'+entityKey+'&methodKey=create'
+            )).called,
+            {message: 'Server-1 holds the name while its '+entityKey+' create waits', timeout: TestCrossServerNames.HELD_CREATE_MS}
+        ).toBe(1);
+        await submits[1]();
+    }
+
+    static async runSameUsernameAtTheSameTimeTest(page, gameConfig, e2eGroup, username = TestCrossServerNames.createUniqueValue('e2eu'))
+    {
         let secondServerPage = await TestCrossServerNames.openSecondServerPage(page, gameConfig);
         let registrationPages = [page, secondServerPage];
         for(let registrationPage of registrationPages){
             await DirectFormSubmit.openPage(registrationPage);
         }
-        await Promise.all(registrationPages.map((registrationPage, pageIndex) => DirectFormSubmit.startGame(
-            registrationPage,
-            DirectFormSubmit.createRegistration(username, username+pageIndex+'@yourgame.com', DirectFormSubmit.VALID_PASSWORD),
-            true
-        )));
+        await TestCrossServerNames.submitWhileFirstCreateHeld(gameConfig, e2eGroup, 'users', registrationPages.map(
+            (registrationPage, pageIndex) => () => DirectFormSubmit.startGame(
+                registrationPage,
+                DirectFormSubmit.createRegistration(username, username+pageIndex+'@yourgame.com', DirectFormSubmit.VALID_PASSWORD),
+                true
+            )
+        ));
         await TestCrossServerNames.expectStoredOnce(page, gameConfig, 'users', {username});
     }
 
-    static async runSamePlayerNameAtTheSameTimeTest(page, gameConfig, longRun)
+    static async runSamePlayerNameAtTheSameTimeTest(page, gameConfig, e2eGroup, longRun, playerName = CharacterCreation.createPlayerName())
     {
-        let playerName = CharacterCreation.createPlayerName();
         let secondServerPage = await TestCrossServerNames.openSecondServerPage(page, gameConfig);
         let username = TestCrossServerNames.createUniqueValue('e2eu');
         await TestCrossServerNames.registerOnPage(secondServerPage, username, username+'@yourgame.com', longRun);
@@ -167,20 +192,31 @@ class TestCrossServerNames
         for(let creationPage of creationPages){
             await creationPage.locator(Selectors.characterSelect.newPlayerName).fill(playerName);
         }
-        await Promise.all(creationPages.map(
-            creationPage => creationPage.click(Selectors.characterSelect.createSubmit)
+        await TestCrossServerNames.submitWhileFirstCreateHeld(gameConfig, e2eGroup, 'players', creationPages.map(
+            (creationPage) => () => creationPage.click(Selectors.characterSelect.createSubmit)
         ));
         await TestCrossServerNames.expectStoredOnce(page, gameConfig, 'players', {name: playerName});
+    }
+
+    static async countRowsByServer(gameConfig, entityKey, filters)
+    {
+        return [
+            (await E2eSeedAndRestoreApi.loadRows(gameConfig, entityKey, filters)).length,
+            (await E2eSeedAndRestoreApi.loadRows(E2eServerInstances.forServer(gameConfig, 'server-2'), entityKey, filters)).length
+        ];
     }
 
     static async expectStoredOnce(page, gameConfig, entityKey, filters)
     {
         await expect.poll(
-            async () => await TestCrossServerNames.countRowsOnBothServers(gameConfig, entityKey, filters),
-            {timeout: 10000}
-        ).toBe(1);
+            async () => await TestCrossServerNames.countRowsByServer(gameConfig, entityKey, filters),
+            {message: 'Stored by server-1 that holds it first', timeout: 10000}
+        ).toEqual([1, 0]);
         await page.waitForTimeout(CharacterCreation.NOTHING_SENT_WAIT_MS);
-        expect(await TestCrossServerNames.countRowsOnBothServers(gameConfig, entityKey, filters), 'Stored once').toBe(1);
+        expect(
+            await TestCrossServerNames.countRowsByServer(gameConfig, entityKey, filters),
+            'Server-2 that sent the same value while server-1 held it stores nothing'
+        ).toEqual([1, 0]);
     }
 
     static run()
@@ -197,13 +233,27 @@ class TestCrossServerNames
                 test.skip(!TestCrossServerNames.isOwnDatabasesRun(gameConfig), TestCrossServerNames.SKIP_REASON);
                 await TestCrossServerNames.runTakenPlayerNameTest(page, gameConfig, longRun);
             });
-            test('same username registered on both servers at the same time is stored once', async ({ page, gameConfig }) => {
+            test('same username registered on both servers at the same time is stored once', async ({ page, gameConfig, e2eGroup }) => {
                 test.skip(!TestCrossServerNames.isOwnDatabasesRun(gameConfig), TestCrossServerNames.SKIP_REASON);
-                await TestCrossServerNames.runSameUsernameAtTheSameTimeTest(page, gameConfig);
+                await TestCrossServerNames.runSameUsernameAtTheSameTimeTest(page, gameConfig, e2eGroup);
             });
-            test('same player name created on both servers at the same time is stored once', async ({ page, gameConfig, longRun }) => {
+            test('same player name created on both servers at the same time is stored once', async ({ page, gameConfig, e2eGroup, longRun }) => {
                 test.skip(!TestCrossServerNames.isOwnDatabasesRun(gameConfig), TestCrossServerNames.SKIP_REASON);
-                await TestCrossServerNames.runSamePlayerNameAtTheSameTimeTest(page, gameConfig, longRun);
+                await TestCrossServerNames.runSamePlayerNameAtTheSameTimeTest(page, gameConfig, e2eGroup, longRun);
+            });
+            test('the username __proto__ registered on both servers at the same time is stored once', async ({ page, gameConfig, e2eGroup }) => {
+                test.skip(!TestCrossServerNames.isOwnDatabasesRun(gameConfig), TestCrossServerNames.SKIP_REASON);
+                await TestCrossServerNames.runSameUsernameAtTheSameTimeTest(page, gameConfig, e2eGroup, TestCrossServerNames.PROTOTYPE_NAME);
+            });
+            test('the player name __proto__ created on both servers at the same time is stored once', async ({ page, gameConfig, e2eGroup, longRun }) => {
+                test.skip(!TestCrossServerNames.isOwnDatabasesRun(gameConfig), TestCrossServerNames.SKIP_REASON);
+                await TestCrossServerNames.runSamePlayerNameAtTheSameTimeTest(
+                    page,
+                    gameConfig,
+                    e2eGroup,
+                    longRun,
+                    TestCrossServerNames.PROTOTYPE_NAME
+                );
             });
         });
     }

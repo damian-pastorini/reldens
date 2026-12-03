@@ -75,12 +75,12 @@ class TestTeamsCancelledLeaveSyncs extends BaseTest
                 [disbandResult, disbandRequests, Object.keys(disbandPlugin.teams), leaveResult, leaveRequests, Object.keys(leaveTeam.remotePlayers)],
                 [
                     false,
-                    [[this.serversUrls.b, TeamsConst.SYNC.LEAVE, 1, {playerId: '', loginCount: 5}]],
+                    [[this.serversUrls.b, TeamsConst.SYNC.LEAVE, 1, {playerId: '', loginCount: 5, membershipId: ''}]],
                     ['1'],
                     false,
                     [
-                        [this.serversUrls.b, TeamsConst.SYNC.LEAVE, 1, {playerId: '2', loginCount: 5}],
-                        [this.serversUrls.c, TeamsConst.SYNC.LEAVE, 1, {playerId: '2', loginCount: 5}]
+                        [this.serversUrls.b, TeamsConst.SYNC.LEAVE, 1, {playerId: '2', loginCount: 5, membershipId: ''}],
+                        [this.serversUrls.c, TeamsConst.SYNC.LEAVE, 1, {playerId: '2', loginCount: 5, membershipId: ''}]
                     ],
                     ['3']
                 ]

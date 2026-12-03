@@ -2,10 +2,12 @@
  *
  * Reldens - Test World Walkable Nodes Around
  *
- * Tests the walkable nodes around a body (the death drops positions) on a real path finder grid: the tile comes from the
- * body position on the path finder world, so a dead player body already removed from the world and a body that walked
- * after its last automatic move get the nodes around the tile they stand on; the blocked tiles are skipped and a missing
- * body or path finder gives no nodes.
+ * Tests the walkable nodes around a body (the death drops positions, taken from the end) on a real path finder grid:
+ * the tile comes from the body position on the path finder world, so a dead player body already removed from the world
+ * and a body that walked after its last automatic move get the nodes around the tile they stand on, in the grid order
+ * (the tile, up, right, down, left, then the diagonals up left, up right, down right, down left); the blocked tiles are
+ * skipped, a diagonal tile is returned only when both adjoining tiles are walkable (never across a wall corner), a body
+ * on the first map tile (0,0) gets the nodes inside the map, and a missing body or path finder gives no nodes.
  *
  */
 
@@ -15,21 +17,18 @@ const { WorldWalkableNodesAroundProvider } = require('../lib/world/server/world-
 class TestWorldWalkableNodesAround extends RandomMovementBaseTest
 {
 
+    openOffsets = [[0, 0], [0, -1], [1, 0], [0, 1], [-1, 0], [-1, -1], [1, -1], [1, 1], [-1, 1]];
+
     tileCenter(tile)
     {
         return tile * this.tileSize + this.tileSize / 2;
     }
 
-    nodesAround(column, row, blockedTiles)
+    nodesAround(column, row, offsets)
     {
-        let nodes = [{x: this.tileCenter(column), y: this.tileCenter(row)}];
-        for(let i = -1; i <= 1; i++){
-            for(let j = -1; j <= 1; j++){
-                if(blockedTiles.some(tile => tile[0] === column + i && tile[1] === row + j)){
-                    continue;
-                }
-                nodes.push({x: this.tileCenter(column + i), y: this.tileCenter(row + j)});
-            }
+        let nodes = [];
+        for(let offset of offsets){
+            nodes.push({x: this.tileCenter(column + offset[0]), y: this.tileCenter(row + offset[1])});
         }
         return nodes;
     }
@@ -42,7 +41,7 @@ class TestWorldWalkableNodesAround extends RandomMovementBaseTest
             body.world = null;
             this.assert.deepStrictEqual(
                 WorldWalkableNodesAroundProvider.generateWalkableNodesAround(body, pathFinder),
-                this.nodesAround(this.originalTile, this.originalTile, [])
+                this.nodesAround(this.originalTile, this.originalTile, this.openOffsets)
             );
         });
     }
@@ -56,7 +55,7 @@ class TestWorldWalkableNodesAround extends RandomMovementBaseTest
             body.position = [this.tileCenter(walkedTile), this.tileCenter(walkedTile)];
             this.assert.deepStrictEqual(
                 WorldWalkableNodesAroundProvider.generateWalkableNodesAround(body, body.world.pathFinder),
-                this.nodesAround(walkedTile, walkedTile, [])
+                this.nodesAround(walkedTile, walkedTile, this.openOffsets)
             );
             this.assert.deepStrictEqual([body.currentCol, body.currentRow], [this.originalTile, this.originalTile]);
         });
@@ -66,11 +65,37 @@ class TestWorldWalkableNodesAround extends RandomMovementBaseTest
     {
         await this.test('a body with no given path finder uses its world path finder and skips the blocked tiles', async () => {
             let body = this.bodyBuilder.build();
-            let blockedTile = [this.originalTile + 1, this.originalTile + 1];
-            body.world.pathFinder.grid.setWalkableAt(blockedTile[0], blockedTile[1], false);
+            let tile = this.originalTile;
+            body.world.pathFinder.grid.setWalkableAt(tile + 1, tile + 1, false);
             this.assert.deepStrictEqual(
                 WorldWalkableNodesAroundProvider.generateWalkableNodesAround(body),
-                this.nodesAround(this.originalTile, this.originalTile, [blockedTile])
+                this.nodesAround(tile, tile, [[0, 0], [0, -1], [1, 0], [0, 1], [-1, 0], [-1, -1], [1, -1], [-1, 1]])
+            );
+        });
+    }
+
+    async testADiagonalTileNeedsBothAdjoiningTilesWalkable()
+    {
+        await this.test('a diagonal tile with both adjoining tiles closed or one of them closed is never returned, a diagonal tile with both adjoining tiles walkable is returned', async () => {
+            let body = this.bodyBuilder.build();
+            let tile = this.originalTile;
+            body.world.pathFinder.grid.setWalkableAt(tile, tile - 1, false);
+            body.world.pathFinder.grid.setWalkableAt(tile + 1, tile, false);
+            this.assert.deepStrictEqual(
+                WorldWalkableNodesAroundProvider.generateWalkableNodesAround(body),
+                this.nodesAround(tile, tile, [[0, 0], [0, 1], [-1, 0], [-1, 1]])
+            );
+        });
+    }
+
+    async testFirstMapTileGetsItsNodesInsideTheMap()
+    {
+        await this.test('a body on the first map tile (0,0) gets its walkable nodes inside the map, the tiles outside are skipped', async () => {
+            let body = this.bodyBuilder.build();
+            body.position = [this.tileCenter(0), this.tileCenter(0)];
+            this.assert.deepStrictEqual(
+                WorldWalkableNodesAroundProvider.generateWalkableNodesAround(body, body.world.pathFinder),
+                this.nodesAround(0, 0, [[0, 0], [1, 0], [0, 1], [1, 1]])
             );
         });
     }

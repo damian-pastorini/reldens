@@ -15,7 +15,17 @@
  * position, since a body out of the world has no map to give its tiles) walks with a pointer move
  * onto the dead player tile, standing still there without colliding (the dead body is out of the world) and, once the
  * player revived in place, the same pointer move collides with it on its way (the dead body can stand off its tile
- * center, so the walk waits for the contact or the walker standing still on the tile, never only its tile entry).
+ * center, so the walk waits for the contact or the walker standing still on the tile, never only its tile entry; the
+ * contact is sampled and can end between two samples while the blocked walker rests against the body, so a walker that
+ * stops farther from the revived player real position than the same walk ended through the dead body, with no
+ * collision, counts as blocked by it). A
+ * player revived in place while the other player stands on its death position (ISSUE #557) revives on the nearest free
+ * tile, one to WorldConst.ARRIVAL_FREE_TILE_RADIUS tiles away, and its REVIVED message carries that position; with the
+ * four straight tiles around its death tile closed too (their path finder grid nodes made not walkable, a dead end), a
+ * diagonal tile counts only when both tiles next to it are walkable, so no diagonal is reached across a corner, no
+ * tile is free within that radius and the player revives on its death position (the warning logged, the physics then
+ * pushes: the REVIVED message is sent after the stats save, so it can carry the pushed position, never a neighbour tile
+ * center and always within a tile of the death position).
  *
  */
 
@@ -28,10 +38,12 @@ const { TeamSteps } = require('./helpers/team-steps');
 const { RoomObjectsApi } = require('./helpers/room-objects-api');
 const { RoomMovementApi } = require('./helpers/room-movement-api');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
+const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { GameConst } = require('../../lib/game/constants');
 const { Login } = require('./helpers/login');
 const { TimeConstants } = require('./helpers/time-constants');
 const { ActionsConst } = require('../../lib/actions/constants');
+const { WorldConst } = require('../../lib/world/constants');
 const { sc } = require('@reldens/utils');
 let test = BaseE2eTest.test;
 let expect = BaseE2eTest.expect;
@@ -47,6 +59,8 @@ class TestDeathRevivedBody
     static WALL_KEYS = {'1,0': 'ArrowRight', '-1,0': 'ArrowLeft', '0,1': 'ArrowDown', '0,-1': 'ArrowUp'};
     static QUIET_MS = 1500;
     static WALL_CONTACT = 'wall';
+    static NEIGHBOUR_OFFSETS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    static DIAGONAL_OFFSETS = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
 
     static async runRevivedBodyTest(context)
     {
@@ -154,7 +168,7 @@ class TestDeathRevivedBody
         return walk.last;
     }
 
-    static async runOtherPlayerBodyTest(context)
+    static async killNextToWalker(context)
     {
         await DeathReviveSteps.prepareDeath(context, TestDeathRevivedBody.TELEPORT_OFF);
         let combat = await CombatSkillCasting.prepareEnemyTarget(context.page, context.gameConfig, context.longRun);
@@ -174,12 +188,72 @@ class TestDeathRevivedBody
             combat.playerName,
             TimeConstants.SERVER_RESPONSE
         );
+        await RoomMessagesRecorder.start(context.page);
         await TestCombatDeath.killPlayerWithEnemyAttack(context.page, context.gameConfig, combat.enemyKey, TimeConstants.ENEMY_KILL);
         let died = await TestCombatDeath.waitForServerDeath(context.gameConfig, Login.FOREST_ROOM_NAME, combat.playerName);
         await RoomObjectsApi.disableEnemies(context.gameConfig, Login.FOREST_ROOM_NAME, true);
-        let deadContact = 'player:'+(await context.page.evaluate(() => window.reldens.activeRoomEvents.room.sessionId));
         let dead = await RoomMovementApi.fetchPlayer(context.gameConfig, Login.FOREST_ROOM_NAME, combat.playerName);
         expect([dead.x, dead.y], 'The dead body stays where the player died').toEqual([died.x, died.y]);
+        return {walker, placed, died, dead};
+    }
+
+    static async runOccupiedReviveTileTest(context)
+    {
+        let {walker, dead} = await TestDeathRevivedBody.killNextToWalker(context);
+        await RoomMovementApi.placePlayer(context.gameConfig, Login.FOREST_ROOM_NAME, walker.playerName, {x: dead.x, y: dead.y});
+        let revived = await DeathReviveSteps.expectAliveInForest(context);
+        let tilesAway = Math.max(
+            Math.round(Math.abs(dead.x - revived.x) / Navigation.TILE_SIZE),
+            Math.round(Math.abs(dead.y - revived.y) / Navigation.TILE_SIZE)
+        );
+        expect(
+            0 < tilesAway && WorldConst.ARRIVAL_FREE_TILE_RADIUS >= tilesAway,
+            'A player revived in place while another player stands on its death tile revives on a free tile, '+tilesAway+' tiles away'
+        ).toBe(true);
+        let revivedMessage = [...await RoomMessagesRecorder.fetchMessages(context.page, GameConst.REVIVED)].pop();
+        expect([revivedMessage?.x, revivedMessage?.y], 'The revived message carries the free tile position').toEqual([revived.x, revived.y]);
+    }
+
+    static async runClosedReviveSpotTest(context)
+    {
+        let {walker, dead} = await TestDeathRevivedBody.killNextToWalker(context);
+        await RoomMovementApi.placePlayer(context.gameConfig, Login.FOREST_ROOM_NAME, walker.playerName, {x: dead.x, y: dead.y});
+        let deadTile = [Math.floor(dead.x / Navigation.TILE_SIZE), Math.floor(dead.y / Navigation.TILE_SIZE)];
+        for(let neighbourOffset of TestDeathRevivedBody.NEIGHBOUR_OFFSETS){
+            let column = deadTile[0] + neighbourOffset[0];
+            let row = deadTile[1] + neighbourOffset[1];
+            let closed = await GameplayE2eStateApi.changeRoomProperty(
+                context.gameConfig,
+                context.e2eGroup,
+                Login.FOREST_ROOM_NAME,
+                'roomWorld/pathFinder/grid/nodes/'+row+'/'+column+'/walkable',
+                false
+            );
+            expect(closed.value, 'The tile '+column+','+row+' next to the death tile is closed: '+closed.error).toBe(false);
+        }
+        await DeathReviveSteps.expectAliveInForest(context);
+        let revivedMessage = [...await RoomMessagesRecorder.fetchMessages(context.page, GameConst.REVIVED)].pop();
+        let revivedPosition = [Math.round(revivedMessage?.x), Math.round(revivedMessage?.y)];
+        let neighbourCenters = [...TestDeathRevivedBody.NEIGHBOUR_OFFSETS, ...TestDeathRevivedBody.DIAGONAL_OFFSETS].map(offset => [
+            (deadTile[0] + offset[0]) * Navigation.TILE_SIZE + Navigation.TILE_SIZE / 2,
+            (deadTile[1] + offset[1]) * Navigation.TILE_SIZE + Navigation.TILE_SIZE / 2
+        ].join(','));
+        expect(
+            [
+                neighbourCenters.includes(revivedPosition.join(',')),
+                Math.hypot(revivedPosition[0] - dead.x, revivedPosition[1] - dead.y) < Navigation.TILE_SIZE
+            ],
+            'A player revived in place whose death tile is taken and every tile around it closed keeps its death position'
+                +' (no free tile within WorldConst.ARRIVAL_FREE_TILE_RADIUS): no neighbour tile center, and the REVIVED'
+                +' message, read after the stats save, carries that position or the physics push from the other player'
+                +' (dead at '+sc.toJsonString([dead.x, dead.y])+', revived at '+sc.toJsonString(revivedPosition)+')'
+        ).toEqual([false, true]);
+    }
+
+    static async runOtherPlayerBodyTest(context)
+    {
+        let {walker, placed, died, dead} = await TestDeathRevivedBody.killNextToWalker(context);
+        let deadContact = 'player:'+(await context.page.evaluate(() => window.reldens.activeRoomEvents.room.sessionId));
         let deadTile = [Math.floor(dead.x / Navigation.TILE_SIZE), Math.floor(dead.y / Navigation.TILE_SIZE)];
         expect((await DeathReviveSteps.fetchPlayer(context, Login.FOREST_ROOM_NAME)).bodyInWorld, 'The dead body is removed')
             .toBe(false);
@@ -191,9 +265,12 @@ class TestDeathRevivedBody
         let revived = await DeathReviveSteps.expectAliveInForest(context);
         expect(revived.bodyInWorld, 'The revived body is back').toBe(true);
         let intoRevived = await TestDeathRevivedBody.walkIntoTarget(context, walker, placed.position, deadTile, deadContact);
+        let freeWalkDistance = Math.hypot(throughDead.x - revived.x, throughDead.y - revived.y);
+        let isBlocked = freeWalkDistance + 1 < Math.hypot(intoRevived.x - revived.x, intoRevived.y - revived.y);
         expect(
-            intoRevived.contacts.includes(deadContact),
-            'The other player collides with the revived player on its way to the revived player tile (the death, revive,'
+            intoRevived.contacts.includes(deadContact) || isBlocked,
+            'The other player collides with the revived player on its way to the revived player tile, a contact or stopped'
+                +' farther from the revived player real position than the same walk ended through the dead body (the death, revive,'
                 +' walker start and walker end positions: '
                 +sc.toJsonString([[died.x, died.y], [revived.x, revived.y], placed.position, [intoRevived.x, intoRevived.y]])+')'
         ).toBe(true);
@@ -204,6 +281,12 @@ class TestDeathRevivedBody
         test.describe('Death Revived Body', () => {
             test('another player walks through the dead player body and collides with it once revived', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestDeathRevivedBody.runOtherPlayerBodyTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
+            });
+            test('a player revived in place while another player stands on its death tile revives on a free tile', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
+                await TestDeathRevivedBody.runOccupiedReviveTileTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
+            });
+            test('a player revived in place on a taken death tile with every tile around it closed keeps its death position', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
+                await TestDeathRevivedBody.runClosedReviveSpotTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
             });
             test('player killed while pressing a wall revives standing on its death position', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestDeathRevivedBody.runRevivedAgainstWallTest({page, screenshots, gameConfig, e2eGroup, longRun});

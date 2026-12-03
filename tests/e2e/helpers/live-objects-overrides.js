@@ -6,13 +6,15 @@
  * read on every use: the enemies "killScore" and "autoRecovery", or a nested value reached by its path like
  * "rewards/0/hasDropBody", the teleport NPC options and destinations) or of a
  * live body (the movement speed of a player or an object) or of the scene room itself (a flag read when the room was
- * created, like the players last state handler), make the next calls of a method (of a scene room or of another live
+ * created, like the players last state handler, or a nested value reached by its path, like the walkable flag of a tile
+ * node of the room path finder grid "roomWorld/pathFinder/grid/nodes/row/column/walkable"), make the next calls of a method (of a scene room or of another live
  * server object, like the kill score subscriber) fail the way the method fails on a storage error (rejected, like the
  * stats save, or answering false, like the state save, after the given passed calls that still run the method, like the
  * first unit of a reward of several units, the calls after the given failures run the method, and the calls
  * and failures done are counted per room, or calls key, and method so a spec proves the failure happened; the same for
  * a method of a storage repository, like the rooms delete the administration panel runs), delay every
- * call of that method, hide the client of a player from the room
+ * call of that method, hold its first calls until the release endpoint (or the group restore) lets them run (a storage
+ * load kept pending while another flow writes, like a clan members change racing a clan join), hide the client of a player from the room
  * (its schema stays in the state while the room finds no client for it, like a socket gone before the leave) and
  * restore them; and dispose a live room (the stored rooms never dispose when empty), so the next player that enters it
  * creates it again with the stored rows of that moment. The original value of every changed
@@ -23,6 +25,7 @@
  */
 
 const timersPromises = require('timers/promises');
+const { EventEmitter, once } = require('events');
 const { RoomObjectsState } = require('./room-objects-state');
 const { ErrorManager, Logger, sc } = require('@reldens/utils');
 
@@ -32,6 +35,14 @@ class LiveObjectsOverrides
     static ENTITY_CALLS_PREFIX = 'entity.';
     static changedProperties = {};
     static methodFailures = {};
+    static heldCallsEvents = new EventEmitter();
+
+    static releaseHeldCalls()
+    {
+        let heldCallsCount = LiveObjectsOverrides.heldCallsEvents.listenerCount('release');
+        LiveObjectsOverrides.heldCallsEvents.emit('release');
+        return heldCallsCount;
+    }
 
     static changeProperty(groupKey, target, propertyKey, value, removeProperty)
     {
@@ -121,11 +132,14 @@ class LiveObjectsOverrides
 
     static changeRoomProperty(room, groupKey, propertyKey, value)
     {
-        if(!sc.hasOwn(room, propertyKey)){
+        let pathKeys = propertyKey.split('/');
+        let lastKey = pathKeys.pop();
+        let target = LiveObjectsOverrides.fetchPathTarget(room, pathKeys);
+        if(!sc.isObject(target) || !sc.hasOwn(target, lastKey)){
             return {error: 'Property '+propertyKey+' not found in room '+room.roomName+'.'};
         }
-        LiveObjectsOverrides.changeProperty(groupKey, room, propertyKey, value, false);
-        return {propertyKey, value: room[propertyKey]};
+        LiveObjectsOverrides.changeProperty(groupKey, target, lastKey, value, false);
+        return {propertyKey, value: target[lastKey]};
     }
 
     static overrideMethod(groupKey, target, methodKey, behavior)
@@ -134,11 +148,15 @@ class LiveObjectsOverrides
             return {error: 'Method '+methodKey+' not found in '+behavior.callsKey+'.'};
         }
         let passesCount = Number(sc.get(behavior, 'passesCount', 0));
-        let calls = {left: behavior.failuresCount, done: 0, called: 0};
+        let calls = {left: behavior.failuresCount, done: 0, called: 0, held: 0};
         LiveObjectsOverrides.methodFailures[behavior.callsKey+'.'+methodKey] = calls;
         let method = target[methodKey];
         LiveObjectsOverrides.changeProperty(groupKey, target, methodKey, async (...methodArguments) => {
             calls.called++;
+            if(calls.called <= Number(sc.get(behavior, 'holdsCount', 0))){
+                calls.held++;
+                await once(LiveObjectsOverrides.heldCallsEvents, 'release');
+            }
             if(0 < behavior.delayMs){
                 await timersPromises.setTimeout(behavior.delayMs);
             }
@@ -167,6 +185,7 @@ class LiveObjectsOverrides
 
     static restoreGroup(groupKey)
     {
+        LiveObjectsOverrides.releaseHeldCalls();
         let groupChanges = sc.get(LiveObjectsOverrides.changedProperties, groupKey, []);
         for(let change of [...groupChanges].reverse()){
             if(change.isSet){
@@ -301,12 +320,16 @@ class LiveObjectsOverrides
                 String(sc.get(request.body, 'methodKey', '')),
                 {
                     callsKey: LiveObjectsOverrides.ENTITY_CALLS_PREFIX+entityKey,
-                    delayMs: 0,
+                    delayMs: Number(sc.get(request.body, 'delayMs', 0)),
+                    holdsCount: Number(sc.get(request.body, 'holdsCount', 0)),
                     passesCount: Number(sc.get(request.body, 'passesCount', 0)),
                     failuresCount: Number(sc.get(request.body, 'failuresCount', 0)),
                     rejects: true === sc.get(request.body, 'rejects', false)
                 }
             ));
+        });
+        serverManager.app.post('/api/e2e/live-objects/held-calls-release', (request, response) => {
+            response.json({released: LiveObjectsOverrides.releaseHeldCalls()});
         });
         serverManager.app.get('/api/e2e/live-objects/room-method-failures', (request, response) => {
             response.json(sc.get(

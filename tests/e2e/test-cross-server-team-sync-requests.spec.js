@@ -10,7 +10,9 @@
  * them, its players replacing the ones of B so the member of B is dropped; and a real team member walking into the
  * second house on server-2 while server-2 cancels its team creations (reldens.beforeTeamCreate) is refused there, so
  * server-1 drops it, ends the team of one and tells the mover it left (code audit untested paths,
- * team-cross-server-state-sync.js and group-cross-server-state-sync.js received requests).
+ * team-cross-server-state-sync.js and group-cross-server-state-sync.js received requests); and the owner removing the
+ * member of the fake server C, then the team update C sent before it got that removal (its member still listed) never
+ * adds the removed member back (ISSUE #544, PR #385 review comment 4744111612).
  *
  */
 
@@ -20,6 +22,7 @@ const { SecurityApi } = require('./helpers/security-api');
 const { CrossServerHouseAssignment } = require('./helpers/cross-server-house-assignment');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { TimeConstants } = require('./helpers/time-constants');
+const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
 const { TeamsConst } = require('../../lib/teams/constants');
 const { GameConst } = require('../../lib/game/constants');
 let test = BaseE2eTest.test;
@@ -63,6 +66,24 @@ class TestCrossServerTeamSyncRequests
             gameConfig,
             [[owner.playerId, TeamSteps.sortedIds([owner, member, ...fakeMembers])]],
             message
+        );
+    }
+
+    static async runRemovedMemberStaleUpdateTest(context)
+    {
+        let {gameConfig} = context;
+        let {owner, member} = await TestCrossServerTeamSyncRequests.formTeamWithFakeServers(context);
+        let [keptFakeMember, removedFakeMember] = TeamSteps.FAKE_MEMBERS;
+        await RoomMessagesRecorder.sendMessage(owner.page, {act: TeamsConst.ACTIONS.TEAM_REMOVE, remove: String(removedFakeMember.playerId)});
+        await TestCrossServerTeamSyncRequests.expectMembersKept(gameConfig, owner, member, 'The owner removes the member of C', [keptFakeMember]);
+        await TeamSteps.sendAsFakeServer(gameConfig, 'c', TeamsConst.SYNC.UPDATE, owner.playerId);
+        await owner.page.waitForTimeout(TeamSteps.SETTLE_MS);
+        await TestCrossServerTeamSyncRequests.expectMembersKept(
+            gameConfig,
+            owner,
+            member,
+            'The update C sent before it got the removal never adds the removed member back',
+            [keptFakeMember]
         );
     }
 
@@ -216,6 +237,9 @@ class TestCrossServerTeamSyncRequests
     static run()
     {
         test.describe('Cross Server Team Sync Requests', () => {
+            test('a team update of a server sent before it got the removal of its member never adds that member back', async ({ page, gameConfig, e2eGroup, longRun }) => {
+                await TestCrossServerTeamSyncRequests.runRemovedMemberStaleUpdateTest({page, gameConfig, e2eGroup, longRun});
+            });
             test('signed teams sync requests over the payload length or the token lifetime limit are refused, within them pass', async ({ page, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerTeamSyncRequests.runSignedShapeLimitsTest({page, gameConfig, e2eGroup, longRun});
             });

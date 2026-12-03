@@ -209,9 +209,13 @@ class TestClans
                 timeout: TimeConstants.forLongRun(TimeConstants.SERVER_RESPONSE, longRun)
             }
         ).toEqual([]);
-        expect(await E2eSeedAndRestoreApi.loadRows(gameConfig, 'clan', {id: clanId}), 'The clan must be deleted').toEqual(
-            []
-        );
+        await expect.poll(
+            async () => await E2eSeedAndRestoreApi.loadRows(gameConfig, 'clan', {id: clanId}),
+            {
+                message: 'The clan must be deleted once its memberships are',
+                timeout: TimeConstants.forLongRun(TimeConstants.SERVER_RESPONSE, longRun)
+            }
+        ).toEqual([]);
         await screenshots.capture(page, 'clan-disbanded');
     }
 
