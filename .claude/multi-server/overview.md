@@ -69,7 +69,8 @@ See [environment variables](../environment-variables.md) for the full list.
 
 - `POST /reldens-disconnect-user` - user disconnection and presence check (`UserDisconnection`).
 - `POST /reldens-check-user-name` and `POST /reldens-check-player-name` - names check (`CrossServerNamesCheck`).
-- `GET /reldens-server-status` - status and usage report (`ServerStatusRoute`).
+- `POST /reldens-server-status` - status and usage report (`ServerStatusRoute`), the nonce and the token in the JSON
+  body, each token answered once.
 - `POST /reldens-teams-sync` - teams (`TeamCrossServerStateSync`).
 - `POST /reldens-clans-sync` - clans (`ClanCrossServerStateSync`).
 - `POST /reldens-chat-sync` - private messages (`PrivateMessageCrossServerRelay`).

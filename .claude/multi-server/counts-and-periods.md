@@ -5,7 +5,7 @@ Back to the [overview](overview.md). The status route and the usage limits are d
 
 ## Status report
 
-Every server answers `GET /reldens-server-status` with its `ServerHealthMonitor.usageReport`, which includes
+Every server answers `POST /reldens-server-status` with its `ServerHealthMonitor.usageReport`, which includes
 `roomsUsage`, the summary of `RoomsUsageCollector` (`lib/game/server/health/rooms-usage-collector.js`):
 
 - `roomsCount`, `sceneRoomsCount`, `playersCount`, `physicsBusyPercent`.
