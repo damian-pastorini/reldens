@@ -32,6 +32,7 @@ class SecurityApi
         GameConst.ROUTE_PATHS.DISCONNECT_USER,
         GameConst.ROUTE_PATHS.CHECK_USER_NAME,
         GameConst.ROUTE_PATHS.CHECK_PLAYER_NAME,
+        GameConst.ROUTE_PATHS.SERVER_STATUS,
         TeamsConst.SYNC.TEAMS_ROUTE,
         ChatConst.SYNC.ROUTE
     ];
