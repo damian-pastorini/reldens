@@ -35,7 +35,7 @@ class TestLoginManagerDisconnect extends BaseTest
             let userDisconnection = UserDisconnectionBuilder.createForServer(this.victimUserModel, disconnectedUsers);
             let attackerBody = UserDisconnectionBuilder.createRequestBody(userDisconnection, 'attacker');
             let statusToken = userDisconnection.expiringHmacToken.generate(
-                [GameConst.HEALTH.STATUS_TOKEN_VALUE],
+                [GameConst.HEALTH.STATUS_TOKEN_VALUE, attackerBody.nonce],
                 Date.now()+GameConst.SIGNED_TOKENS.SERVER_STATUS_EXPIRATION
             );
             let invalidBodies = [
