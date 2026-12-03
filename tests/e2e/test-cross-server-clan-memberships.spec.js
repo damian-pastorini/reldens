@@ -57,27 +57,16 @@ class TestCrossServerClanMemberships
         return {clanId, senderUrl: secondServerConfig.serverBaseUrl, owner, member, membershipId};
     }
 
-    static async expectStaleUpdateKeepsOut(gameConfig, ended, message)
-    {
-        let {clanId, senderUrl, owner, member, membershipId} = ended;
-        await TeamSteps.sendStaleUpdate(gameConfig, clanId, senderUrl, member, membershipId);
-        await owner.page.waitForTimeout(TeamSteps.SETTLE_MS);
-        expect(
-            (await TeamSteps.fetchFakeServersState(gameConfig, clanId, 'clans')).team.remotePlayersIds,
-            message
-        ).not.toContain(member.playerId);
-        await expect(owner.page.locator('.clan-player-'+member.playerId), message+': not listed').toHaveCount(0);
-    }
-
     static async runRemovedRemoteMemberTest(context)
     {
         let {gameConfig} = context;
         let ended = await TestCrossServerClanMemberships.enterClan(context, true);
         await ClanSteps.leave(ended.owner, ended.clanId, ended.member.playerId);
         await ClanSteps.expectMembers(gameConfig, ended.clanId, [ended.owner.playerId], 'The owner removes the member playing on server-2');
-        await TestCrossServerClanMemberships.expectStaleUpdateKeepsOut(
+        await ClanSteps.expectStaleUpdateKeepsOut(
             gameConfig,
             ended,
+            ended.owner,
             'The stale update of server-2 never adds the removed member back to the clan'
         );
     }
@@ -89,9 +78,10 @@ class TestCrossServerClanMemberships
         let {clanId, owner, member} = ended;
         await ClanSteps.leave(isRemovedByOwner ? owner : member, clanId, isRemovedByOwner ? member.playerId : false);
         await ClanSteps.expectMembers(gameConfig, clanId, [owner.playerId], 'The membership of the member playing on server-1 ends');
-        await TestCrossServerClanMemberships.expectStaleUpdateKeepsOut(
+        await ClanSteps.expectStaleUpdateKeepsOut(
             gameConfig,
             ended,
+            ended.owner,
             'An older server-2 clan update never adds back the member whose membership ended on server-1'
         );
     }
@@ -108,9 +98,10 @@ class TestCrossServerClanMemberships
         await ClanSteps.expectMembers(gameConfig, clanId, [owner.playerId], 'Server-1 applies the removal the owner made on server-2');
         await expect(member.page.locator(Selectors.clans.container), 'The removed member closes its clan panel on server-1')
             .toHaveCount(0, {timeout: TimeConstants.SERVER_RESPONSE});
-        await TestCrossServerClanMemberships.expectStaleUpdateKeepsOut(
+        await ClanSteps.expectStaleUpdateKeepsOut(
             gameConfig,
             ended,
+            ended.owner,
             'An older server-2 clan update never adds back the member playing on server-1 that a members change removed'
         );
     }
@@ -121,11 +112,7 @@ class TestCrossServerClanMemberships
         let {clanId, owner, member, membershipId} = await TestCrossServerClanMemberships.enterClan(context, false);
         await ClanSteps.leave(member, clanId);
         await ClanSteps.expectMembers(gameConfig, clanId, [owner.playerId], 'The member leaves the clan on server-1');
-        await ClanSteps.join(gameConfig, owner, member, clanId, [owner.playerId, member.playerId]);
-        expect(
-            [...await ClanSteps.fetchStoredMemberships(gameConfig, member.playerId)].shift().id,
-            'The member joins the clan again with a new clan_members row'
-        ).not.toBe(membershipId);
+        await ClanSteps.joinAgain(gameConfig, owner, member, clanId, membershipId);
         await CrossServerHouseAssignment.walkFromTown(context, CrossServerHouseAssignment.SECOND_HOUSE, member);
         await expect(owner.page.locator('.clan-player-'+member.playerId), 'The owner lists the new membership playing on server-2')
             .toHaveCount(1, {timeout: TimeConstants.SERVER_RESPONSE});
@@ -149,9 +136,10 @@ class TestCrossServerClanMemberships
         }).not.toContain(String(clanId));
         await Login.loginRootPlayer(owner.page, gameConfig, longRun);
         await ClanSteps.expectMembers(gameConfig, clanId, [owner.playerId], 'The owner login loads the clan again on server-1');
-        await TestCrossServerClanMemberships.expectStaleUpdateKeepsOut(
+        await ClanSteps.expectStaleUpdateKeepsOut(
             gameConfig,
             ended,
+            ended.owner,
             'An older server-2 clan update never adds back a member that left before server-1 unloaded the clan'
         );
     }
