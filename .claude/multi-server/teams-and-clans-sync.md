@@ -108,7 +108,8 @@ disbanded and formed again by the same owner meanwhile sends the left message in
   is applied, so a leave ignored as an older login never ends the current membership it names
   (`TeamMemberSession.fetchEndedMembershipId()`). The leave
   or disband is sent also when a `reldens.beforeTeamDisband` listener stops the local disband or update, since the
-  members removed here already left. A leave or removal that leaves this server with no local member and no live
+  members removed here already left. A local disband deletes the stored team before its leave is sent, so a join
+  accepted meanwhile creates a new team. A leave or removal that leaves this server with no local member and no live
   pending arrival drops its team copy, unless that listener stopped the local update (like a stopped disband keeps the
   team). The members a leave counts (the team of two that ends, the disband) are the local players, the remote players
   and the live changing room records of the team, a member changing the scene here or a pending arrival
@@ -152,7 +153,10 @@ Clans are stored rows, so the clan sync expects the servers to share the databas
   removed message) and the remote non members; a disband is sent as such, so the servers drop the clan with no load.
   The change is sent through `sendMembersChange()`: a server that does not answer or refuses it (its members load
   failed) gets it again every `TeamsConst.SYNC.MEMBERS_CHANGE_RETRY_MS` (2 seconds), up to
-  `TeamsConst.SYNC.MEMBERS_CHANGE_ATTEMPTS` (15) sends, logged; an applied change always answers true.
+  `TeamsConst.SYNC.MEMBERS_CHANGE_ATTEMPTS` (15) sends, logged; an applied change always answers true. The received
+  changes of a clan are applied one after the other, and a local write during the members load (`Clan.join()` storing
+  another row than the kept one, on a login or a clan join, and `ClanLeave`) loads the members again; the row of a
+  member no longer stored, or stored with another row ID, is kept as ended.
 
 ## Related documents
 
