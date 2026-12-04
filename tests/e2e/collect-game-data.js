@@ -34,6 +34,7 @@ const { WorldE2eStateProbe } = require('./helpers/world-e2e-state-probe');
 const { E2eSeedAndRestoreEndpoints } = require('./helpers/e2e-seed-and-restore-endpoints');
 const { GameplayE2eStateProbe } = require('./helpers/gameplay-e2e-state-probe');
 const { LiveObjectsOverrides } = require('./helpers/live-objects-overrides');
+const { LiveObjectsMethodEndpoints } = require('./helpers/live-objects-method-endpoints');
 const { LiveObjectProperties } = require('./helpers/live-object-properties');
 const { FeaturePropertiesOverrides } = require('./helpers/feature-properties-overrides');
 const { TimingObjectsProbe } = require('./helpers/timing-objects-probe');
@@ -298,6 +299,7 @@ class CollectGameData
         E2eSeedAndRestoreEndpoints.registerEndpoints(serverManager);
         GameplayE2eStateProbe.registerEndpoints(serverManager);
         LiveObjectsOverrides.registerEndpoints(serverManager);
+        LiveObjectsMethodEndpoints.registerEndpoints(serverManager);
         LiveObjectProperties.registerEndpoints(serverManager);
         FeaturePropertiesOverrides.registerEndpoints(serverManager);
         TimingObjectsProbe.registerEndpoints(serverManager);

@@ -14,7 +14,8 @@
  * and failures done are counted per room, or calls key, and method so a spec proves the failure happened; the same for
  * a method of a storage repository, like the rooms delete the administration panel runs), delay every
  * call of that method, hold its first calls until the release endpoint (or the group restore) lets them run (a storage
- * load kept pending while another flow writes, like a clan members change racing a clan join), hide the client of a player from the room
+ * load kept pending while another flow writes, like a clan members change racing a clan join; or run first and hold only
+ * its result, so a storage load read before another flow writes is used after it), hide the client of a player from the room
  * (its schema stays in the state while the room finds no client for it, like a socket gone before the leave) and
  * restore them; and dispose a live room (the stored rooms never dispose when empty), so the next player that enters it
  * creates it again with the stored rows of that moment. The original value of every changed
@@ -153,21 +154,31 @@ class LiveObjectsOverrides
         let method = target[methodKey];
         LiveObjectsOverrides.changeProperty(groupKey, target, methodKey, async (...methodArguments) => {
             calls.called++;
-            if(calls.called <= Number(sc.get(behavior, 'holdsCount', 0))){
-                calls.held++;
-                await once(LiveObjectsOverrides.heldCallsEvents, 'release');
+            let isHeldCall = calls.called <= Number(sc.get(behavior, 'holdsCount', 0));
+            if(isHeldCall && !behavior.holdsAfterCall){
+                await LiveObjectsOverrides.holdCall(calls);
             }
             if(0 < behavior.delayMs){
                 await timersPromises.setTimeout(behavior.delayMs);
             }
             if(calls.called <= passesCount || 0 >= calls.left){
-                return await method.apply(target, methodArguments);
+                let result = await method.apply(target, methodArguments);
+                if(isHeldCall && behavior.holdsAfterCall){
+                    await LiveObjectsOverrides.holdCall(calls);
+                }
+                return result;
             }
             calls.left--;
             calls.done++;
             return behavior.rejects ? ErrorManager.error('E2E forced '+methodKey+' failure.') : false;
         }, false);
         return Object.assign({methodKey}, behavior);
+    }
+
+    static async holdCall(calls)
+    {
+        calls.held++;
+        await once(LiveObjectsOverrides.heldCallsEvents, 'release');
     }
 
     static hideRoomClient(room, groupKey, playerName)
@@ -258,7 +269,6 @@ class LiveObjectsOverrides
                 )
             );
         });
-        LiveObjectsOverrides.registerMethodEndpoints(serverManager);
         app.post('/api/e2e/live-objects/hidden-client', async (request, response) => {
             await RoomObjectsState.respondForRoom(
                 serverManager,
@@ -286,59 +296,6 @@ class LiveObjectsOverrides
             response.json({restored: LiveObjectsOverrides.restoreGroup(sc.get(request.body, 'group', ''))});
         });
         Logger.info('[live-objects-overrides] Live objects overrides endpoints registered.');
-    }
-
-    static registerMethodEndpoints(serverManager)
-    {
-        serverManager.app.post('/api/e2e/live-objects/room-method-override', async (request, response) => {
-            await RoomObjectsState.respondForRoom(
-                serverManager,
-                sc.get(request.body, 'roomName', ''),
-                response,
-                async (room) => LiveObjectsOverrides.overrideMethod(
-                    sc.get(request.body, 'group', ''),
-                    room,
-                    String(sc.get(request.body, 'methodKey', '')),
-                    {
-                        callsKey: room.roomName,
-                        delayMs: Number(sc.get(request.body, 'delayMs', 0)),
-                        failuresCount: Number(sc.get(request.body, 'failuresCount', 0)),
-                        rejects: false !== sc.get(request.body, 'rejects', true)
-                    }
-                )
-            );
-        });
-        serverManager.app.post('/api/e2e/live-objects/entity-method-override', (request, response) => {
-            let entityKey = String(sc.get(request.body, 'entityKey', ''));
-            let repository = serverManager.dataServer.getEntity(entityKey);
-            if(!repository){
-                return response.json({error: 'Entity '+entityKey+' not found.'});
-            }
-            response.json(LiveObjectsOverrides.overrideMethod(
-                sc.get(request.body, 'group', ''),
-                repository,
-                String(sc.get(request.body, 'methodKey', '')),
-                {
-                    callsKey: LiveObjectsOverrides.ENTITY_CALLS_PREFIX+entityKey,
-                    delayMs: Number(sc.get(request.body, 'delayMs', 0)),
-                    holdsCount: Number(sc.get(request.body, 'holdsCount', 0)),
-                    passesCount: Number(sc.get(request.body, 'passesCount', 0)),
-                    failuresCount: Number(sc.get(request.body, 'failuresCount', 0)),
-                    rejects: true === sc.get(request.body, 'rejects', false)
-                }
-            ));
-        });
-        serverManager.app.post('/api/e2e/live-objects/held-calls-release', (request, response) => {
-            response.json({released: LiveObjectsOverrides.releaseHeldCalls()});
-        });
-        serverManager.app.get('/api/e2e/live-objects/room-method-failures', (request, response) => {
-            response.json(sc.get(
-                LiveObjectsOverrides.methodFailures,
-                sc.get(request.query, 'callsKey', sc.get(request.query, 'roomName', ''))
-                    +'.'+sc.get(request.query, 'methodKey', ''),
-                {left: 0, done: 0, called: 0}
-            ));
-        });
     }
 
 }

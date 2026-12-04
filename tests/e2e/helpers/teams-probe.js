@@ -6,7 +6,8 @@
  * owner and members player ids and the login count this server knows for each member), the session id of the owner client a team sends its owner messages to, the team
  * record a scene change leaves for a player seeded for a logged out group player (the state a disconnection during a
  * scene change leaves, so its next login joins that team again; the players reset deletes it), the pending invites (by the inviting player id, the invited players ids) and the
- * loaded clans (each clan by its id with its owner, members, connected players and pending invites players ids). Its
+ * loaded clans (each clan by its id with its owner, members, connected players and pending invites players ids, and
+ * whether a received members change of the clan is still being applied). Its
  * fake servers play other game servers on the teams or the clans sync route, so a live team or clan has remote members
  * on several other servers at once: every fake server is a path of this server (its address joins the other servers of
  * that sync for the spec group, restored by the group reset) with one remote member put in the group; it records every signed
@@ -313,7 +314,11 @@ class TeamsProbe
                 connectedIds: Object.keys(clan.players || {}).map(Number).sort((idA, idB) => idA - idB),
                 pendingInvites: Object.keys(clan.pendingInvites || {}).filter(
                     invitedId => true === clan.pendingInvites[invitedId]
-                ).map(Number)
+                ).map(Number),
+                isMembersChangePending: sc.hasOwn(
+                    sc.get(sc.get(clan.serversSync, 'membersChangesLock', {}), 'pendingByKey', {}),
+                    String(clanId)
+                )
             };
         }
         return {teams, pendingInvites, clans};

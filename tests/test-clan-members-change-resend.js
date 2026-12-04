@@ -7,7 +7,9 @@
  * leaves the clan once the load works (ISSUE #536); an answered change schedules nothing, and the last attempt gives up.
  * On the receiver, the changes of a clan are applied one after the other (a failed load refuses only its change), a
  * local join or removal made while the stored members load makes the change load them again (the joined member is
- * never removed, the removed one never listed again), and a clan unloaded while its members load is left untouched.
+ * never removed, the removed one never listed again), as does a login storing another row than the kept one (a rejoin
+ * keeps its new row and stays online, a first-time member too) while a login with the same row counts nothing, and a
+ * clan unloaded while its members load is left untouched.
  *
  */
 
@@ -143,14 +145,10 @@ class TestClanMembersChangeResend extends BaseTest
             receiver.loads[1].resolve([...this.clanServers.storedMembers, receiver.joinerMember]);
             this.assert.deepStrictEqual(
                 [
-                    await receivingChange,
-                    receiver.loads.length,
-                    Object.keys(receiver.clan.members),
-                    Object.keys(receiver.clan.players),
-                    joinerMessages.indexOf(TeamsConst.ACTIONS.CLAN_REMOVED),
-                    Object.keys(receiver.teamsPlugin.clanCrossServerStateSync.removedMembershipIds)
+                    ...await this.readReceiverState(receiver, receivingChange),
+                    joinerMessages.indexOf(TeamsConst.ACTIONS.CLAN_REMOVED)
                 ],
-                [true, 2, ['1', '2', '3'], ['2', '3'], -1, []]
+                [true, 2, ['1', '2', '3'], ['2', '3'], [], {10: 1}, -1]
             );
         });
     }
@@ -177,6 +175,65 @@ class TestClanMembersChangeResend extends BaseTest
                     Object.keys(receiver.teamsPlugin.clanCrossServerStateSync.removedMembershipIds)
                 ],
                 [true, true, 2, ['1'], ['502']]
+            );
+        });
+    }
+
+    async joinDuringTheMembersLoad(playerSchema, memberModel, storedLoads)
+    {
+        let receiver = this.createReceiver([{playerId: '1', playerName: 'ImRoot', atk: 100}]);
+        let receivingChange = receiver.receiveChange();
+        await timersPromises.setImmediate();
+        receiver.clan.join(playerSchema, {ref: {readyState: 1}, send: () => true}, memberModel);
+        for(let storedMembers of storedLoads){
+            [...receiver.loads].pop().resolve(storedMembers);
+            await timersPromises.setImmediate();
+        }
+        return await this.readReceiverState(receiver, receivingChange);
+    }
+
+    async readReceiverState(receiver, receivingChange)
+    {
+        return [
+            await receivingChange,
+            receiver.loads.length,
+            Object.keys(receiver.clan.members),
+            Object.keys(receiver.clan.players),
+            Object.keys(receiver.teamsPlugin.clanCrossServerStateSync.removedMembershipIds),
+            receiver.teamsPlugin.clanCrossServerStateSync.membersWritesCounts
+        ];
+    }
+
+    async testALoginDuringTheMembersLoadLoadsThemAgainOnlyForAnotherRow()
+    {
+        await this.test('a login storing another row (a rejoin or a first-time member) during a members load loads them again and keeps the member, a login with the same row counts nothing', async () => {
+            let storedMembers = this.clanServers.storedMembers;
+            let ownerMember = [...storedMembers].shift();
+            let rejoinedMember = {id: 504, player_id: 2, related_players: {name: 'Member'}};
+            let firstTimeMember = {id: 505, player_id: 3, related_players: {name: 'Joiner'}};
+            this.assert.deepStrictEqual(
+                [
+                    await this.joinDuringTheMembersLoad(
+                        ClanFixturesBuilder.createOwnerSchema('2', 'Member'),
+                        rejoinedMember,
+                        [[ownerMember], [ownerMember, rejoinedMember]]
+                    ),
+                    await this.joinDuringTheMembersLoad(
+                        ClanFixturesBuilder.createOwnerSchema('2', 'Member'),
+                        [...storedMembers].pop(),
+                        [storedMembers]
+                    ),
+                    await this.joinDuringTheMembersLoad(
+                        ClanFixturesBuilder.createOwnerSchema('3', 'Joiner'),
+                        firstTimeMember,
+                        [storedMembers, [...storedMembers, firstTimeMember]]
+                    )
+                ],
+                [
+                    [true, 2, ['1', '2'], ['1', '2'], ['502'], {10: 1}],
+                    [true, 1, ['1', '2'], ['1', '2'], [], {}],
+                    [true, 2, ['1', '2', '3'], ['1', '3'], [], {10: 1}]
+                ]
             );
         });
     }
@@ -215,14 +272,8 @@ class TestClanMembersChangeResend extends BaseTest
             delete receiver.teamsPlugin.clans[10];
             receiver.loads[0].resolve([this.clanServers.storedMembers[0]]);
             this.assert.deepStrictEqual(
-                [
-                    await receivingChange,
-                    receiver.loads.length,
-                    Object.keys(receiver.clan.members),
-                    Object.keys(receiver.clan.players),
-                    Object.keys(receiver.teamsPlugin.clanCrossServerStateSync.removedMembershipIds)
-                ],
-                [true, 1, ['1', '2'], ['2'], []]
+                await this.readReceiverState(receiver, receivingChange),
+                [true, 1, ['1', '2'], ['2'], [], {}]
             );
         });
     }

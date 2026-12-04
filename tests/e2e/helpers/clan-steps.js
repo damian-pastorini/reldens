@@ -9,7 +9,10 @@
  * and a remove sent with the clan messages a client sends, the create answer a client received, the stored clans and
  * memberships, and the loaded clans of the server (TeamsProbe); an older clan update listing a member with the given
  * membership (sent by a TeamsProbe fake server with the given sender address) never listing that member again on the
- * server nor in the clan panel of the given viewer; and the group players entered with a clan level
+ * server nor in the clan panel of the given viewer; the cross server steps (a clans sync method overridden, a member
+ * listed or not as a remote member, the clan of three players entered with the viewer in the second house on server-2,
+ * and the next clan members load of a server held before it runs or after it ran, with its held call awaited); and the
+ * group players entered with a clan level
  * modifier of the stat atk seeded, the clan created by the first player and the given members joined (each player with
  * its stored atk and its chat recorded again), the live atk of a player with or without that modifier, and a player
  * out of its clan (the create form, the modifier reverted and its only clan chat line).
@@ -24,6 +27,7 @@ const { RoomMessagesRecorder } = require('./room-messages-recorder');
 const { GameplayE2eStateApi } = require('./gameplay-e2e-state-api');
 const { E2eSeedAndRestoreApi } = require('./e2e-seed-and-restore-api');
 const { SecurityApi } = require('./security-api');
+const { CrossServerHouseAssignment } = require('./cross-server-house-assignment');
 const { TimeConstants } = require('./time-constants');
 const { Selectors } = require('../selectors');
 const { TeamsConst } = require('../../../lib/teams/constants');
@@ -38,6 +42,7 @@ class ClanSteps
     static STAT_KEY = 'atk';
     static INCREMENT_OPERATION = 1;
     static MODIFIER_VALUE = 10;
+    static MEMBERS_LOAD_CALLS_PATH = '/api/e2e/live-objects/room-method-failures?callsKey=entity.clanMembers&methodKey=loadByWithRelations';
 
     static async enterWithClan(context, playersCount, membersCount)
     {
@@ -220,6 +225,65 @@ class ClanSteps
             message
         ).not.toContain(member.playerId);
         await expect(viewer.page.locator('.clan-player-'+member.playerId), message+': not listed').toHaveCount(0);
+    }
+
+    static async overrideSyncMethod(serverConfig, e2eGroup, methodKey, behavior)
+    {
+        let override = await SecurityApi.request(
+            serverConfig,
+            'POST',
+            '/api/e2e/teams/sync-method-failure',
+            Object.assign({group: e2eGroup, kind: 'clans', targetKeys: [], methodKey}, behavior)
+        );
+        expect(override.methodKey, 'The clans sync '+methodKey+' calls are overridden: '+override.error).toBe(methodKey);
+    }
+
+    static async expectRemoteMember(serverConfig, clanId, member, isListed, message)
+    {
+        await expect.poll(
+            async () => (await TeamSteps.fetchFakeServersState(serverConfig, clanId, 'clans')).team.remotePlayersIds.includes(member.playerId),
+            {message, timeout: TimeConstants.SERVER_RESPONSE}
+        ).toBe(isListed);
+    }
+
+    static async enterWithViewerOnSecondServer(context)
+    {
+        let secondServerConfig = await CrossServerHouseAssignment.assignHouseToSecondServer(context);
+        let {clanId, players} = await ClanSteps.enterWithClan(context, 3, 2);
+        let [owner, member, viewer] = players;
+        await CrossServerHouseAssignment.walkFromTown(context, CrossServerHouseAssignment.SECOND_HOUSE, viewer);
+        let allIds = TeamSteps.sortedIds([owner, member, viewer]);
+        await ClanSteps.expectMembers(secondServerConfig, clanId, allIds, 'Server-2 loads the clan of the member playing there');
+        return {
+            secondServerConfig,
+            clanId,
+            owner,
+            member,
+            viewer,
+            allIds,
+            keptIds: TeamSteps.sortedIds([owner, viewer]),
+            membershipId: [...await ClanSteps.fetchStoredMemberships(context.gameConfig, member.playerId)].shift().id
+        };
+    }
+
+    static async holdMembersLoad(serverConfig, e2eGroup, holdsAfterCall)
+    {
+        let held = await SecurityApi.request(serverConfig, 'POST', '/api/e2e/live-objects/entity-method-override', {
+            group: e2eGroup,
+            entityKey: 'clanMembers',
+            methodKey: 'loadByWithRelations',
+            holdsCount: 1,
+            holdsAfterCall
+        });
+        expect(held.holdsAfterCall, 'The next clan members load of the server is held: '+held.error).toBe(holdsAfterCall);
+    }
+
+    static async expectMembersLoadHeld(serverConfig, message)
+    {
+        await expect.poll(
+            async () => (await SecurityApi.request(serverConfig, 'GET', ClanSteps.MEMBERS_LOAD_CALLS_PATH)).held,
+            {message, timeout: TimeConstants.SERVER_RESPONSE}
+        ).toBe(1);
     }
 
     static async fetchStoredClans(gameConfig, filters)
