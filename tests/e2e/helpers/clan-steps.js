@@ -146,7 +146,7 @@ class ClanSteps
         await RoomMessagesRecorder.sendMessage(player.page, {act: TeamsConst.ACTIONS.CLAN_ACCEPTED, id: clanId, value});
     }
 
-    static async join(gameConfig, ownerPlayer, memberPlayer, clanId, expectedIds)
+    static async inviteAndAccept(gameConfig, ownerPlayer, memberPlayer, clanId)
     {
         await ClanSteps.invite(ownerPlayer, memberPlayer);
         await expect.poll(async () => (await ClanSteps.fetchClans(gameConfig))[clanId]?.pendingInvites || [], {
@@ -154,12 +154,17 @@ class ClanSteps
             timeout: TimeConstants.SERVER_RESPONSE
         }).toContain(memberPlayer.playerId);
         await ClanSteps.answer(memberPlayer, clanId, ClanSteps.ACCEPT);
+    }
+
+    static async join(gameConfig, ownerPlayer, memberPlayer, clanId, expectedIds)
+    {
+        await ClanSteps.inviteAndAccept(gameConfig, ownerPlayer, memberPlayer, clanId);
         await ClanSteps.expectMembers(gameConfig, clanId, expectedIds, 'The member joined');
     }
 
-    static async joinAgain(gameConfig, ownerPlayer, memberPlayer, clanId, oldMembershipId)
+    static async joinAgain(gameConfig, ownerPlayer, memberPlayer, clanId, oldMembershipId, expectedIds = false)
     {
-        await ClanSteps.join(gameConfig, ownerPlayer, memberPlayer, clanId, [ownerPlayer.playerId, memberPlayer.playerId]);
+        await ClanSteps.join(gameConfig, ownerPlayer, memberPlayer, clanId, expectedIds || [ownerPlayer.playerId, memberPlayer.playerId]);
         expect(
             [...await ClanSteps.fetchStoredMemberships(gameConfig, memberPlayer.playerId)].shift().id,
             'The member joins the clan again with a new clan_members row'
