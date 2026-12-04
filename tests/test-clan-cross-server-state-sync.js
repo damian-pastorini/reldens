@@ -208,7 +208,7 @@ class TestClanCrossServerStateSync extends BaseTest
 
     async testAMembersChangeLoadsTheStoredMembers()
     {
-        await this.test('a members change loads the stored members, drops the left member and a disband sends the removed message', async () => {
+        await this.test('a members change loads the stored members, drops the left member, a disband sends the removed message and both end the memberships', async () => {
             let servers = await this.clanServers.createServersWithTheMemberOnline();
             servers.first.storedClanModel = {related_clan_members: [this.clanServers.storedMembers[0]]};
             let serversSync = servers.second.clanCrossServerStateSync;
@@ -217,10 +217,12 @@ class TestClanCrossServerStateSync extends BaseTest
                     isDisbanded: false
                 });
             });
+            let firstSync = servers.first.clanCrossServerStateSync;
             let afterLeave = [
                 Object.keys(servers.firstClan.clan.members),
                 servers.firstClan.clan.remotePlayers,
-                Object.keys([...servers.firstClan.players['1'].messages].pop().players)
+                Object.keys([...servers.firstClan.players['1'].messages].pop().players),
+                Object.keys(firstSync.removedMembershipIds)
             ];
             await this.clanServers.withServersFetch(servers, async () => {
                 await serversSync.sendToServers(serversSync.otherServersUrls, TeamsConst.SYNC.MEMBERS, 10, {
@@ -233,14 +235,16 @@ class TestClanCrossServerStateSync extends BaseTest
                     servers.first.clans,
                     [...servers.firstClan.players['1'].messages].pop(),
                     servers.firstClan.players['1'].playerSchema.privateData.clan,
-                    servers.first.leaveEvents
+                    servers.first.leaveEvents,
+                    Object.keys(firstSync.removedMembershipIds)
                 ],
                 [
-                    [['1'], {}, []],
+                    [['1'], {}, [], ['502']],
                     {},
                     {act: TeamsConst.ACTIONS.CLAN_REMOVED, id: '1', listener: TeamsConst.CLAN_KEY},
                     false,
-                    [['1', true]]
+                    [['1', true]],
+                    ['501', '502']
                 ]
             );
         });

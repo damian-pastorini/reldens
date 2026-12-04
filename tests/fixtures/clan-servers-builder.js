@@ -5,7 +5,9 @@
  * Builds the two servers of the clans sync tests: a teams plugin per server with its ClanCrossServerStateSync (signed
  * with the same test secret), the clan 10 loaded on each server with the given online players (their client messages
  * recorded), the fetch route dispatcher wired to both servers, and the two servers with the member online on the
- * second one, sent as a login does it (the local clan update and the awaited servers update).
+ * second one, sent as a login does it (the local clan update and the awaited servers update); it also maps the remote
+ * memberships of a group and makes the first server receive an update of the second one listing the member with its
+ * removed membership (502), then one listing a new membership (503).
  *
  */
 
@@ -143,6 +145,56 @@ class ClanServersBuilder
     {
         ClanUpdatesHandler.updateClanPlayers(clan);
         return await clan.serversSync.sendUpdate(clan, clan.id);
+    }
+
+    /**
+     * @param {string} membershipId
+     * @returns {Object}
+     */
+    createMemberEntry(membershipId)
+    {
+        return {
+            serverUrl: this.secondServerUrl,
+            loginCount: 0,
+            membershipId,
+            data: {
+                name: 'Member',
+                player_id: '2',
+                sessionId: '',
+                sharedProperties: {atk: {label: 'ATK', value: 90, max: 100}}
+            }
+        };
+    }
+
+    /**
+     * @param {Object} group
+     * @returns {Object<string, string>}
+     */
+    mapRemoteMemberships(group)
+    {
+        let memberships = {};
+        for(let playerId of Object.keys(group.remotePlayers)){
+            memberships[playerId] = group.remotePlayers[playerId].membershipId;
+        }
+        return memberships;
+    }
+
+    /**
+     * @param {Object} servers
+     * @returns {Array}
+     */
+    receiveMemberUpdates(servers)
+    {
+        let clanSync = servers.first.clanCrossServerStateSync;
+        let clan = servers.firstClan.clan;
+        clanSync.receiveUpdate('10', {serverUrl: this.secondServerUrl, players: {2: this.createMemberEntry('502')}});
+        let membershipsAfterOlderUpdate = this.mapRemoteMemberships(clan);
+        clanSync.receiveUpdate('10', {serverUrl: this.secondServerUrl, players: {2: this.createMemberEntry('503')}});
+        return [
+            Object.keys(clanSync.removedMembershipIds),
+            membershipsAfterOlderUpdate,
+            this.mapRemoteMemberships(clan)
+        ];
     }
 
 }

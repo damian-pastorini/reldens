@@ -22,9 +22,9 @@ class TestClanLevelModifiers extends BaseTest
         let clan = ClanFixturesBuilder.createSyncedClan({
             id: 10,
             owner: {player_id: '1', playerName: 'ImRoot'},
-            members: {1: {player_id: 1}, 2: {player_id: 2}}
+            members: {1: {id: 501, player_id: 1}, 2: {id: 502, player_id: 2}}
         });
-        clan.join(ownerSchema, {send: () => true}, {player_id: 1});
+        clan.join(ownerSchema, {send: () => true}, clan.members[1]);
         return clan;
     }
 
@@ -98,7 +98,7 @@ class TestClanLevelModifiers extends BaseTest
 
     async testTheOwnerDisbandRemovesTheOfflineMembers()
     {
-        await this.test('the owner disband removes the online and the offline members and deletes the clan', async () => {
+        await this.test('the owner disband removes the online and the offline members, ends their memberships and deletes the clan', async () => {
             let events = new EventsManager();
             let savedChatMessages = [];
             new ChatMessageActions({
@@ -113,8 +113,10 @@ class TestClanLevelModifiers extends BaseTest
                 }
             });
             let ownerSchema = ClanFixturesBuilder.createOwnerSchema();
-            teamsPlugin.clans[10] = this.createOwnedClanWithOfflineMember(ownerSchema);
+            let clan = this.createOwnedClanWithOfflineMember(ownerSchema);
+            teamsPlugin.clans[10] = clan;
             this.assert.strictEqual(await ClanLeave.execute(ownerSchema, teamsPlugin, '1'), true);
+            this.assert.deepStrictEqual(Object.keys(clan.serversSync.removedMembershipIds), ['501', '502']);
             this.assert.deepStrictEqual(deletedRows, [
                 {entityKey: 'clanMembers', filters: {player_id: 1, clan_id: 10}},
                 {entityKey: 'clanMembers', filters: {player_id: 2, clan_id: 10}},

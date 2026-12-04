@@ -15,6 +15,7 @@ const { EnvironmentVariablesReader } = require('../lib/game/server/environment-v
 const { ServerManagersInitializer } = require('../lib/game/server/server-managers-initializer');
 const { ServerMessengerPropsBuilder } = require('./fixtures/server-messenger-props-builder');
 const { GameServer } = require('../lib/game/server/game-server');
+const { GameConst } = require('../lib/game/constants');
 const { sc } = require('@reldens/utils');
 
 class TestServerHealthMonitor extends BaseTest
@@ -262,21 +263,40 @@ class TestServerHealthMonitor extends BaseTest
         });
     }
 
+    createServerManagerForHealth(previousMonitor, registeredRoutes)
+    {
+        return {
+            serverHealthMonitor: previousMonitor,
+            configManager: {getWithoutLogs: (path, defaultValue) => defaultValue},
+            loginManager: {expiringHmacToken: {}, activePlayers: new ActivePlayers()},
+            roomsManager: {isRoomCreated: () => false, createdInstances: {}},
+            gameServer: {shutdownCallbacks: []},
+            app: {
+                get: (routePath) => registeredRoutes.push(['GET', routePath]),
+                post: (routePath) => registeredRoutes.push(['POST', routePath])
+            },
+            serverToServerMessengerProps: ServerMessengerPropsBuilder.createShared('', {}, '')
+        };
+    }
+
+    async testTheStatusRouteIsRegisteredOnlyForPost()
+    {
+        await this.test('the server status route is registered only for POST, so a GET with the token in the URL is never answered', async () => {
+            let registeredRoutes = [];
+            let serverManager = this.createServerManagerForHealth(false, registeredRoutes);
+            new ServerManagersInitializer(serverManager).initializeServerHealth();
+            serverManager.gameServer.shutdownCallbacks.pop()();
+            this.assert.deepStrictEqual(registeredRoutes, [['POST', GameConst.ROUTE_PATHS.SERVER_STATUS]]);
+        });
+    }
+
     async testTheRestartStopsThePreviousMonitor()
     {
         await this.test('the server health of a restarted server stops the previous monitor', async () => {
             let previousSampler = new ServerUsageSampler();
             let previousMonitor = new ServerHealthMonitor(this.defaultLimits, previousSampler);
             previousMonitor.start();
-            let serverManager = {
-                serverHealthMonitor: previousMonitor,
-                configManager: {getWithoutLogs: (path, defaultValue) => defaultValue},
-                loginManager: {expiringHmacToken: {}, activePlayers: new ActivePlayers()},
-                roomsManager: {isRoomCreated: () => false, createdInstances: {}},
-                gameServer: {shutdownCallbacks: []},
-                app: {get: () => true},
-                serverToServerMessengerProps: ServerMessengerPropsBuilder.createShared('', {}, '')
-            };
+            let serverManager = this.createServerManagerForHealth(previousMonitor, []);
             new ServerManagersInitializer(serverManager).initializeServerHealth();
             this.assert.strictEqual(previousMonitor.checkTimer, false);
             this.assert.strictEqual(previousSampler.eventLoopDelayHistogram.enable(), true);

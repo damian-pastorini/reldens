@@ -214,9 +214,9 @@ class LoginServerApi
         )).requestBody;
     }
 
-    static async fetchStatusToken(gameConfig, statusValue, expiresAt)
+    static async fetchStatusToken(gameConfig, statusValue, nonce, expiresAt)
     {
-        return await LoginServerApi.fetchSignedToken(gameConfig, [statusValue], expiresAt);
+        return await LoginServerApi.fetchSignedToken(gameConfig, [statusValue, nonce], expiresAt);
     }
 
 }

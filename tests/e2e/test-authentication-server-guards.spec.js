@@ -78,7 +78,7 @@ class TestAuthenticationServerGuards
             expect(await TestAuthenticationServerGuards.postDisconnect(page, rejectedRequest), rejectedRequest.token).toBe(false);
         }
         let statusValue = GameConst.HEALTH.STATUS_TOKEN_VALUE;
-        let statusToken = await LoginServerApi.fetchStatusToken(gameConfig, statusValue, validExpiration);
+        let statusToken = await LoginServerApi.fetchStatusToken(gameConfig, statusValue, validRequest.nonce, validExpiration);
         expect(
             await TestAuthenticationServerGuards.postDisconnect(
                 page,

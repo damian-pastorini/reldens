@@ -131,7 +131,7 @@ class TestMissingStateGuards extends BaseTest
 
     async testAFailedClanMemberRowDeleteKeepsThatMember()
     {
-        await this.test('a clan member row delete that fails in a disband keeps that member and the clan, the others leave', async () => {
+        await this.test('a clan member row delete that fails in a disband keeps that member, its membership and the clan, the others leave with their memberships ended', async () => {
             let deletedRows = [];
             let sentSyncs = [];
             let teamsPlugin = ClanFixturesBuilder.createTeamsPlugin({
@@ -141,18 +141,26 @@ class TestMissingStateGuards extends BaseTest
             let clan = ClanFixturesBuilder.createSyncedClan({
                 id: 10,
                 owner: {player_id: '1', playerName: 'ImRoot'},
-                members: {1: {player_id: 1}, 2: {player_id: 2}, 3: {player_id: 3}}
+                members: {1: {id: 601, player_id: 1}, 2: {id: 602, player_id: 2}, 3: {id: 603, player_id: 3}}
             }, sentSyncs);
             teamsPlugin.clans[10] = clan;
             let disbandResult = await ClanLeave.execute(ClanFixturesBuilder.createOwnerSchema(), teamsPlugin, '1');
             this.assert.deepStrictEqual(
-                [disbandResult, Object.keys(clan.members), Object.keys(teamsPlugin.clans), deletedRows, sentSyncs],
+                [
+                    disbandResult,
+                    Object.keys(clan.members),
+                    Object.keys(teamsPlugin.clans),
+                    deletedRows,
+                    sentSyncs,
+                    Object.keys(clan.serversSync.removedMembershipIds)
+                ],
                 [
                     false,
                     ['2'],
                     ['10'],
                     [{entityKey: 'clanMembers', filters: {player_id: 1, clan_id: 10}}, {entityKey: 'clanMembers', filters: {player_id: 3, clan_id: 10}}],
-                    [[TeamsConst.SYNC.MEMBERS, '10', {isDisbanded: false}]]
+                    [[TeamsConst.SYNC.MEMBERS, '10', {isDisbanded: false}]],
+                    ['601', '603']
                 ]
             );
         });
