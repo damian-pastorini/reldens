@@ -6,12 +6,15 @@
  * ended membership): removed by the owner here or by a received members change, its stored member row ID is kept as
  * removed, so the late answer of its server and an older update listing that row never add it back, while a new join
  * (a new row ID) is applied; a received disband ends that membership too, the owner removal of a member playing here
- * keeps its membership removed the same way, and a member stored without a row ID ends no membership.
+ * keeps its membership removed the same way, a member removed and joined again on another server (stored with another
+ * row ID) has only its old row ID ended, a join that replaces the row kept for the player ends the old row ID (the same
+ * row or a new member ends nothing), and a member stored without a row ID ends no membership.
  *
  */
 
 const { BaseTest } = require('./base-test');
 const { ClanServersBuilder } = require('./fixtures/clan-servers-builder');
+const { ClanFixturesBuilder } = require('./fixtures/clan-fixtures-builder');
 const { FetchStubRouteDispatcher } = require('./fixtures/fetch-stub-route-dispatcher');
 const { ClanLeave } = require('../lib/teams/server/message-actions/clan-leave');
 
@@ -22,6 +25,7 @@ class TestClanDroppedMemberMemberships extends BaseTest
     {
         super(config);
         this.clanServers = new ClanServersBuilder();
+        this.joinedAgainMember = {id: 504, player_id: 2, related_players: {name: 'Member'}};
     }
 
     async createServersWithTheMemberDropped()
@@ -107,7 +111,7 @@ class TestClanDroppedMemberMemberships extends BaseTest
 
     async testAMemberStoredWithoutARowIdEndsNoMembership()
     {
-        await this.test('a removed member stored without a row ID ends no membership, by the owner removal or by a members change', async () => {
+        await this.test('a member stored without a row ID ends no membership: removed by the owner or by a members change, or stored again with a row ID', async () => {
             let removalServers = this.createServersWithAMemberWithoutRowId();
             removalServers.first.dataServer = {getEntity: () => ({delete: async () => true})};
             let removeResult = await ClanLeave.execute(
@@ -118,6 +122,12 @@ class TestClanDroppedMemberMemberships extends BaseTest
             let changeServers = this.createServersWithAMemberWithoutRowId();
             changeServers.first.storedClanModel = {related_clan_members: [this.clanServers.storedMembers[0]]};
             let changeResult = await changeServers.first.clanCrossServerStateSync.receiveMembersChange('10', false);
+            let storedAgainServers = this.createServersWithAMemberWithoutRowId();
+            storedAgainServers.first.storedClanModel = {
+                related_clan_members: [[...this.clanServers.storedMembers].shift(), this.joinedAgainMember]
+            };
+            let storedAgainSync = storedAgainServers.first.clanCrossServerStateSync;
+            let storedAgainResult = await storedAgainSync.receiveMembersChange('10', false);
             this.assert.deepStrictEqual(
                 [
                     removeResult,
@@ -125,9 +135,79 @@ class TestClanDroppedMemberMemberships extends BaseTest
                     Object.keys(removalServers.first.clanCrossServerStateSync.removedMembershipIds),
                     changeResult,
                     Object.keys(changeServers.firstClan.clan.members),
-                    Object.keys(changeServers.first.clanCrossServerStateSync.removedMembershipIds)
+                    Object.keys(changeServers.first.clanCrossServerStateSync.removedMembershipIds),
+                    storedAgainResult,
+                    Object.keys(storedAgainServers.firstClan.clan.members),
+                    Object.keys(storedAgainSync.removedMembershipIds)
                 ],
-                [true, ['1'], [], true, ['1'], []]
+                [true, ['1'], [], true, ['1'], [], true, ['1', '2'], []]
+            );
+        });
+    }
+
+    async testAMemberJoinedAgainWithAnotherRowEndsItsOldRow()
+    {
+        await this.test('a members change of a member removed and joined again on another server ends only its old row ID and applies the new one, a later removal and a delayed update with the old row never list it', async () => {
+            let servers = this.clanServers.createServersWithClan(
+                [{playerId: '1', playerName: 'ImRoot', atk: 100}],
+                []
+            );
+            let clanSync = servers.first.clanCrossServerStateSync;
+            let ownerMember = [...this.clanServers.storedMembers].shift();
+            servers.first.storedClanModel = {related_clan_members: [ownerMember, this.joinedAgainMember]};
+            let joinedAgainResult = await clanSync.receiveMembersChange('10', false);
+            let afterJoinedAgain = [
+                joinedAgainResult,
+                servers.firstClan.clan.members['2'].id,
+                Object.keys(clanSync.removedMembershipIds)
+            ];
+            servers.first.storedClanModel = {related_clan_members: [ownerMember]};
+            let removalResult = await clanSync.receiveMembersChange('10', false);
+            this.assert.deepStrictEqual(
+                [
+                    afterJoinedAgain,
+                    removalResult,
+                    Object.keys(servers.firstClan.clan.members),
+                    ...this.clanServers.receiveMemberUpdates(servers)
+                ],
+                [[true, 504, ['502']], true, ['1'], ['502', '504'], {}, {2: '503'}]
+            );
+        });
+    }
+
+    async testAJoinReplacingTheRowOfThePlayerEndsTheOldRow()
+    {
+        await this.test('a clan join that replaces the row kept for the player ends the old row ID, the same row or a new member ends nothing, a later removal and a delayed update with the old row never list it', async () => {
+            let servers = this.clanServers.createServersWithClan(
+                [{playerId: '1', playerName: 'ImRoot', atk: 100}],
+                []
+            );
+            servers.first.dataServer = {getEntity: () => ({delete: async () => true})};
+            servers.first.clanCrossServerStateSync.sendMembersChange = async () => true;
+            let clan = servers.firstClan.clan;
+            let clanSync = servers.first.clanCrossServerStateSync;
+            let client = {ref: {readyState: 1}, send: () => true};
+            let ownerSchema = servers.firstClan.players['1'].playerSchema;
+            let joinerSchema = ClanFixturesBuilder.createOwnerSchema('3', 'Joiner');
+            let memberSchema = ClanFixturesBuilder.createOwnerSchema('2', 'Member');
+            let endedAfterJoins = [];
+            for(let joining of [
+                {playerSchema: ownerSchema, memberModel: clan.members['1']},
+                {playerSchema: joinerSchema, memberModel: {id: 505, player_id: 3}},
+                {playerSchema: memberSchema, memberModel: this.joinedAgainMember}
+            ]){
+                clan.join(joining.playerSchema, client, joining.memberModel);
+                endedAfterJoins.push(Object.keys(clanSync.removedMembershipIds));
+            }
+            let removeResult = await ClanLeave.execute(ownerSchema, servers.first, '2');
+            this.assert.deepStrictEqual(
+                [
+                    endedAfterJoins,
+                    removeResult,
+                    Object.keys(clan.members),
+                    ...this.clanServers.receiveMemberUpdates(servers)
+                ],
+                [[[], [], ['502']], true, ['1', '3'], ['502', '504'], {}, {2: '503'}]
             );
         });
     }
