@@ -475,7 +475,10 @@ REPLACE INTO `config` (`id`, `scope`, `path`, `value`, `type`) VALUES
 	(429, 'server', 'security/roomsLogin/maxJoins', '60', 2),
 	(430, 'server', 'security/roomsLogin/windowMs', '60000', 2),
 	(431, 'server', 'skins/adsKey', 'skin-ad-ticket', 1),
-	(432, 'server', 'skins/adTicketItemKey', 'skin_ad_ticket', 1);
+	(432, 'server', 'skins/adTicketItemKey', 'skin_ad_ticket', 1),
+	(433, 'server', 'players/exchanges/allowWhileDead', '0', 3),
+	(434, 'server', 'players/exchanges/reviveOptionCancels', '1', 3),
+	(435, 'server', 'players/drop/cancelsExchanges', '1', 3);
 
 REPLACE INTO `features` (`id`, `code`, `title`, `is_enabled`) VALUES
 	(1, 'chat', 'Chat', 1),

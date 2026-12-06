@@ -309,10 +309,30 @@ INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
 INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
 	('server', 'objects/timing/lockPlayer', '0', 3);
 
+-- The fishing spots rest 3 seconds after every fishing: the timing objects read the "timingCooldown" private param
+UPDATE `objects` SET `private_params` = REPLACE(`private_params`, '"fishCooldown"', '"timingCooldown"')
+	WHERE `private_params` LIKE '%"fishCooldown"%';
+
 -- One exchange per player (trader shop or player trade): off refuses a new exchange while another one is in progress,
 -- on starts the new exchange and cancels the exchanges in progress
 INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
 	('server', 'players/exchanges/newCancelsActive', '0', 3);
+
+-- Exchanges of a dead player (player trades and trader shops): off cancels them when the player dies and refuses the
+-- player trades start and accept while it is dead, on keeps them and lets it start and accept player trades
+INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
+	('server', 'players/exchanges/allowWhileDead', '0', 3);
+
+-- Exchanges kept by a dead player with a game over time out (auto revive): on cancels them when a revive option is
+-- picked (the restoration item choice, the resurrection ad start), off cancels them only at the revive time and does
+-- not offer the resurrection ad while the inventory is locked
+INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
+	('server', 'players/exchanges/reviveOptionCancels', '1', 3);
+
+-- Items drop of a dead player whose inventory is locked by an exchange kept open while dead: on cancels the exchanges
+-- first and drops the items, off keeps the exchanges and drops nothing
+INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
+	('server', 'players/drop/cancelsExchanges', '1', 3);
 
 -- Allow the default administration role to send global chat messages (only when the default value was not changed)
 UPDATE `config` SET `value` = '1,99,9000' WHERE `scope` = 'server' AND `path` = 'chat/messages/global_allowed_roles' AND `value` = '1,9000';
