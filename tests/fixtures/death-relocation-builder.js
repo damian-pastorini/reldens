@@ -9,12 +9,18 @@
  * EventEmitter, so a test can await it, and its town room loaded from the rooms manager as on the server ready. The
  * death start runs the relocator death and clears its timer. The notifier setup wires the events as the plugins do: a
  * real events manager, the ads ResurrectionAdGate (the enabled resurrection ad and another ad in the ads collection, the
- * resurrection ads key and the ads collection overridable by the setup options) answering "reldens.deathTownReviveData", and the death revive notifier sending the
- * revive message on "reldens.deathReviveNotify"; with the room client found by the player session, the
+ * resurrection ads key and the ads collection overridable by the setup options, its kept exchanges flag set as the ads
+ * plugin does it: the auto revive on with server/players/exchanges/reviveOptionCancels off, isReviveOptionCancelling
+ * reads that value for the DeathReviveRequests reviveOptionCancels prop of the tests) answering
+ * "reldens.deathTownReviveData", and the death revive notifier sending the
+ * revive message on "reldens.deathReviveNotify" (the ad reward) and "reldens.resurrectionAdClosedReviveNotify" (the ad
+ * closed without the reward) with one callback, as the actions plugin does; with the room client found by the player
+ * session, the
  * real room allowed actions check with the given room custom data (none by default) and the resurrection ad reward
  * event, the revive messages expected for the revive where the player died, with the restoration
  * item and in the town room are kept on the builder. The offline deaths setup adds the room config with the hp
- * affected property, the users manager recording the stored updates, the room activate and deactivate recording the
+ * affected property, the users manager recording the stored updates (its real UserPlayedTimeSaver loads the newest
+ * login rows from the users login rows stub), the room activate and deactivate recording the
  * player states, the scene players state handler timers (cleared through the real RoomScene method) and the
  * OfflinePlayerDeaths of the setup relocator, built as the actions plugin does it and given the users manager and the
  * login manager players room state as on the server ready; a death is
@@ -29,8 +35,10 @@ const { DeathReviveNotifier } = require('../../lib/actions/server/death-revive-n
 const { ResurrectionAdGate } = require('../../lib/ads/server/resurrection-ad-gate');
 const { PlayerDeathRelocator } = require('../../lib/actions/server/player-death-relocator');
 const { OfflinePlayerDeaths } = require('../../lib/actions/server/offline-player-deaths');
+const { UserPlayedTimeSaver } = require('../../lib/users/server/user-played-time-saver');
 const { RoomScene } = require('../../lib/rooms/server/scene');
 const { ActionsConst } = require('../../lib/actions/constants');
+const { InventoryConst } = require('../../lib/inventory/constants');
 const { AdsConst } = require('../../lib/ads/constants');
 const { GameConst } = require('../../lib/game/constants');
 const { sc, EventsManager } = require('@reldens/utils');
@@ -159,15 +167,20 @@ class DeathRelocationBuilder
                 'adsCollection',
                 {[this.resurrectionAd.id]: this.resurrectionAd, [this.otherAd.id]: this.otherAd}
             ),
-            maximumDuration: AdsConst.VIDEOS_MAXIMUM_DURATION
+            maximumDuration: AdsConst.VIDEOS_MAXIMUM_DURATION,
+            adStartKeepsExchanges: setup.relocator.autoReviveEnabled && !this.isReviveOptionCancelling(
+                setup.relocator.config
+            )
         });
         setup.events.on('reldens.deathTownReviveData', (event) => setup.gate.appendResurrectionAdOffer(event));
         setup.notifier = new DeathReviveNotifier({playerDeathRelocator: setup.relocator, events: setup.events});
-        setup.events.on('reldens.deathReviveNotify', (event) => setup.notifier.notifyClient(
+        let notifyRoomPlayerClient = (event) => setup.notifier.notifyClient(
             event.room.getClientById(event.playerSchema.sessionId),
             event.playerSchema,
             event.room
-        ));
+        );
+        setup.events.on('reldens.deathReviveNotify', notifyRoomPlayerClient);
+        setup.events.on('reldens.resurrectionAdClosedReviveNotify', notifyRoomPlayerClient);
         setup.notify = () => setup.notifier.notifyClient(setup.client, setup.playerSchema, setup.room);
         return setup;
     }
@@ -200,6 +213,7 @@ class DeathRelocationBuilder
             updatePlayerStatByIds: async (playerId, statId, patch) => setup.storedUpdates.push(['stat', playerId, statId, patch]),
             updateUserStateByPlayerId: async (playerId, state) => setup.storedUpdates.push(['state', playerId, state])
         };
+        setup.usersManager.userPlayedTimeSaver = new UserPlayedTimeSaver({usersManager: setup.usersManager});
         setup.room.deactivatePlayer = (playerSchema, inState) => playerSchema.inState = inState;
         setup.activatedStates = [];
         setup.room.activatePlayer = (playerSchema, inState) => {
@@ -262,6 +276,18 @@ class DeathRelocationBuilder
             reviveDelayMs: sc.get(sc.get(setup.room.events.emittedEvents.find(isRestoredEvent), 'event', {}), 'reviveDelayMs', false),
             isNewDeathEmitted: setup.room.events.emittedEvents.some(emitted => 'reldens.playerDeath' === emitted.eventName)
         };
+    }
+
+    /**
+     * @param {Object} config
+     * @returns {boolean}
+     */
+    isReviveOptionCancelling(config)
+    {
+        return config.getWithoutLogs(
+            InventoryConst.EXCHANGES.CONFIG_PATHS.REVIVE_OPTION_CANCELS,
+            InventoryConst.EXCHANGES.DEFAULTS.REVIVE_OPTION_CANCELS
+        );
     }
 
     /**
