@@ -91,11 +91,7 @@ class TestTimingObjectsDeaths
 
     static async runKillCancelTest(context)
     {
-        let mining = await TestTimingObjectsDeaths.killDuringMining(
-            context,
-            {[ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false},
-            {}
-        );
+        let mining = await TestTimingObjectsDeaths.killDuringMining(context, DeathReviveSteps.TELEPORT_OFF, {});
         await TestTimingObjectsDeaths.expectCancelledWithNoReward(context, mining, 'The killing hit cancels the mining');
     }
 
@@ -113,7 +109,7 @@ class TestTimingObjectsDeaths
     {
         let mining = await TestTimingObjectsDeaths.killDuringMining(
             context,
-            {[ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false},
+            DeathReviveSteps.TELEPORT_OFF,
             {lockPlayer: true}
         );
         await TestTimingObjectsDeaths.expectCancelledWithNoReward(context, mining, 'The killing hit cancels the locked mining');
