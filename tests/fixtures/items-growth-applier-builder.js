@@ -3,15 +3,18 @@
  * Reldens - ItemsGrowthApplierBuilder
  *
  * Builds the items growth setup over the real @reldens/items-system classes: the player schema as the owner of a real
- * items manager, a growing sword with real modifiers over the player stats, the items_inventory repository returning
- * the given stored rows (recording the loads and the updates), the class path recording its listened events, the chat
- * client recording the sent messages and the items updates fired by the manager.
+ * items server (its manager and its Sender with the customData sent on the item growth, as the PlayerSubscriber sets
+ * it), a growing sword with real modifiers over the player stats, the items_inventory repository returning the given
+ * stored rows (recording the loads and the updates), the class path recording its listened events, and the room client
+ * of the Sender splitting what it gets: the item growth messages (the loaded growth sent by sendItemGrowthData and the
+ * level ups sent on GROWTH_LEVEL_UP_AFTER) as the updated items, the other items messages, and the chat messages
+ * (through sendChatMessage, so a test can fail only the chat send).
  *
  */
 
 const { GameplayPlayerBuilder } = require('./gameplay-player-builder');
 const { ItemsGrowthApplier } = require('../../lib/inventory/server/items-growth-applier');
-const { ItemsManager, ItemEquipment, ItemsEvents } = require('@reldens/items-system');
+const { ItemsServer, ItemEquipment, ItemsConst } = require('@reldens/items-system');
 const { SkillsEvents } = require('@reldens/skills');
 const { Modifier, ModifierConst } = require('@reldens/modifiers');
 const { EventsManager, sc } = require('@reldens/utils');
@@ -94,6 +97,30 @@ class ItemsGrowthApplierBuilder
     }
 
     /**
+     * @param {Array<Object>} updatedItems
+     * @returns {Object}
+     */
+    createRoomClient(updatedItems)
+    {
+        let roomClient = {sentMessages: [], itemsMessages: []};
+        roomClient.sendChatMessage = (message) => roomClient.sentMessages.push(message);
+        roomClient.send = (message) => {
+            if(ItemsConst.ACTION_ITEM_GROWTH === message.act){
+                updatedItems.push({key: message.item.key, customData: message.item.customData});
+                return true;
+            }
+            if(0 === String(message.act).indexOf(ItemsConst.ACTIONS_PREF)){
+                roomClient.itemsMessages.push(message);
+                return true;
+            }
+            roomClient.sendChatMessage(message);
+            return true;
+        };
+        roomClient.broadcast = (message) => roomClient.itemsMessages.push(message);
+        return roomClient;
+    }
+
+    /**
      * @param {Array<Object>} storedRows
      * @returns {Object}
      */
@@ -101,26 +128,22 @@ class ItemsGrowthApplierBuilder
     {
         let repository = this.createRepository(storedRows);
         let playerSchema = GameplayPlayerBuilder.createPlayerSchema({stats: {atk: 100, speed: 1}});
-        let inventoryManager = new ItemsManager({
+        let updatedItems = [];
+        let chatClient = this.createRoomClient(updatedItems);
+        let inventoryServer = new ItemsServer({
             owner: playerSchema,
             ownerIdProperty: 'player_id',
-            eventsManager: new EventsManager()
+            eventsManager: new EventsManager(),
+            client: chatClient
         });
+        inventoryServer.client.sendProperties[ItemsConst.ACTION_ITEM_GROWTH].send.push('customData');
+        let inventoryManager = inventoryServer.manager;
         let classPath = {listenedEvents: {}};
         classPath.listenEvent = (eventName, callback) => classPath.listenedEvents[eventName] = callback;
         classPath.getOwnerUniqueEventKey = (suffix) => 'player-7-'+suffix;
         classPath.getOwnerEventKey = () => 'player-7';
         playerSchema.skillsServer = {classPath};
-        let chatClient = {sentMessages: []};
-        chatClient.send = (message) => chatClient.sentMessages.push(message);
-        let inventoryServer = {manager: inventoryManager, client: {client: chatClient}};
         playerSchema.inventory = inventoryServer;
-        let updatedItems = [];
-        inventoryManager.listenEvent(
-            ItemsEvents.UPDATE_ITEM,
-            (item) => updatedItems.push({key: item.key, customData: item.customData}),
-            'testUpdatedItems'
-        );
         let setup = {
             repository,
             itemsGrowthApplier: new ItemsGrowthApplier({dataServer: {getEntity: () => repository}}),
