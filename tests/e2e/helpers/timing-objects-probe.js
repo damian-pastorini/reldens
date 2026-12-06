@@ -8,7 +8,8 @@
  * the object interaction messages the room hands to an object counted from now on (every "oi" act, whatever its id),
  * its stop held for the group (the checks interval finds a player gone and stops nothing, like a player that leaves in
  * the last checks interval before the timer ends, so the completion runs for a player that left the room),
- * the timing state of an object (its position, interaction area, cancel rules and player lock, running or not, its body state,
+ * the timing state of an object (its position, interaction area, cancel rules and player lock, running or not, its
+ * cooldown, the end time of its rest and whether it rests after its last ended timing, its body state,
  * whether its shapes still collide and the respawn timer set by its last completion), the respawn of an object pinned
  * for the group to the free respawn tile closest to the place it leaves among the tiles farther than its interaction
  * area plus half a tile from a given player (instead of a random tile, which can be the same tile or one next to it;
@@ -95,6 +96,9 @@ class TimingObjectsProbe
             cancelOnOutOfRange: true === timingObject.cancelOnOutOfRange,
             lockPlayer: Boolean(timingObject.lockPlayer),
             isActive: true === timingObject.isActive,
+            timingCooldown: Number(timingObject.timingCooldown || 0),
+            cooldownEndTime: Number(timingObject.cooldownEndTime || 0),
+            isResting: Date.now() < Number(timingObject.cooldownEndTime || 0),
             inState: sc.get(sc.get(objectBody, 'bodyState', {}), 'inState', 0),
             collides: objectBody.shapes.every(shape => objectBody.originalCollisionGroup === shape.collisionGroup),
             respawnTimer: Boolean(timingObject.respawnTimer),
