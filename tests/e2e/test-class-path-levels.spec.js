@@ -8,7 +8,10 @@
  * the level with a stored label shows the new level texts and label, adds the stored skills of that level to the skill
  * bar, plays the default level animation and applies the stored level modifiers to the stats; one experience that
  * reaches several levels applies the modifiers of every passed level (the generated levels use the modifiers of the
- * last stored level below them); on the top level the experience is added with no level up or stat change; the level
+ * last stored level below them); every level up saves and sends the player stats once and an experience with no level
+ * up never ("reldens.savePlayerStatsUpdateClient", the forest enemies disabled first, counted once the shown texts
+ * follow the experience, ISSUE #588); on
+ * the top level the experience is added with no level up or stat change; the level
  * and experience are stored and shown again after a new login; the room change keeps the shown texts and the skill
  * buttons once; and the experience and level up of the first player leave the texts of the second one.
  *
@@ -21,6 +24,8 @@ const { AutoRecoverySteps } = require('./helpers/auto-recovery-steps');
 const { SceneSpritesRecorder } = require('./helpers/scene-sprites-recorder');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { Navigation } = require('./helpers/navigation');
+const { ServerEventsApi } = require('./helpers/server-events-api');
+const { RoomObjectsApi } = require('./helpers/room-objects-api');
 const { Login } = require('./helpers/login');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
@@ -121,6 +126,13 @@ class TestClassPathLevels
         return await PlayerLevelSteps.fetchLiveLevel(context.gameConfig);
     }
 
+    static async recordStatsUpdates(context)
+    {
+        await RoomObjectsApi.disableEnemies(context.gameConfig, Login.FOREST_ROOM_NAME);
+        await ServerEventsApi.record(context, [ServerEventsApi.STATS_UPDATE_EVENT]);
+        return await context.page.evaluate(() => window.reldens.activeRoomEvents.room.sessionId);
+    }
+
     static async runShownLevelTest(context)
     {
         TestClassPathLevels.setTimeOut(context);
@@ -140,11 +152,19 @@ class TestClassPathLevels
         let live = await TestClassPathLevels.enterOnLevel(context, Number(labeledLevel.key) - 1, 0);
         expect(live.nextLevelExperience, 'The next level is the labeled one').toBe(Number(labeledLevel.required_experience));
         await SceneSpritesRecorder.start(context.page);
+        let sessionId = await TestClassPathLevels.recordStatsUpdates(context);
         let leveled = await TestClassPathLevels.gainLevelExperience(context, live);
         expect(leveled.classPathLabel, 'The class path label changes to the stored label of the level').toBe(
             classPathData.labels.find(labelRow => labelRow.level_id === labeledLevel.id).label
         );
         await PlayerLevelSteps.expectShownLevel(context.page, leveled, 'The shown level texts follow the level up');
+        await ServerEventsApi.expectStatsUpdates(
+            context,
+            sessionId,
+            Login.FOREST_ROOM_NAME,
+            1,
+            'The level up saves and sends the player stats once'
+        );
         let levelSkillsIds = classPathData.levelSkills.filter(row => row.level_id === labeledLevel.id).map(row => row.skill_id);
         expect(levelSkillsIds.length, 'The labeled level must give skills').toBeGreaterThan(0);
         for(let skillId of levelSkillsIds){
@@ -171,6 +191,7 @@ class TestClassPathLevels
         let firstLevel = Number([...classPathData.levels].shift().key);
         let labeledLevel = TestClassPathLevels.labeledLevel(classPathData);
         let live = await TestClassPathLevels.enterOnLevel(context, firstLevel, 0);
+        let sessionId = await TestClassPathLevels.recordStatsUpdates(context);
         await ItemGrowthSteps.addExperience(
             context.gameConfig,
             context.gameConfig.e2ePlayerName,
@@ -180,6 +201,15 @@ class TestClassPathLevels
             async () => (await PlayerLevelSteps.fetchLiveLevel(context.gameConfig)).level,
             {message: 'One experience reaches several levels', timeout: TimeConstants.SERVER_RESPONSE}
         ).toBe(Number(labeledLevel.key));
+        let leveled = await PlayerLevelSteps.fetchLiveLevel(context.gameConfig);
+        await PlayerLevelSteps.expectShownLevel(context.page, leveled, 'The shown texts follow the last passed level');
+        await ServerEventsApi.expectStatsUpdates(
+            context,
+            sessionId,
+            Login.FOREST_ROOM_NAME,
+            Number(labeledLevel.key) - firstLevel,
+            'Every passed level saves and sends the player stats once'
+        );
         await TestClassPathLevels.expectStatsIncreased(
             context.gameConfig,
             live.stats,
@@ -195,6 +225,7 @@ class TestClassPathLevels
         let classPathData = await PlayerLevelSteps.loadClassPathData(context.gameConfig);
         let topLevel = [...classPathData.levels].pop();
         let live = await TestClassPathLevels.enterOnLevel(context, Number(topLevel.key), Number(topLevel.required_experience));
+        let sessionId = await TestClassPathLevels.recordStatsUpdates(context);
         await ItemGrowthSteps.addExperience(
             context.gameConfig,
             context.gameConfig.e2ePlayerName,
@@ -212,6 +243,13 @@ class TestClassPathLevels
             [live.level, expectedExperience, live.stats]
         );
         await PlayerLevelSteps.expectShownLevel(context.page, topLive, 'The shown texts follow the top level experience');
+        await ServerEventsApi.expectStatsUpdates(
+            context,
+            sessionId,
+            Login.FOREST_ROOM_NAME,
+            0,
+            'The experience with no level up never saves or sends the player stats'
+        );
     }
 
     static async runNewLoginTest(context)
