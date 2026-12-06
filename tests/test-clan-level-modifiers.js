@@ -12,7 +12,8 @@ const { ClanJoin } = require('../lib/teams/server/message-actions/clan-join');
 const { ChatMessageActions } = require('../lib/teams/server/message-actions/chat-message-actions');
 const { TeamsConst } = require('../lib/teams/constants');
 const { Modifier } = require('@reldens/modifiers');
-const { EventsManager } = require('@reldens/utils');
+const { LoggerOutputCapture } = require('./fixtures/logger-output-capture');
+const { EventsManager, Logger } = require('@reldens/utils');
 
 class TestClanLevelModifiers extends BaseTest
 {
@@ -93,6 +94,41 @@ class TestClanLevelModifiers extends BaseTest
             let clan = await ClanFactory.create(10, playerSchema, {}, {}, teamsPlugin);
             this.assert.deepStrictEqual(clan.players, {});
             this.assert.strictEqual(playerSchema.stats.atk, 100);
+        });
+    }
+
+    async createClanFromLoad(loadClanModel)
+    {
+        let createdClan = {};
+        let teamsPlugin = {clans: {}, dataServer: {getEntity: () => ({loadByIdWithRelations: loadClanModel})}};
+        createdClan.loggedText = await LoggerOutputCapture.capture(Logger.logLevels.error, async () => {
+            createdClan.clan = await ClanFactory.create(10, ClanFixturesBuilder.createPlayerSchema(), {}, {}, teamsPlugin);
+        });
+        return createdClan;
+    }
+
+    async testARejectedClanLoadIsLoggedAndCreatesNoClan()
+    {
+        await this.test('a rejected clan load is logged with its error and creates no clan', async () => {
+            let createdClan = await this.createClanFromLoad(
+                async () => Promise.reject({message: 'Storage unavailable.'})
+            );
+            let loggedText = createdClan.loggedText;
+            this.assert.strictEqual(createdClan.clan, false);
+            this.assert.ok(loggedText.includes('Clan with ID \\"10\\" could not be loaded.'), loggedText);
+            this.assert.ok(loggedText.includes('Storage unavailable.'), loggedText);
+            this.assert.ok(loggedText.includes('Clan not found by ID \\"10\\".'), loggedText);
+        });
+    }
+
+    async testAMissingClanCreatesNoClan()
+    {
+        await this.test('a clan the storage does not find logs it as not found and creates no clan', async () => {
+            let createdClan = await this.createClanFromLoad(async () => false);
+            let loggedText = createdClan.loggedText;
+            this.assert.strictEqual(createdClan.clan, false);
+            this.assert.ok(loggedText.includes('Clan not found by ID \\"10\\".'), loggedText);
+            this.assert.strictEqual(loggedText.includes('could not be loaded'), false);
         });
     }
 
