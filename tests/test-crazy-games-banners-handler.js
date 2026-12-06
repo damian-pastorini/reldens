@@ -7,7 +7,11 @@
  * configured); a UI banner is requested only on opening its referenced UI or any UI with ANY, hidden on the UI close,
  * reused inside the refresh time and regenerated after it; a banner without banner data, UI references or a valid
  * size is not created, and a UI banner that could not be created is not stored, so its UI close and reopen keep
- * working; a responsive banner uses requestResponsiveBanner; and an SDK request error answers false without throwing.
+ * working; the close of a box without an open button (the minimap, an object dialog) keeps the UI banners as they were
+ * (ISSUE #612), and the close of a UI with no banner of its own keeps the banner of another UI visible; a responsive
+ * banner uses requestResponsiveBanner; the SDK enabled check is awaited (an async isEnabled like the provider one), so
+ * while the SDK environment is disabled no banner, responsive banner or UI banner adds its container (ISSUE #641); and
+ * an SDK request error answers false without throwing.
  *
  */
 
@@ -51,7 +55,7 @@ class TestCrazyGamesBannersHandler extends BaseTest
                 requestResponsiveBanner: async (containerId) => setup.requests.push(containerId)
             }},
             hasAdblock: async () => false,
-            isEnabled: () => true
+            isEnabled: async () => sc.get(setup, 'enabled', true)
         });
     }
 
@@ -165,6 +169,36 @@ class TestCrazyGamesBannersHandler extends BaseTest
         });
     }
 
+    async testTheCloseOfABoxWithoutOpenButtonKeepsTheUiBanner()
+    {
+        await this.test('the close of a box without an open button (minimap, object dialog) keeps the UI banner as it was', async () => {
+            let setup = {};
+            let handler = await this.activateUiBanner(setup, ['inventory']);
+            await setup.listeners['reldens.openUI']({openButton: {id: 'inventory'}});
+            let banner = handler.activeBanners['banner-ui-inventory'].banner;
+            await setup.listeners['reldens.closeUI']({closeButton: {id: 'minimap-close'}});
+            await setup.listeners['reldens.closeUI']({closeButton: {id: 'box-close-1'}, openButton: null});
+            this.assert.deepStrictEqual([banner.classes, setup.requests.length], [['ads-banner-container'], 1]);
+        });
+    }
+
+    async testTheCloseOfAnotherUiKeepsTheUiBanner()
+    {
+        await this.test('the close of a UI with no banner of its own keeps the banner of another UI visible', async () => {
+            let setup = {};
+            let handler = await this.activateUiBanner(setup, ['inventory', 'equipment']);
+            await setup.listeners['reldens.openUI']({openButton: {id: 'inventory'}});
+            let banner = handler.activeBanners['banner-ui-inventory'].banner;
+            await setup.listeners['reldens.closeUI'](
+                {closeButton: {id: 'equipment-close'}, openButton: {id: 'equipment'}}
+            );
+            this.assert.deepStrictEqual(
+                [banner.classes, Object.keys(handler.activeBanners), setup.requests.length],
+                [['ads-banner-container'], ['banner-ui-inventory'], 1]
+            );
+        });
+    }
+
     async testAResponsiveBannerIsRequestedThroughTheResponsiveRequest()
     {
         await this.test('a responsive banner is requested through requestResponsiveBanner with its container', async () => {
@@ -178,6 +212,29 @@ class TestCrazyGamesBannersHandler extends BaseTest
             this.assert.deepStrictEqual(
                 [setup.appended, banner.classes, sc.hasOwn(banner.styles, 'width'), banner.styles.top, banner.styles.position],
                 [[banner], ['ads-banner-container'], false, '5px', 'absolute']
+            );
+        });
+    }
+
+    async testNoBannerIsCreatedWhileTheSdkEnvironmentIsDisabled()
+    {
+        await this.test('a banner, a responsive banner or a UI banner adds no container while the SDK is disabled', async () => {
+            let setup = {enabled: false};
+            let handler = await this.activateUiBanner(setup, ['inventory']);
+            await setup.listeners['reldens.openUI']({openButton: {id: 'inventory'}});
+            let fullTimeCreated = await handler.activateAdBanner({
+                id: 'banner-full',
+                bannerData: {fullTime: true},
+                styles: {width: '728', height: '90'}
+            });
+            let responsiveCreated = await handler.activateAdBanner({
+                id: 'banner-responsive',
+                bannerData: {fullTime: true, responsive: true},
+                styles: {top: '5px'}
+            });
+            this.assert.deepStrictEqual(
+                [fullTimeCreated, responsiveCreated, handler.activeBanners, setup.requests, setup.appended],
+                [false, false, {}, [], []]
             );
         });
     }
