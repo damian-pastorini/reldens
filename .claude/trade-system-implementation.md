@@ -42,11 +42,27 @@ trade). `server/players/exchanges/newCancelsActive` (default `0`) decides what a
 - the accepting player cancels its own previous exchange (its own pending invite) and clears its own
   `tradeInvitedSessionId`, so that old invite can never be accepted or declined later to join or cancel the new trade
 - the inviter becomes the exchange initializer again (`exchangeInitializerId`), since `initializeExchangeBetween()` resets
-  the exchange data, so `isMyTrade()` keeps the inviter on the `A` side and the accepting player on the `B` side
+  the exchange data, so `runTradeAction()` keeps the inviter on the `A` side and the accepting player on the `B` side
 - both players share the inviter exchange platform and both receive the trade box (`ExchangeUpdateSender.send()`)
 
 A trade action is accepted only from the two players of that exchange, an equipped item is never pushed for exchange
 (`Processor`), and the use or equip of an item is refused while the inventory is locked.
+
+`InventoryActionsGuard` (`lib/inventory/server/inventory-actions-guard.js`) refuses the actions of the player state: a
+dead or disabled player can not use or equip an item, a disabled player can not start or accept a trade, and a dead one
+only with `server/players/exchanges/allowWhileDead` on (default `0`); an invite accepted from a starter that can not
+start a trade is refused and cancelled. With that option off the death cancels the open trade (the inventory plugin on
+`reldens.playerDeath`), and every revive cancels it whatever the option, always through
+`Processor.cancelActiveExchanges()` (see the "Exchanges and the death" section of `gameplay-features.md`).
+
+A trade closed by the server (`closeTradeAction()` without a client: the player removed from the room or its
+exchanges cancelled) closes the trade box on both clients, one closed by a player closes it on the partner client. A
+started trade that ends fires the package `ItemsEvents.EXCHANGE.FINALIZED` (finalized) or
+`ItemsEvents.EXCHANGE.BEFORE_CANCEL` (closed by a player or by the server, replaced by a new trade or left by its
+partner), and the dead players of the trade are told their death revive box again
+(`DeathReviveNotifier.notifyExchangePlayers()`). Both are emitted on the server events manager the plugins listen on:
+`Processor.init()` requires it as `eventsManager` and gives it to the `ExchangePlatform` (the room events for a player
+trade, the trader object events for a trader shop).
 
 ## Three Column Structure
 
