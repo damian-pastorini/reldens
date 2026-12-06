@@ -4,10 +4,13 @@
  *
  * Tests the values the server accepts on the registration and the login, sent directly through the game manager as a
  * modified client would do it: the invalid usernames, emails (malformed, with the markup characters or a quote of
- * tests/fixtures/markup-injection-payloads.json, too long or not a string) and passwords are rejected and create nothing, the email
- * already in use is rejected and counted, an existing username goes through the login path, the exact limits are
- * accepted, and the login handles metacharacters, oversized values, another letter case and an empty password. The
- * limits come from the stored config.
+ * tests/fixtures/markup-injection-payloads.json, too long or not a string) and passwords are rejected and create
+ * nothing, the email already in use is rejected and counted, an existing username goes through the login path, the
+ * exact limits are accepted, and the login handles metacharacters, oversized values, another letter case and an empty
+ * password. The limits come from the stored config. Each invalid username or email emits
+ * "reldens.registrationInvalidUsernameOrEmail" once and each email in use "reldens.registrationEmailInUse" once (with the
+ * user of that email), the invalid password and the number username (refused by the login request before the
+ * registration runs) none of the rejected registration events (ISSUE #587).
  *
  */
 
@@ -16,8 +19,10 @@ const { DirectFormSubmit } = require('./helpers/direct-form-submit');
 const { Login } = require('./helpers/login');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { SecurityApi } = require('./helpers/security-api');
+const { ServerEventsApi } = require('./helpers/server-events-api');
 const { Selectors } = require('./selectors');
 const MarkupInjectionPayloads = require('../fixtures/markup-injection-payloads.json');
+const { sc } = require('@reldens/utils');
 let test = BaseE2eTest.test;
 let expect = BaseE2eTest.expect;
 
@@ -41,7 +46,8 @@ class TestAuthenticationRegistration
         let validValues = {
             username: uniqueName,
             email: uniqueName+'@yourgame.com',
-            password: DirectFormSubmit.VALID_PASSWORD
+            password: DirectFormSubmit.VALID_PASSWORD,
+            invalidParamsEmits: 1
         };
         let invalidCases = [
             {...validValues, label: 'short username', username: 'x'.repeat(limits.usernameMinimum - 1)},
@@ -49,8 +55,13 @@ class TestAuthenticationRegistration
             {...validValues, label: 'invalid characters', username: uniqueName+' !'},
             {...validValues, label: 'malformed email', email: 'not-an-email'},
             {...validValues, label: 'long email', email: 'x'.repeat(limits.emailMaximum)+'@yourgame.com'},
-            {...validValues, label: 'long password', password: 'x'.repeat(limits.passwordMaximum + 1)},
-            {...validValues, label: 'number username', username: 12345},
+            {
+                ...validValues,
+                label: 'long password',
+                password: 'x'.repeat(limits.passwordMaximum + 1),
+                invalidParamsEmits: 0
+            },
+            {...validValues, label: 'number username', username: 12345, invalidParamsEmits: 0},
             {...validValues, label: 'number email', email: 12345}
         ];
         for(let email of [MarkupInjectionPayloads.emailWithMarkup, MarkupInjectionPayloads.emailWithQuote]){
@@ -59,43 +70,67 @@ class TestAuthenticationRegistration
         return invalidCases;
     }
 
-    static async runInvalidValuesTest(page, screenshots, gameConfig, longRun)
+    static async runInvalidValuesTest(context)
     {
+        let gameConfig = context.gameConfig;
+        await ServerEventsApi.record(context, DirectFormSubmit.REJECTED_REGISTRATION_EVENTS);
         let invalidCases = TestAuthenticationRegistration.createInvalidCases(
             await TestAuthenticationRegistration.fetchLimits(gameConfig)
         );
+        let emitsByUsername = {};
         for(let invalidCase of invalidCases){
-            await DirectFormSubmit.submit(
-                page,
-                DirectFormSubmit.createRegistration(invalidCase.username, invalidCase.email, invalidCase.password),
-                true
+            let username = invalidCase.username;
+            await DirectFormSubmit.submitRejectedRegistration(
+                context,
+                DirectFormSubmit.createRegistration(username, invalidCase.email, invalidCase.password),
+                invalidCase.label
             );
-            await DirectFormSubmit.expectFormError(page, Selectors.registerResponse.error, longRun, invalidCase.label);
             expect(
                 await E2eSeedAndRestoreApi.loadRows(gameConfig, 'users', {email: String(invalidCase.email)}),
                 invalidCase.label+' must create nothing'
             ).toEqual([]);
+            emitsByUsername[username] = sc.get(emitsByUsername, username, 0) + invalidCase.invalidParamsEmits;
+            await DirectFormSubmit.expectRejectedRegistrationEvents(
+                context,
+                username,
+                DirectFormSubmit.INVALID_USERNAME_OR_EMAIL_EVENT,
+                emitsByUsername[username],
+                false
+            );
         }
-        await screenshots.capture(page, 'invalid-registration-values');
+        await context.screenshots.capture(context.page, 'invalid-registration-values');
     }
 
-    static async runEmailInUseTest(page, screenshots, gameConfig, longRun)
+    static async runEmailInUseTest(context)
     {
+        let gameConfig = context.gameConfig;
+        await ServerEventsApi.record(context, DirectFormSubmit.REJECTED_REGISTRATION_EVENTS);
+        let storedUser = (await E2eSeedAndRestoreApi.loadRows(
+            gameConfig,
+            'users',
+            {email: gameConfig.adminUser}
+        )).shift();
         for(let email of [gameConfig.adminUser, gameConfig.adminUser.toUpperCase()]){
             let username = DirectFormSubmit.createUniqueName();
-            await DirectFormSubmit.submit(
-                page,
+            await DirectFormSubmit.submitRejectedRegistration(
+                context,
                 DirectFormSubmit.createRegistration(username, email, DirectFormSubmit.VALID_PASSWORD),
-                true
+                email
             );
-            await DirectFormSubmit.expectFormError(page, Selectors.registerResponse.error, longRun, email);
             expect(await E2eSeedAndRestoreApi.loadRows(gameConfig, 'users', {username}), email).toEqual([]);
             expect(
                 (await SecurityApi.fetchIdentityState(gameConfig, username)).hits,
                 'The attempt must count as a failed login'
             ).toBe(1);
+            await DirectFormSubmit.expectRejectedRegistrationEvents(
+                context,
+                username,
+                DirectFormSubmit.EMAIL_IN_USE_EVENT,
+                1,
+                'username:'+storedUser.username
+            );
         }
-        await screenshots.capture(page, 'registration-email-in-use');
+        await context.screenshots.capture(context.page, 'registration-email-in-use');
     }
 
     static async runExistingUsernameTest(page, screenshots, gameConfig, longRun)
@@ -191,11 +226,15 @@ class TestAuthenticationRegistration
     static run()
     {
         test.describe('Authentication Registration', () => {
-            test('invalid registration values are rejected by the server', async ({ page, screenshots, gameConfig, longRun }) => {
-                await TestAuthenticationRegistration.runInvalidValuesTest(page, screenshots, gameConfig, longRun);
+            test('invalid registration values are rejected by the server', async ({ page, screenshots, gameConfig, longRun, e2eGroup }) => {
+                await TestAuthenticationRegistration.runInvalidValuesTest(
+                    {page, screenshots, gameConfig, longRun, e2eGroup}
+                );
             });
-            test('registration with an email in use is rejected and counted', async ({ page, screenshots, gameConfig, longRun }) => {
-                await TestAuthenticationRegistration.runEmailInUseTest(page, screenshots, gameConfig, longRun);
+            test('registration with an email in use is rejected and counted', async ({ page, screenshots, gameConfig, longRun, e2eGroup }) => {
+                await TestAuthenticationRegistration.runEmailInUseTest(
+                    {page, screenshots, gameConfig, longRun, e2eGroup}
+                );
             });
             test('registration with an existing username goes through the login path', async ({ page, screenshots, gameConfig, longRun }) => {
                 await TestAuthenticationRegistration.runExistingUsernameTest(page, screenshots, gameConfig, longRun);
