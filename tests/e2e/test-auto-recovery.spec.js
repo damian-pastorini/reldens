@@ -39,7 +39,6 @@ let expect = BaseE2eTest.expect;
 class TestAutoRecovery
 {
 
-    static LOW_LIFE = 1;
     static LONG_RUN_PLAYER_RECOVERED_LIFE = 30;
     static LONG_RUN_ENEMY_RECOVERED_LIFE = 10;
     static LONG_RUN_CHASE_RECOVERED_LIFE = 10;
@@ -55,7 +54,7 @@ class TestAutoRecovery
             +startDelayMs+'ms start delay';
     }
 
-    static async expectDelayedRecovery(page, recoveryTimes, fetchLife, label, lowLife = TestAutoRecovery.LOW_LIFE)
+    static async expectDelayedRecovery(page, recoveryTimes, fetchLife, label, lowLife = AutoRecoverySteps.LOW_LIFE)
     {
         await page.waitForTimeout(Math.max(
             0,
@@ -88,7 +87,7 @@ class TestAutoRecovery
         await LongRunShowcase.showStep(
             page,
             TestAutoRecovery.createRecoveryStep(
-                'The player life is lowered to '+TestAutoRecovery.LOW_LIFE,
+                'The player life is lowered to '+AutoRecoverySteps.LOW_LIFE,
                 TestAutoRecovery.LONG_RUN_PLAYER_RECOVERED_LIFE,
                 recoveryTimes.startDelayMs
             ),
@@ -97,14 +96,14 @@ class TestAutoRecovery
         recoveryTimes.loweredAt = await AutoRecoverySteps.lowerPlayerLife(
             gameConfig,
             playerName,
-            TestAutoRecovery.LOW_LIFE
+            AutoRecoverySteps.LOW_LIFE
         );
         await screenshots.capture(page, 'player-life-lowered');
         let fetchServerPlayerLife = async () => (await fetchPlayer()).life;
         await TestAutoRecovery.expectDelayedRecovery(page, recoveryTimes, fetchServerPlayerLife, 'The player life');
         await page.waitForFunction(
             (lowLife) => Number(window.reldens.playerData.stats.hp) > lowLife,
-            TestAutoRecovery.LOW_LIFE,
+            AutoRecoverySteps.LOW_LIFE,
             {timeout: recoveryTimeout}
         );
         await LongRunShowcase.showStep(page, 'The player life grows on every recovery tick', longRun);
@@ -112,7 +111,7 @@ class TestAutoRecovery
             page,
             async () => await page.evaluate(
                 (shownLife) => Number(window.reldens.playerData.stats.hp) >= shownLife,
-                TestAutoRecovery.LOW_LIFE
+                AutoRecoverySteps.LOW_LIFE
                 + AutoRecoverySteps.RECOVERY_TICKS * TestAutoRecovery.LONG_RUN_PLAYER_RECOVERED_LIFE
             ),
             'The player life must grow on every recovery tick',
@@ -168,7 +167,7 @@ class TestAutoRecovery
         await LongRunShowcase.showStep(
             page,
             TestAutoRecovery.createRecoveryStep(
-                'The enemy life is lowered to '+TestAutoRecovery.LOW_LIFE,
+                'The enemy life is lowered to '+AutoRecoverySteps.LOW_LIFE,
                 TestAutoRecovery.LONG_RUN_ENEMY_RECOVERED_LIFE,
                 recoveryTimes.startDelayMs
             ),
@@ -178,13 +177,13 @@ class TestAutoRecovery
             gameConfig,
             Login.FOREST_ROOM_NAME,
             enemyKey,
-            TestAutoRecovery.LOW_LIFE
+            AutoRecoverySteps.LOW_LIFE
         );
         recoveryTimes.loweredAt = Date.now();
         expect(enemyLife.life, 'The enemy life must be lowered: '+sc.get(enemyLife, 'error', '')).toBe(
-            TestAutoRecovery.LOW_LIFE
+            AutoRecoverySteps.LOW_LIFE
         );
-        expect(enemyLife.totalLife, 'The enemy must have room to recover').toBeGreaterThan(TestAutoRecovery.LOW_LIFE);
+        expect(enemyLife.totalLife, 'The enemy must have room to recover').toBeGreaterThan(AutoRecoverySteps.LOW_LIFE);
         await screenshots.capture(page, 'enemy-life-lowered');
         let fetchServerEnemyLife = async () => (await GameplayE2eStateApi.fetchEnemyLife(
             gameConfig,
@@ -195,7 +194,7 @@ class TestAutoRecovery
         await LongRunShowcase.showStep(page, 'The enemy life grows on every recovery tick', longRun);
         let shownEnemyLife = Math.min(
             enemyLife.totalLife,
-            TestAutoRecovery.LOW_LIFE
+            AutoRecoverySteps.LOW_LIFE
             + AutoRecoverySteps.RECOVERY_TICKS * TestAutoRecovery.LONG_RUN_ENEMY_RECOVERED_LIFE
         );
         await LongRunShowcase.showWhen(
