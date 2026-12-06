@@ -36,19 +36,14 @@ let expect = BaseE2eTest.expect;
 class TestAutoRecoveryEnemyEvents
 {
 
-    static PLAYERS_PATH = ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.PLAYERS;
-    static OBJECTS_PATH = ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.OBJECTS;
     static ATTACK_SHORT = 'attackShort';
     static DIRECT_ATTACK = {criticalChance: 0, range: 0};
-    static LOW_LIFE = 1;
     static PLAYER_LIFE = 100;
     static ENEMY_LOWERED_LIFE = 5;
     static LOWERED_STAT_KEY = 'atk';
     static LIFE_STAT_KEY = 'hp';
     static LOWERED_STAT_VALUE = 1;
     static RESPAWN_TIME_MS = 2000;
-    static POLL_MS = 100;
-    static RECOVERY_WAIT_MS = 8000;
     static BEFORE_DELAY_MS = 2000;
 
     static async startCase(context, configValues)
@@ -68,8 +63,8 @@ class TestAutoRecoveryEnemyEvents
     static enemiesRecoveryInBattleConfig()
     {
         return Object.assign(
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryEnemyEvents.OBJECTS_PATH),
-            {[TestAutoRecoveryEnemyEvents.OBJECTS_PATH+'/onlyOutOfBattle']: true}
+            AutoRecoverySteps.fastRecoveryConfig(AutoRecoverySteps.OBJECTS_PATH),
+            {[AutoRecoverySteps.OBJECTS_PATH+'/onlyOutOfBattle']: true}
         );
     }
 
@@ -106,7 +101,7 @@ class TestAutoRecoveryEnemyEvents
 
     static async killPlacedEnemy(page, combat)
     {
-        await TestAutoRecoveryEnemyEvents.setEnemyLife(combat, TestAutoRecoveryEnemyEvents.LOW_LIFE);
+        await TestAutoRecoveryEnemyEvents.setEnemyLife(combat, AutoRecoverySteps.LOW_LIFE);
         await CombatSkillCasting.targetEnemy(page, combat);
         await CombatSkillCasting.castSkill(page, combat, TestAutoRecoveryEnemyEvents.ATTACK_SHORT, 1);
     }
@@ -132,8 +127,8 @@ class TestAutoRecoveryEnemyEvents
             async () => await TestAutoRecoveryEnemyEvents.fetchEnemyLife(combat),
             {
                 message: 'The enemy recovers after the battle end',
-                timeout: TestAutoRecoveryEnemyEvents.RECOVERY_WAIT_MS,
-                intervals: [TestAutoRecoveryEnemyEvents.POLL_MS]
+                timeout: AutoRecoverySteps.RECOVERY_WAIT_MS,
+                intervals: [AutoRecoverySteps.POLL_MS]
             }
         ).toBeGreaterThan(TestAutoRecoveryEnemyEvents.ENEMY_LOWERED_LIFE);
         expect(Date.now() - endedAt, 'The enemy waits the delay since the battle end').toBeGreaterThanOrEqual(
@@ -145,7 +140,7 @@ class TestAutoRecoveryEnemyEvents
     {
         let combat = await TestAutoRecoveryEnemyEvents.startCase(
             context,
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryEnemyEvents.PLAYERS_PATH)
+            AutoRecoverySteps.fastRecoveryConfig(AutoRecoverySteps.PLAYERS_PATH)
         );
         await AutoRecoverySteps.lowerPlayerLife(
             context.gameConfig,
@@ -163,7 +158,7 @@ class TestAutoRecoveryEnemyEvents
         ).toBe(lifeAtKill);
         await expect.poll(
             async () => await TestAutoRecoveryEnemyEvents.fetchPlayerLife(context.gameConfig),
-            {message: 'The player recovers after the delay from the kill', timeout: TestAutoRecoveryEnemyEvents.RECOVERY_WAIT_MS}
+            {message: 'The player recovers after the delay from the kill', timeout: AutoRecoverySteps.RECOVERY_WAIT_MS}
         ).toBeGreaterThan(lifeAtKill);
     }
 
@@ -175,8 +170,8 @@ class TestAutoRecoveryEnemyEvents
     static async runNotLifeStatTest(context)
     {
         await AutoRecoverySteps.prepareFastRecovery(context, Object.assign(
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryEnemyEvents.OBJECTS_PATH),
-            {[TestAutoRecoveryEnemyEvents.OBJECTS_PATH+'/properties']: {[TestAutoRecoveryEnemyEvents.LOWERED_STAT_KEY]: 1}}
+            AutoRecoverySteps.fastRecoveryConfig(AutoRecoverySteps.OBJECTS_PATH),
+            {[AutoRecoverySteps.OBJECTS_PATH+'/properties']: {[TestAutoRecoveryEnemyEvents.LOWERED_STAT_KEY]: 1}}
         ));
         await Login.loginAndEnterForest(context.page, context.gameConfig, context.longRun);
         let [bodyKey] = await AutoRecoverySteps.keepPassiveEnemies(context.gameConfig, 1);
@@ -198,7 +193,7 @@ class TestAutoRecoveryEnemyEvents
             async () => (await TestAutoRecoveryEnemyEvents.fetchEnemyStats(context.gameConfig, bodyKey))[
                 TestAutoRecoveryEnemyEvents.LOWERED_STAT_KEY
             ],
-            {message: 'The lowered enemy stat recovers', timeout: TestAutoRecoveryEnemyEvents.RECOVERY_WAIT_MS}
+            {message: 'The lowered enemy stat recovers', timeout: AutoRecoverySteps.RECOVERY_WAIT_MS}
         ).toBeGreaterThan(TestAutoRecoveryEnemyEvents.LOWERED_STAT_VALUE);
         expect(
             (await TestAutoRecoveryEnemyEvents.fetchEnemyStats(context.gameConfig, bodyKey))[
@@ -228,14 +223,14 @@ class TestAutoRecoveryEnemyEvents
         await GameplayE2eStateApi.disposeRoom(context.gameConfig, Login.FOREST_ROOM_NAME);
         let combat = await TestAutoRecoveryEnemyEvents.startCase(
             context,
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryEnemyEvents.OBJECTS_PATH)
+            AutoRecoverySteps.fastRecoveryConfig(AutoRecoverySteps.OBJECTS_PATH)
         );
         let totalLife = (await GameplayE2eStateApi.fetchEnemyLife(combat.gameConfig, combat.roomName, combat.bodyKey))
             .totalLife;
         await TestAutoRecoveryEnemyEvents.killPlacedEnemy(context.page, combat);
         await expect.poll(
             async () => await TestAutoRecoveryEnemyEvents.fetchEnemyLife(combat),
-            {message: 'The enemy respawns with its full life', timeout: TestAutoRecoveryEnemyEvents.RECOVERY_WAIT_MS}
+            {message: 'The enemy respawns with its full life', timeout: AutoRecoverySteps.RECOVERY_WAIT_MS}
         ).toBe(totalLife);
         await RoomMessagesRecorder.start(context.page);
         await context.page.waitForTimeout(AutoRecoverySteps.FAST_START_DELAY_MS + 3 * AutoRecoverySteps.FAST_TICK_MS);
