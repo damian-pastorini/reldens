@@ -11,7 +11,10 @@
  * the global chat room sends them for the players of every group); a message over the character limit is
  * cut by the client and by the server, one with exactly the limit arrives whole and a limit of 0 cuts nothing; the
  * backslashes are removed and the line breaks replaced; and the cooldown drops a second room message, keeps separate
- * counters for the room and the global messages, lets a message after it pass, and with 0 lets every message pass.
+ * counters for the room and the global messages, lets a message after it pass (sent once the server waited the
+ * cooldown, ServerTimersSteps), and with 0 lets every message pass. Every case that is not about the cooldown runs with
+ * a cooldown of 0, so only the checked rule can drop a message. The dropped messages are checked once the server
+ * handled them and every earlier message reached the clients (ChatSteps.sendHandled).
  *
  */
 
@@ -20,6 +23,7 @@ const { ChatSteps } = require('./helpers/chat-steps');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { Navigation } = require('./helpers/navigation');
+const { ServerTimersSteps } = require('./helpers/server-timers-steps');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
 const { ChatConst } = require('../../lib/chat/constants');
@@ -33,14 +37,17 @@ class TestChatMessages
 {
 
     static LIMIT_PATH = 'client/chat/messages/characterLimit';
-    static COOLDOWN_PATH = 'server/chat/messages/cooldownMs';
-    static COOLDOWN_MS = 1000;
-    static SETTLE_MS = 1500;
 
     static async enter(context, withThird = false)
     {
         test.setTimeout(TimeConstants.forLongRun(TimeConstants.GAME_START * 3, context.longRun));
         return await ChatSteps.enterPlayers(context, withThird);
+    }
+
+    static async enterWithoutCooldown(context)
+    {
+        await ChatSteps.setPassedCooldown(context, 0);
+        await TestChatMessages.enter(context);
     }
 
     static async expectReceived(page, chatType, expectedTexts, message)
@@ -69,7 +76,7 @@ class TestChatMessages
 
     static async runLiteralTextsTest(context)
     {
-        await TestChatMessages.enter(context);
+        await TestChatMessages.enterWithoutCooldown(context);
         let cleanedText = MarkupInjectionPayloads.boldWithIdCleaned;
         let playerName = context.gameConfig.e2ePlayerName;
         let storedCount = (await TestChatMessages.fetchStoredRows(context.gameConfig, playerName, cleanedText)).length;
@@ -89,7 +96,6 @@ class TestChatMessages
             (await TestChatMessages.fetchStoredRows(context.gameConfig, playerName, cleanedText)).length,
             'The message is stored without the markup characters'
         ).toBe(storedCount + 1);
-        await context.page.waitForTimeout(TestChatMessages.COOLDOWN_MS);
         let snippetText = ChatConst.SNIPPETS.JOINED_ROOM;
         await ChatSteps.sendText(context.page, snippetText);
         await TestChatMessages.expectReceived(
@@ -124,20 +130,28 @@ class TestChatMessages
 
     static async runBlankMessagesTest(context)
     {
-        await TestChatMessages.enter(context);
+        await TestChatMessages.enterWithoutCooldown(context);
         for(let inputText of ['#', '@', '   ']){
             await ChatSteps.sendText(context.page, inputText);
             await expect(context.page.locator(Selectors.chat.input), 'The input is kept: '+inputText).toHaveValue(inputText);
             await context.page.locator(Selectors.chat.input).fill('');
         }
-        for(let rawText of ['#', '@', '  ', 7, '<>']){
-            await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: rawText});
-            await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: rawText}, true);
-            await context.page.waitForTimeout(TestChatMessages.COOLDOWN_MS);
-        }
-        await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: '# '}, true);
-        await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: '@'+context.gameConfig.e2ePlayerName2+' ', t: context.gameConfig.e2ePlayerName2}, true);
-        await context.page.waitForTimeout(TestChatMessages.SETTLE_MS);
+        let rawTexts = ['#', '@', '  ', 7, '<>'];
+        await ChatSteps.sendHandled(context, context.page, async () => {
+            for(let rawText of rawTexts){
+                await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: rawText});
+                await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: rawText}, true);
+            }
+            await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: '# '}, true);
+            await ChatSteps.sendRaw(
+                context.page,
+                {
+                    [ChatConst.MESSAGE.KEY]: '@'+context.gameConfig.e2ePlayerName2+' ',
+                    [ChatConst.CHAT_TO]: context.gameConfig.e2ePlayerName2
+                },
+                true
+            );
+        }, rawTexts.length, [context.secondPage]);
         for(let page of [context.page, context.secondPage]){
             expect(await ChatSteps.fetchPlayersChat(page), 'No blank message is delivered').toEqual([]);
         }
@@ -145,14 +159,12 @@ class TestChatMessages
 
     static async runCharacterLimitTest(context)
     {
-        await TestChatMessages.enter(context);
+        await TestChatMessages.enterWithoutCooldown(context);
         let limit = Number(await E2eSeedAndRestoreApi.fetchConfigValue(context.gameConfig, TestChatMessages.LIMIT_PATH));
         expect(limit, 'The character limit is set').toBeGreaterThan(0);
         let longText = 'a'.repeat(limit + 20);
         await ChatSteps.sendText(context.page, longText);
-        await context.page.waitForTimeout(TestChatMessages.COOLDOWN_MS);
         await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: 'b'.repeat(limit + 20)});
-        await context.page.waitForTimeout(TestChatMessages.COOLDOWN_MS);
         await ChatSteps.sendText(context.page, 'c'.repeat(limit));
         await TestChatMessages.expectReceived(context.secondPage, ChatConst.TYPES.MESSAGE, [
             'a'.repeat(limit),
@@ -179,12 +191,13 @@ class TestChatMessages
 
     static async runTamperedSceneTest(context)
     {
-        await TestChatMessages.enter(context);
-        for(let rawText of [12, '', '   ', null]){
-            await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: rawText});
-            await context.page.waitForTimeout(TestChatMessages.COOLDOWN_MS);
-        }
-        await context.secondPage.waitForTimeout(TestChatMessages.SETTLE_MS);
+        await TestChatMessages.enterWithoutCooldown(context);
+        let rawTexts = [12, '', '   ', null];
+        await ChatSteps.sendHandled(context, context.page, async () => {
+            for(let rawText of rawTexts){
+                await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: rawText});
+            }
+        }, rawTexts.length, [context.secondPage]);
         expect(await ChatSteps.fetchPlayersChat(context.secondPage), 'No tampered message is broadcast').toEqual([]);
         expect(await TestChatMessages.fetchStoredRows(context.gameConfig, context.gameConfig.e2ePlayerName, ''), 'No row').toEqual([]);
     }
@@ -193,10 +206,12 @@ class TestChatMessages
     {
         await TestChatMessages.enter(context);
         let firstText = 'e2e-cooldown-first-'+Date.now();
-        await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: firstText});
-        await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: firstText+'-dropped'});
-        await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: '#'+firstText+'-global'}, true);
-        await context.page.waitForTimeout(TestChatMessages.COOLDOWN_MS + 100);
+        await ChatSteps.sendHandled(context, context.page, async () => {
+            await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: firstText});
+            await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: firstText+'-dropped'});
+            await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: '#'+firstText+'-global'}, true);
+        }, 2, [context.secondPage]);
+        await ServerTimersSteps.waitServerTimers(context, ChatConst.MESSAGES_COOLDOWN_MS);
         await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: firstText+'-after'});
         await TestChatMessages.expectReceived(
             context.secondPage,
@@ -214,8 +229,7 @@ class TestChatMessages
 
     static async runNoCooldownTest(context)
     {
-        await E2eSeedAndRestoreApi.overrideConfig(context.gameConfig, context.e2eGroup, TestChatMessages.COOLDOWN_PATH, 0);
-        await TestChatMessages.enter(context);
+        await TestChatMessages.enterWithoutCooldown(context);
         let texts = ['e2e-no-cooldown-1', 'e2e-no-cooldown-2', 'e2e-no-cooldown-3'];
         for(let text of texts){
             await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: text});
