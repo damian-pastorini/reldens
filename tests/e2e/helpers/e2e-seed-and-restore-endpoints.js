@@ -7,7 +7,10 @@
  * server. The seeded rows, the preserved rows and the
  * overridden values are kept per parallel spec group, and the reset that runs before every test of a group (and the
  * global teardown for every group) restores the preserved rows (the rows created since then for the same filters are
- * deleted and the preserved rows deleted by the spec are created again with their own ids), deletes the seeded rows and
+ * deleted and the preserved rows deleted by the spec are created again with their own ids), the last preserve first,
+ * so a row preserved again later (a row the server created after the first preserve, then changed with its own
+ * preserve) gets the first preserve state, and a preserved row moved out of its filters is updated, not created again,
+ * then deletes the seeded rows and
  * restores the values of that group only, so the data of one spec never reaches
  * the next one and the groups running at the same time never undo each other. The preserved rows are restored first,
  * so a preserved row that references a seeded row (a user locale that points to a seeded locale) never blocks the
@@ -106,7 +109,7 @@ class E2eSeedAndRestoreEndpoints
             currentIds.push(currentRow[idColumn]);
         }
         for(let row of preservedEntry.rows){
-            if(!currentIds.includes(row[idColumn])){
+            if(!currentIds.includes(row[idColumn]) && !await repository.loadById(row[idColumn])){
                 await repository.create(TestDataSetup.copyRow(row, {[idColumn]: row[idColumn]}));
                 continue;
             }
@@ -199,7 +202,7 @@ class E2eSeedAndRestoreEndpoints
 
     static async resetGroup(serverManager, groupKey)
     {
-        for(let preservedEntry of sc.get(E2eSeedAndRestoreEndpoints.preservedRows, groupKey, [])){
+        for(let preservedEntry of [...sc.get(E2eSeedAndRestoreEndpoints.preservedRows, groupKey, [])].reverse()){
             await E2eSeedAndRestoreEndpoints.restorePreservedRows(serverManager, preservedEntry);
         }
         delete E2eSeedAndRestoreEndpoints.preservedRows[groupKey];
