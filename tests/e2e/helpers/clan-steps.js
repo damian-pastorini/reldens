@@ -2,20 +2,27 @@
  *
  * Reldens - Clan Steps
  *
- * The steps of the clans specs: the clan rows of the group players preserved (the memberships of every player first and
- * then the clans they own, so the group restore deletes every membership a case creates before the clans they point
- * to), a clan created, an invite, an answer, a member joined by an invite and its accept (or joined again with a new
- * clan_members row), a leave
- * and a remove sent with the clan messages a client sends, the create answer a client received, the stored clans and
- * memberships, and the loaded clans of the server (TeamsProbe); an older clan update listing a member with the given
- * membership (sent by a TeamsProbe fake server with the given sender address) never listing that member again on the
- * server nor in the clan panel of the given viewer; the cross server steps (a clans sync method overridden, a member
- * listed or not as a remote member, the clan of three players entered with the viewer in the second house on server-2,
- * and the next clan members load of a server held before it runs or after it ran, with its held call awaited); and the
- * group players entered with a clan level
- * modifier of the stat atk seeded, the clan created by the first player and the given members joined (each player with
- * its stored atk and its chat recorded again), the live atk of a player with or without that modifier, and a player
- * out of its clan (the create form, the modifier reverted and its only clan chat line).
+ * The steps of the clans specs: the clan rows of the group players preserved (the clans every player owns first and
+ * then the memberships of every player, so the group restore, the last preserve first, deletes every membership a case
+ * creates before the clans they point to), a clan created, an invite, an answer, a member joined by an invite and its
+ * accept (or joined again with a new clan_members row), a leave and a remove sent with the clan messages a client
+ * sends, the create answer a client received, the stored clans and memberships, and the loaded clans of the server
+ * (TeamsProbe); an older clan update listing a member with the given membership (sent by a TeamsProbe fake server with
+ * the given sender address) never listing that member again on the server nor in the clan panel of the given viewer
+ * (checked once the sync route answered, it sends the clan players update before its answer, and the viewer scene room
+ * that sends that update answered a ping, RoomMessagesRecorder.ping); the cross server steps (a clans sync method
+ * overridden, a member listed or not as a remote member, the clan of three players entered with the viewer in the
+ * second house on server-2, and the next clan members load of a server held before it runs or after it ran, with its
+ * held call awaited); and the group players entered with
+ * a clan level modifier of the stat atk seeded, the clan created by the first player and the given members joined
+ * (each player with its stored atk and its chat recorded again), the live atk of a player with or without that
+ * modifier, and a player out of its clan (the create form, the modifier reverted and its only clan chat line); and the
+ * removed update emits a server recorded for a clan (ISSUE #594), "reldens.clanRemoveMemberBeforeSendUpdate" on the
+ * server of the leave and "reldens.clanLeaveBeforeSendUpdate" on a server that applies the members change of another,
+ * each server emitting only its own one: one per removed member, in any order, with the removed player id, the disband
+ * flag, the remove id (the own id of each removed member when false), the removed update sent with the owner id (the
+ * first entered player) and the player schema that removed it (the sender session on the server of the leave, the clan
+ * owner on the other server).
  *
  */
 
@@ -27,6 +34,7 @@ const { RoomMessagesRecorder } = require('./room-messages-recorder');
 const { GameplayE2eStateApi } = require('./gameplay-e2e-state-api');
 const { E2eSeedAndRestoreApi } = require('./e2e-seed-and-restore-api');
 const { SecurityApi } = require('./security-api');
+const { ServerEventsApi } = require('./server-events-api');
 const { CrossServerHouseAssignment } = require('./cross-server-house-assignment');
 const { TimeConstants } = require('./time-constants');
 const { Selectors } = require('../selectors');
@@ -42,6 +50,10 @@ class ClanSteps
     static STAT_KEY = 'atk';
     static INCREMENT_OPERATION = 1;
     static MODIFIER_VALUE = 10;
+    static REMOVE_MEMBER_EVENT = 'reldens.clanRemoveMemberBeforeSendUpdate';
+    static MEMBERS_CHANGE_REMOVED_EVENT = 'reldens.clanLeaveBeforeSendUpdate';
+    static REMOVED_UPDATE_EVENTS = [ClanSteps.REMOVE_MEMBER_EVENT, ClanSteps.MEMBERS_CHANGE_REMOVED_EVENT];
+    static SENDER_SCHEMA = expect.stringMatching(/^sessionId:/);
     static MEMBERS_LOAD_CALLS_PATH = '/api/e2e/live-objects/room-method-failures?callsKey=entity.clanMembers&methodKey=loadByWithRelations';
 
     static async enterWithClan(context, playersCount, membersCount)
@@ -116,10 +128,10 @@ class ClanSteps
     static async preserveClanRows(gameConfig, group, players)
     {
         for(let player of players){
-            await E2eSeedAndRestoreApi.preserveRows(gameConfig, group, 'clanMembers', {player_id: player.playerId});
+            await E2eSeedAndRestoreApi.preserveRows(gameConfig, group, 'clan', {owner_id: player.playerId});
         }
         for(let player of players){
-            await E2eSeedAndRestoreApi.preserveRows(gameConfig, group, 'clan', {owner_id: player.playerId});
+            await E2eSeedAndRestoreApi.preserveRows(gameConfig, group, 'clanMembers', {player_id: player.playerId});
         }
     }
 
@@ -219,7 +231,7 @@ class ClanSteps
     {
         let {clanId, senderUrl, member, membershipId} = stale;
         await TeamSteps.sendStaleUpdate(serverConfig, clanId, senderUrl, member, membershipId, stale.fakeKey);
-        await viewer.page.waitForTimeout(TeamSteps.SETTLE_MS);
+        await RoomMessagesRecorder.ping(viewer.page);
         expect(
             (await TeamSteps.fetchFakeServersState(serverConfig, clanId, 'clans')).team.remotePlayersIds,
             message
@@ -284,6 +296,47 @@ class ClanSteps
             async () => (await SecurityApi.request(serverConfig, 'GET', ClanSteps.MEMBERS_LOAD_CALLS_PATH)).held,
             {message, timeout: TimeConstants.SERVER_RESPONSE}
         ).toBe(1);
+    }
+
+    static async expectRemovedUpdates(
+        serverContext,
+        entered,
+        removedPlayers,
+        isDisband,
+        singleRemoveId,
+        removedEventName
+    ){
+        let byPlayerId = (updateA, updateB) => Number(updateA.playerId) - Number(updateB.playerId);
+        let ownerId = entered.players.slice(0, 1).pop().playerId;
+        let expectedUpdates = removedPlayers.map(removedPlayer => ({
+            playerId: String(removedPlayer.playerId),
+            disbandClan: isDisband,
+            singleRemoveId: String(false === singleRemoveId ? removedPlayer.playerId : singleRemoveId),
+            sendUpdate: 'id:'+ownerId,
+            playerSchema: ClanSteps.REMOVE_MEMBER_EVENT === removedEventName
+                ? ClanSteps.SENDER_SCHEMA
+                : 'player_id:'+ownerId
+        })).sort(byPlayerId);
+        await expect.poll(
+            async () => (await ServerEventsApi.fetchRecordedByEvent(
+                serverContext,
+                ClanSteps.REMOVED_UPDATE_EVENTS,
+                eventData => 'id:'+entered.clanId === eventData[0].currentClan
+            )).map(clanEmits => clanEmits.map(([removedUpdate]) => ({
+                playerId: removedUpdate.playerId,
+                disbandClan: removedUpdate.disbandClan,
+                singleRemoveId: String(removedUpdate.singleRemoveId),
+                sendUpdate: removedUpdate.sendUpdate,
+                playerSchema: removedUpdate.playerSchema
+            })).sort(byPlayerId)),
+            {
+                message: 'Each removed member gets one removed update "'+removedEventName+'" and no other removed'
+                    +' update event (ISSUE #594)',
+                timeout: TimeConstants.SERVER_RESPONSE
+            }
+        ).toEqual(ClanSteps.REMOVED_UPDATE_EVENTS.map(
+            eventName => removedEventName === eventName ? expectedUpdates : []
+        ));
     }
 
     static async fetchStoredClans(gameConfig, filters)
