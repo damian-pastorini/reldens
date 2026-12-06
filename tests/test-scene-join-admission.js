@@ -20,7 +20,10 @@ class TestSceneJoinAdmission extends BaseTest
         let roomScene = Object.create(RoomScene.prototype, {roomName: {value: 'reldens-town'}});
         roomScene.validateRoomData = true;
         roomScene.disposeTimeoutTimer = joinSetup.disposeTimeoutTimer;
-        roomScene.events = {emit: async (eventName) => joinSetup.emittedEvents.push(eventName)};
+        roomScene.events = {emit: async (eventName, ...eventArgs) => {
+            joinSetup.emittedEvents.push(eventName);
+            joinSetup.emittedData.push([eventName, ...eventArgs]);
+        }};
         roomScene.config = {
             server: {rooms: {validation: joinSetup.validation}},
             client: {rooms: {selection: {allowOnRegistration: false, allowOnLogin: false}}}
@@ -38,6 +41,7 @@ class TestSceneJoinAdmission extends BaseTest
     {
         let joinSetup = Object.assign({
             emittedEvents: [],
+            emittedData: [],
             createdPlayers: [],
             activePlayers: [],
             disposeTimeoutTimer: {timerId: 'dispose-timer'},
@@ -46,6 +50,7 @@ class TestSceneJoinAdmission extends BaseTest
             guestRooms: {}
         }, joinOptions);
         let roomScene = this.createSceneRoom(joinSetup);
+        joinSetup.roomScene = roomScene;
         joinSetup.joinError = await roomScene.onJoin({sessionId: 'session-a'}, {}, userModel)
             .then(() => false)
             .catch((error) => error.message);
@@ -65,33 +70,36 @@ class TestSceneJoinAdmission extends BaseTest
 
     async testTheJoinWithThePlayerInAnotherSceneIsRejected()
     {
-        await this.test('a scene join for a player whose state is in another scene is rejected', async () => {
-            let joinSetup = await this.joinScene({
-                id: 1,
-                username: 'player',
-                player: {id: 7, state: {scene: 'reldens-forest'}}
-            });
+        await this.test('a scene join for a player whose state is in another scene is rejected (ISSUE #589)', async () => {
+            let userModel = {id: 1, username: 'player', player: {id: 7, state: {scene: 'reldens-forest'}}};
+            let joinSetup = await this.joinScene(userModel);
             this.assert.strictEqual(joinSetup.joinError, GameConst.JOIN_GAME_ERROR_MESSAGE);
             this.assert.strictEqual(joinSetup.createdPlayers.length, 0);
-            this.assert.strictEqual(-1 !== joinSetup.emittedEvents.indexOf('reldens.joinRoomInvalid'), true);
+            this.assertInvalidJoinData(joinSetup, userModel, false);
             this.assert.deepStrictEqual(joinSetup.remainingTimer, {timerId: 'dispose-timer'});
         });
     }
 
+    assertInvalidJoinData(joinSetup, userModel, isGuest)
+    {
+        this.assert.deepStrictEqual(
+            joinSetup.emittedData.filter((emitted) => 'reldens.joinRoomInvalid' === emitted[0]),
+            [['reldens.joinRoomInvalid', joinSetup.roomScene, {sessionId: 'session-a'}, {}, userModel, isGuest]]
+        );
+    }
+
     async testTheGuestJoinOutsideTheGuestRoomsIsRejected()
     {
-        await this.test('a guest join to a room outside the guest rooms is rejected by the rooms validation', async () => {
+        await this.test('a guest join to a room outside the guest rooms is rejected by the rooms validation (ISSUE #589)', async () => {
+            let userModel = {id: 1, username: 'guest', player: {id: 7, state: {scene: 'reldens-town'}}};
             let joinSetup = await this.joinScene(
-                {id: 1, username: 'guest', player: {id: 7, state: {scene: 'reldens-town'}}},
+                userModel,
                 {isGuest: true, guestRooms: {forest: {roomName: 'reldens-forest'}}}
             );
             this.assert.strictEqual(joinSetup.joinError, GameConst.JOIN_GAME_ERROR_MESSAGE);
             this.assert.strictEqual(joinSetup.createdPlayers.length, 0);
             this.assert.strictEqual(joinSetup.activePlayers.length, 0);
-            this.assert.deepStrictEqual(
-                joinSetup.emittedEvents.filter((eventName) => 'reldens.joinRoomInvalid' === eventName),
-                ['reldens.joinRoomInvalid']
-            );
+            this.assertInvalidJoinData(joinSetup, userModel, true);
             this.assert.deepStrictEqual(joinSetup.remainingTimer, {timerId: 'dispose-timer'});
         });
     }
