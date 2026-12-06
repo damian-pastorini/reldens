@@ -10,6 +10,8 @@ const { EnemyObjectBuilder } = require('./fixtures/enemy-object-builder');
 const { EnemyObject } = require('../lib/objects/server/object/type/enemy-object');
 const { Pve } = require('../lib/actions/server/pve');
 const { GameConst } = require('../lib/game/constants');
+const { LoggerOutputCapture } = require('./fixtures/logger-output-capture');
+const { Logger } = require('@reldens/utils');
 
 class TestEnemyObject extends BaseTest
 {
@@ -58,20 +60,68 @@ class TestEnemyObject extends BaseTest
 
     async testEnemyWithoutLifeBumpedStartsNoBattle()
     {
-        await this.test('a player bumping into an enemy without life starts no battle, with life it starts one', async () => {
+        await this.test('a bump without room (logged), player body or player in the state, or into an enemy without life resolves false and starts no battle, with life it resolves the started battle; every start answers a promise', async () => {
             let enemyObject = this.createKilledEnemy();
             let startedBattles = [];
             enemyObject.battle.startBattleWith = async (playerSchema) => startedBattles.push(playerSchema.sessionId);
             let room = {
                 config: {get: (path, defaultValue) => defaultValue},
-                playerBySessionIdFromState: (sessionId) => ({sessionId})
+                playerBySessionIdFromState: (sessionId) => 'session-1' === sessionId ? {sessionId} : false
             };
             enemyObject.defaultAffectedProperty = 'hp';
             let bumpProps = {room, bodyA: {playerId: 'session-1'}, bodyB: enemyObject.objectBody};
-            this.assert.strictEqual(enemyObject.startBattleWithPlayer(bumpProps), false);
+            let refusedProps = [
+                {bodyA: {playerId: 'session-1'}, bodyB: enemyObject.objectBody},
+                {room, bodyA: {}, bodyB: false},
+                {room, bodyA: {playerId: 'session-2'}, bodyB: enemyObject.objectBody},
+                bumpProps
+            ];
+            let refusedResults = [];
+            let loggedText = await LoggerOutputCapture.capture(Logger.logLevels.error, async () => {
+                for(let props of refusedProps){
+                    let battleStart = enemyObject.startBattleWithPlayer(props);
+                    refusedResults.push([battleStart instanceof Promise, await battleStart]);
+                }
+            });
+            let startedBeforeLife = [...startedBattles];
             enemyObject.stats = Object.assign({}, enemyObject.initialStats);
-            await enemyObject.startBattleWithPlayer(bumpProps);
-            this.assert.deepStrictEqual(startedBattles, ['session-1']);
+            let battleStart = enemyObject.startBattleWithPlayer(bumpProps);
+            this.assert.deepStrictEqual(
+                [
+                    refusedResults,
+                    startedBeforeLife,
+                    loggedText.includes('Required room not found to start battle'),
+                    battleStart instanceof Promise,
+                    await battleStart,
+                    startedBattles
+                ],
+                [new Array(4).fill([true, false]), [], true, true, 1, ['session-1']],
+                loggedText
+            );
+        });
+    }
+
+    async testARejectedBattleStartIsLogged()
+    {
+        await this.test('a rejected battle start of a bumped enemy is logged with its error and resolves', async () => {
+            let enemyObject = this.createKilledEnemy();
+            enemyObject.stats = Object.assign({}, enemyObject.initialStats);
+            enemyObject.defaultAffectedProperty = 'hp';
+            enemyObject.battle.startBattleWith = async () => {
+                throw {message: 'The battle could not start.'};
+            };
+            let room = {
+                config: {get: (path, defaultValue) => defaultValue},
+                playerBySessionIdFromState: (sessionId) => ({sessionId})
+            };
+            let started = {};
+            let loggedText = await LoggerOutputCapture.capture(Logger.logLevels.error, async () => {
+                started.result = await enemyObject.startBattleWithPlayer(
+                    {room, bodyA: {playerId: 'session-1'}, bodyB: enemyObject.objectBody}
+                );
+            });
+            this.assert.strictEqual(typeof started.result, 'undefined');
+            this.assert.ok(loggedText.includes('The battle could not start.'), loggedText);
         });
     }
 
