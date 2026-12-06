@@ -127,9 +127,11 @@ class TestTeamChangingRoomMemberships extends BaseTest
         let sentRequests = [];
         let serversSync = ClanFixturesBuilder.createTeamWithMemberships(this.serversUrls, sentRequests).serversSync;
         let teamsPlugin = serversSync.teamsPlugin;
+        let disbandEventsKeys = [];
         teamsPlugin.events = {
-            emit: async (eventName, event) => isLeaveStopped
-                && 'reldens.beforeTeamDisband' === eventName
+            emit: async (eventName, event) => 'reldens.beforeTeamDisband' === eventName
+                && disbandEventsKeys.push(Object.keys(event))
+                && isLeaveStopped
                 && Object.assign(event, {continueLeave: false})
         };
         let localMember = {player_id: '6', playerName: 'player6', sessionId: 's6', loginCount: 5, currentTeam: false};
@@ -147,20 +149,28 @@ class TestTeamChangingRoomMemberships extends BaseTest
         return [
             teamsWithTheCopy,
             Object.keys(teamsPlugin.teams),
-            sentRequests.map(sentRequest => [sentRequest[0], sentRequest[1], sentRequest[3].playerId])
+            sentRequests.map(sentRequest => [sentRequest[0], sentRequest[1], sentRequest[3].playerId]),
+            disbandEventsKeys
         ];
     }
 
     async testTheLastLocalMemberLeavingDropsTheTeamCopy()
     {
-        await this.test('the last local member leaving a team copy drops it unless a listener stops the local leave, the leave is sent in both cases (ISSUE #558)', async () => {
+        let testTitle = 'the last local member leaving a team copy drops it unless a listener stops the local leave, the'
+            +' leave is sent in both cases (ISSUE #558) and reldens.beforeTeamDisband fires once with continueLeave'
+            +' (ISSUE #595)';
+        await this.test(testTitle, async () => {
             let sentLeaves = [
                 [this.serversUrls.b, TeamsConst.SYNC.LEAVE, '6'],
                 [this.serversUrls.c, TeamsConst.SYNC.LEAVE, '6']
             ];
+            let leaveEventsKeys = [['singleRemoveId', 'room', 'playerSchema', 'teamsPlugin', 'continueLeave']];
             this.assert.deepStrictEqual(
                 [await this.leaveAsTheLastLocalMember(false), await this.leaveAsTheLastLocalMember(true)],
-                [[['1', '7'], ['1'], sentLeaves], [['1', '7'], ['1', '7'], sentLeaves]]
+                [
+                    [['1', '7'], ['1'], sentLeaves, leaveEventsKeys],
+                    [['1', '7'], ['1', '7'], sentLeaves, leaveEventsKeys]
+                ]
             );
         });
     }
