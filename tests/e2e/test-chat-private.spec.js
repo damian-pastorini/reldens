@@ -11,7 +11,10 @@
  * the content over the sender; a forged "t" recipient with characters a player name can not have (the bold payload of
  * tests/fixtures/markup-injection-payloads.json, "<>") is never relayed to the other servers and gets the not found
  * line and row like a valid unknown name, with no element created; and a recipient that reloaded and logged in again
- * gets one copy.
+ * gets one copy. The spec runs in a shared group, so the cooldown keeps its value: the next message of the sender is
+ * sent once its last one was handled and the server waited the cooldown (ServerTimersSteps), and a message that must
+ * arrive nowhere is checked once the sender and every receiver room answered a ping (ChatSteps.pingRooms; the forged
+ * recipients wait on the relay, so each one is read from its not found line first).
  *
  */
 
@@ -19,6 +22,7 @@ const { BaseE2eTest } = require('./base-e2e-test');
 const { ChatSteps } = require('./helpers/chat-steps');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { Login } = require('./helpers/login');
+const { ServerTimersSteps } = require('./helpers/server-timers-steps');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
 const { ChatConst } = require('../../lib/chat/constants');
@@ -30,9 +34,6 @@ let expect = BaseE2eTest.expect;
 
 class TestChatPrivate
 {
-
-    static COOLDOWN_MS = 1100;
-    static SETTLE_MS = 1500;
 
     static async enter(context, withThird = false)
     {
@@ -71,7 +72,7 @@ class TestChatPrivate
         await ChatSteps.sendText(context.page, TestChatPrivate.privateText(context.gameConfig.e2ePlayerName2, text));
         await TestChatPrivate.expectPrivate(context.page, [text], 'The sender gets its message');
         await TestChatPrivate.expectPrivate(context.secondPage, [text], 'The recipient gets the message');
-        await pages[2].waitForTimeout(TestChatPrivate.SETTLE_MS);
+        await ChatSteps.pingRooms([pages[2]]);
         expect(await ChatSteps.fetchPlayersChat(pages[2]), 'The unrelated player gets nothing').toEqual([]);
         expect(await pages[2].evaluate(
             (senderName) => Object.values(window.reldens.getCurrentPlayer().players).some(
@@ -90,8 +91,9 @@ class TestChatPrivate
             await ChatSteps.sendText(context.page, TestChatPrivate.privateText(recipientName, 'e2e-not-found'));
             await expect(context.page.locator(Selectors.chat.tabContentGeneral), 'The translated not found error')
                 .toContainText(ChatTranslations.chat.playerNotFound.replace('%playerName', recipientName));
-            await context.page.waitForTimeout(TestChatPrivate.COOLDOWN_MS);
+            await ServerTimersSteps.waitServerTimers(context, ChatConst.MESSAGES_COOLDOWN_MS);
         }
+        await ChatSteps.pingRooms([context.secondPage]);
         expect(await ChatSteps.fetchPlayersChat(context.secondPage), 'Nothing is delivered').toEqual([]);
     }
 
@@ -108,7 +110,7 @@ class TestChatPrivate
         await TestChatPrivate.enter(context);
         await ChatSteps.sendText(context.page, '@'+context.gameConfig.e2ePlayerName2);
         await expect(context.page.locator(Selectors.chat.input), 'The input is cleared').toHaveValue('');
-        await context.secondPage.waitForTimeout(TestChatPrivate.SETTLE_MS);
+        await ChatSteps.pingRooms([context.page, context.secondPage]);
         expect(await ChatSteps.fetchPlayersChat(context.page), 'Nothing is sent').toEqual([]);
         expect(await ChatSteps.fetchPlayersChat(context.secondPage), 'Nothing is delivered').toEqual([]);
     }
@@ -126,20 +128,20 @@ class TestChatPrivate
         let noRecipientMessage = {
             [ChatConst.MESSAGE.KEY]: TestChatPrivate.privateText(context.gameConfig.e2ePlayerName2, text+'-no-to')
         };
-        await context.page.waitForTimeout(TestChatPrivate.COOLDOWN_MS);
+        await ServerTimersSteps.waitServerTimers(context, ChatConst.MESSAGES_COOLDOWN_MS);
         await ChatSteps.recordChat(context.secondPage);
         await ChatSteps.sendRaw(context.page, noRecipientMessage, true);
-        await context.secondPage.waitForTimeout(TestChatPrivate.SETTLE_MS);
+        await ChatSteps.pingRooms([context.page, context.secondPage]);
         expect(await ChatSteps.fetchPlayersChat(context.secondPage), 'Nothing is delivered').toEqual([]);
         expect(await TestChatPrivate.fetchStoredRows(context.gameConfig, noRecipientMessage[ChatConst.MESSAGE.KEY]), 'No row')
             .toEqual([]);
         let noSpaceText = '@'+context.gameConfig.e2ePlayerName2+text+'-no-space';
-        await context.page.waitForTimeout(TestChatPrivate.COOLDOWN_MS);
+        await ServerTimersSteps.waitServerTimers(context, ChatConst.MESSAGES_COOLDOWN_MS);
         await ChatSteps.sendRaw(context.page, {
             [ChatConst.MESSAGE.KEY]: noSpaceText,
             [ChatConst.CHAT_TO]: context.gameConfig.e2ePlayerName2
         }, true);
-        await context.secondPage.waitForTimeout(TestChatPrivate.SETTLE_MS);
+        await ChatSteps.pingRooms([context.page, context.secondPage]);
         expect(await ChatSteps.fetchPlayersChat(context.secondPage), 'The text with no space is delivered to nobody')
             .toEqual([]);
         expect(await TestChatPrivate.fetchStoredRows(context.gameConfig, noSpaceText), 'No row for the text with no space')
@@ -168,18 +170,22 @@ class TestChatPrivate
         await ChatSteps.recordChat(context.page);
         let storedNames = await TestChatPrivate.fetchStoredNotFoundNames(context.gameConfig);
         let unknownName = 'e2eNobodyHere';
+        let notFoundNames = [];
         for(let recipient of [MarkupInjectionPayloads.boldWithId, '<>', unknownName]){
             await ChatSteps.sendRaw(context.page, {
                 [ChatConst.MESSAGE.KEY]: TestChatPrivate.privateText(context.gameConfig.e2ePlayerName2, 'e2e-forged-recipient'),
                 [ChatConst.CHAT_TO]: recipient
             }, true);
-            await context.page.waitForTimeout(TestChatPrivate.COOLDOWN_MS);
+            notFoundNames.push(recipient);
+            await TestChatPrivate.expectNotFoundNames(context.page, notFoundNames);
+            await ServerTimersSteps.waitServerTimers(context, ChatConst.MESSAGES_COOLDOWN_MS);
         }
-        let notFoundNames = [MarkupInjectionPayloads.boldWithId, '<>', unknownName];
-        await TestChatPrivate.expectNotFoundNames(context.page, notFoundNames);
         await expect(context.page.locator('#'+MarkupInjectionPayloads.boldWithIdElementId), 'No element is created').toHaveCount(0);
-        expect(await TestChatPrivate.fetchStoredNotFoundNames(context.gameConfig), 'Every not found line is stored')
-            .toEqual([...storedNames, ...notFoundNames]);
+        await expect.poll(
+            async () => await TestChatPrivate.fetchStoredNotFoundNames(context.gameConfig),
+            {message: 'Every not found line is stored', timeout: TimeConstants.SERVER_RESPONSE}
+        ).toEqual([...storedNames, ...notFoundNames]);
+        await ChatSteps.pingRooms([context.secondPage]);
         expect(await ChatSteps.fetchPlayersChat(context.secondPage), 'Nothing is delivered').toEqual([]);
     }
 
@@ -200,7 +206,7 @@ class TestChatPrivate
         let text = 'e2e-relogin-'+Date.now();
         await ChatSteps.sendText(context.page, TestChatPrivate.privateText(context.gameConfig.e2ePlayerName2, text));
         await TestChatPrivate.expectPrivate(context.secondPage, [text], 'The logged in again recipient gets one copy');
-        await context.secondPage.waitForTimeout(TestChatPrivate.SETTLE_MS);
+        await ChatSteps.pingRooms([context.page, context.secondPage]);
         expect(await TestChatPrivate.fetchPrivateTexts(context.secondPage), 'Still one copy').toEqual([text]);
     }
 
