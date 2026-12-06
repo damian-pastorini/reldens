@@ -10,7 +10,10 @@
  * raised for the group) is still broadcast and stores no row; a global and a private message with HTML (the bold
  * payload of tests/fixtures/markup-injection-payloads.json) are delivered and stored without the markup characters and
  * create no element; and a send with the chat room connection lost shows the connection lost modal to the sender and
- * reaches no other client.
+ * reaches no other client. The tampered and markup cases run with a cooldown of 0, so only the checked rule can drop a
+ * message (the message with no prefix is then sent with the cooldown back, once the server waited it,
+ * ChatSteps.setPassedCooldown). A message that must arrive nowhere is checked once the server handled it and every
+ * earlier message reached the other client (ChatSteps.sendHandled, ChatSteps.pingRooms).
  *
  */
 
@@ -28,8 +31,6 @@ let expect = BaseE2eTest.expect;
 class TestChatGlobal
 {
 
-    static COOLDOWN_MS = 1100;
-    static SETTLE_MS = 1500;
     static LIMIT_PATH = 'client/chat/messages/characterLimit';
     static GLOBAL_ENABLED_PATH = 'server/chat/messages/global_enabled';
     static OVER_COLUMN_LIMIT = 200;
@@ -66,7 +67,7 @@ class TestChatGlobal
             [ChatConst.SNIPPETS.GLOBAL_MESSAGE_NOT_ALLOWED],
             'The sender gets the rejection'
         );
-        await context.secondPage.waitForTimeout(TestChatGlobal.SETTLE_MS);
+        await ChatSteps.pingRooms([context.secondPage]);
         expect(await ChatSteps.fetchPlayersChat(context.secondPage), 'The other client sees nothing').toEqual([]);
     }
 
@@ -74,29 +75,35 @@ class TestChatGlobal
     {
         await TestChatGlobal.enter(context);
         let text = 'e2e-global-cooldown-'+Date.now();
-        await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: '#'+text}, true);
-        await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: '#'+text+'-dropped'}, true);
-        await ChatSteps.sendRaw(context.page, {
-            [ChatConst.MESSAGE.KEY]: '@'+context.gameConfig.e2ePlayerName2+' '+text+'-private-dropped',
-            [ChatConst.CHAT_TO]: context.gameConfig.e2ePlayerName2
-        }, true);
-        await context.secondPage.waitForTimeout(TestChatGlobal.SETTLE_MS);
+        await ChatSteps.sendHandled(context, context.page, async () => {
+            await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: '#'+text}, true);
+            await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: '#'+text+'-dropped'}, true);
+            await ChatSteps.sendRaw(context.page, {
+                [ChatConst.MESSAGE.KEY]: '@'+context.gameConfig.e2ePlayerName2+' '+text+'-private-dropped',
+                [ChatConst.CHAT_TO]: context.gameConfig.e2ePlayerName2
+            }, true);
+        }, 0, [context.secondPage]);
         expect(await ChatSteps.fetchTexts(context.secondPage), 'Only the first message passes').toEqual([text]);
     }
 
     static async runTamperedTest(context)
     {
+        await ChatSteps.setPassedCooldown(context, 0);
         await TestChatGlobal.enter(context);
         for(let rawText of [9, '', '   ', 'e2e-no-prefix', '#e2e@x ']){
-            await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: rawText}, true);
-            await context.page.waitForTimeout(TestChatGlobal.COOLDOWN_MS);
+            await ChatSteps.sendHandled(context, context.page, async () => await ChatSteps.sendRaw(
+                context.page,
+                {[ChatConst.MESSAGE.KEY]: rawText},
+                true
+            ), 0, [context.secondPage]);
             expect(await TestChatGlobal.fetchStoredRows(context.gameConfig, String(rawText).replace('#', '')), 'No row').toEqual([]);
         }
-        await context.secondPage.waitForTimeout(TestChatGlobal.SETTLE_MS);
         expect(await ChatSteps.fetchPlayersChat(context.secondPage), 'Nothing is delivered').toEqual([]);
-        await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: 'e2e-no-prefix-cooldown'}, true);
-        await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: '#e2e-after-no-prefix'}, true);
-        await context.secondPage.waitForTimeout(TestChatGlobal.SETTLE_MS);
+        await ChatSteps.setPassedCooldown(context, ChatConst.MESSAGES_COOLDOWN_MS);
+        await ChatSteps.sendHandled(context, context.page, async () => {
+            await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: 'e2e-no-prefix-cooldown'}, true);
+            await ChatSteps.sendRaw(context.page, {[ChatConst.MESSAGE.KEY]: '#e2e-after-no-prefix'}, true);
+        }, 0, [context.secondPage]);
         expect(await ChatSteps.fetchPlayersChat(context.secondPage), 'The message with no prefix uses the cooldown').toEqual([]);
     }
 
@@ -120,6 +127,7 @@ class TestChatGlobal
 
     static async runMarkupTest(context)
     {
+        await ChatSteps.setPassedCooldown(context, 0);
         await TestChatGlobal.enter(context);
         let cleanedText = MarkupInjectionPayloads.boldWithIdCleaned;
         let secondName = context.gameConfig.e2ePlayerName2;
@@ -146,7 +154,6 @@ class TestChatGlobal
                 async () => await TestChatGlobal.countStoredTexts(context.gameConfig, sent.type, cleanedText),
                 {message: 'The message of type '+sent.type+' is stored without the markup characters', timeout: TimeConstants.SERVER_RESPONSE}
             ).toBe(storedCount + 1);
-            await context.page.waitForTimeout(TestChatGlobal.COOLDOWN_MS);
         }
         await ChatSteps.openChat(context.secondPage);
         await expect(context.secondPage.locator('#'+MarkupInjectionPayloads.boldWithIdElementId), 'No element is created')
@@ -160,7 +167,7 @@ class TestChatGlobal
         await ChatSteps.sendText(context.page, '#e2e-connection-lost');
         await expect(context.page.locator(Selectors.reloadModal.message), 'The sender gets the connection lost modal')
             .toHaveText(GameTranslations.game.errors.connectionLost, {timeout: TimeConstants.SERVER_RESPONSE});
-        await context.secondPage.waitForTimeout(TestChatGlobal.SETTLE_MS);
+        await ChatSteps.pingRooms([context.secondPage]);
         expect(
             await ChatSteps.fetchTexts(context.secondPage, ChatConst.TYPES.GLOBAL),
             'The message sent on the lost connection arrives nowhere'
