@@ -32,7 +32,6 @@ class TestCombatDamageRules
     static LAST_LIFE_POINTS = 3;
     static FAR_TILES = 3;
     static LONG_CAST_TIME_MS = 3000;
-    static NOTHING_APPLIED_WAIT_MS = 1500;
 
     static calculateDamage(hitDamage, ownerAttack, targetDefense)
     {
@@ -163,18 +162,17 @@ class TestCombatDamageRules
 
     static async runRangeTest(page, screenshots, gameConfig, e2eGroup, longRun)
     {
-        let context = await CombatSkillCasting.prepareEnemyTarget(page, gameConfig, longRun);
+        let context = await CombatSkillCasting.prepareEnemyTarget(page, gameConfig, longRun, e2eGroup);
         let attackShort = TestCombatDamageRules.ATTACK_SHORT;
         await CombatSkillCasting.changeSkill(context, e2eGroup, attackShort, {criticalChance: 0});
         await TestCombatDamageRules.moveAwayFromEnemy(page, context);
         let lifeBefore = await CombatSkillCasting.fetchEnemyLife(context);
-        await CombatSkillCasting.clickWhenReady(page, context, attackShort);
         await CombatSkillCasting.expectNothingApplied(
             page,
             context,
             0,
-            TestCombatDamageRules.NOTHING_APPLIED_WAIT_MS,
-            'The stored range must reject the far target'
+            'The stored range must reject the far target',
+            async () => await CombatSkillCasting.clickWhenReady(page, context, attackShort)
         );
         expect((await CombatSkillCasting.fetchSkill(context, attackShort)).uses, 'Rejected before the cast').toBe(0);
         expect(await CombatSkillCasting.fetchEnemyLife(context), 'No damage').toBe(lifeBefore);
