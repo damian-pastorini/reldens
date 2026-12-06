@@ -2,10 +2,18 @@
  *
  * Reldens - Test Ads SDK Preload
  *
+ * Tests the ads providers SDK scripts appended by the ads plugin: the preload appends the script of every enabled
+ * provider with an SDK URL, the activation (reldens.beforeCreateEngine) appends only the script of a provider enabled
+ * after the preload, a required SDK keeps the login hidden until every script loads (and shows the SDK error when one
+ * fails), an SDK not required never hides the login; the GameMonetize SDK options are set before its script is
+ * appended, its SDK events reach the provider started by the activation, and a second activation starts no second
+ * provider, so the SDK events keep reaching the started one.
+ *
  */
 
 const { BaseTest } = require('./base-test');
 const { AdsPlugin } = require('../lib/ads/client/plugin');
+const { GameMonetize } = require('../lib/ads/client/providers/game-monetize');
 const { AdsConst } = require('../lib/ads/constants');
 const { GameConst } = require('../lib/game/constants');
 const { EventsManager, sc } = require('@reldens/utils');
@@ -24,7 +32,15 @@ class TestAdsSdkPreload extends BaseTest
     createScript()
     {
         let script = {listeners: {}};
-        script.addEventListener = (eventType, callback) => script.listeners[eventType] = callback;
+        script.addEventListener = (eventType, callback) => {
+            script.listeners[eventType] = sc.get(script.listeners, eventType, []);
+            script.listeners[eventType].push(callback);
+        };
+        script.fire = async (eventType) => {
+            for(let callback of sc.get(script.listeners, eventType, [])){
+                await callback();
+            }
+        };
         return script;
     }
 
@@ -34,12 +50,13 @@ class TestAdsSdkPreload extends BaseTest
             appendedScripts: [],
             gameIdsOnAppend: [],
             muteStates: [],
+            listeners: {},
             window: {},
             adsGeneral,
-            events: {on: () => true},
             formsContainer: this.createElement([]),
             sdkError: this.createElement([])
         };
+        gameManager.events = {on: (eventName, callback) => gameManager.listeners[eventName] = callback};
         let elements = {
             body: {append: (script) => gameManager.appendedScripts.push(script)
                 && gameManager.gameIdsOnAppend.push(sc.get(gameManager.window.SDK_OPTIONS, 'gameId', false))},
@@ -118,7 +135,7 @@ class TestAdsSdkPreload extends BaseTest
             adsPlugin.setup({gameManager, events: gameManager.events});
             this.assert.strictEqual(adsPlugin.sdkHandler, preloadSdkHandler);
             this.assert.deepStrictEqual(Object.keys(adsPlugin.activeProviders), ['providerOne', 'providerTwo']);
-            await adsPlugin.sdkHandler.setupProvidersSdk(adsPlugin.activeProviders, gameManager);
+            await gameManager.listeners['reldens.beforeCreateEngine']();
             this.assert.deepStrictEqual(
                 gameManager.appendedScripts.map(script => script.src),
                 ['https://sdk.test/one.js', 'https://sdk.test/two.js']
@@ -136,9 +153,9 @@ class TestAdsSdkPreload extends BaseTest
             this.preloadPlugin(gameManager);
             let hiddenClass = AdsConst.CLASSES.HIDDEN_FORCED;
             this.assert.deepStrictEqual(gameManager.formsContainer.hiddenClasses, [hiddenClass]);
-            gameManager.appendedScripts[0].listeners.load();
+            await gameManager.appendedScripts[0].fire('load');
             this.assert.deepStrictEqual(gameManager.formsContainer.hiddenClasses, [hiddenClass]);
-            gameManager.appendedScripts[1].listeners.load();
+            await gameManager.appendedScripts[1].fire('load');
             this.assert.deepStrictEqual(gameManager.formsContainer.hiddenClasses, [hiddenClass, '']);
             this.assert.deepStrictEqual(gameManager.sdkError.hiddenClasses, []);
         });
@@ -152,8 +169,8 @@ class TestAdsSdkPreload extends BaseTest
                 providerTwo: {enabled: 1, sdkUrl: 'https://sdk.test/two.js'}
             }});
             this.preloadPlugin(gameManager);
-            gameManager.appendedScripts[0].listeners.error();
-            gameManager.appendedScripts[1].listeners.load();
+            await gameManager.appendedScripts[0].fire('error');
+            await gameManager.appendedScripts[1].fire('load');
             this.assert.deepStrictEqual(gameManager.formsContainer.hiddenClasses, [AdsConst.CLASSES.HIDDEN_FORCED]);
             this.assert.deepStrictEqual(gameManager.sdkError.hiddenClasses, ['']);
         });
@@ -174,18 +191,20 @@ class TestAdsSdkPreload extends BaseTest
     createGameMonetizeGameManager(gameId)
     {
         let gameManager = this.createGameManager({providers: {
-            gameMonetize: {id: 2, enabled: 1, sdkUrl: 'https://sdk.test/game-monetize.js', gameId}
+            gameMonetize: {id: 2, key: 'gameMonetize', enabled: 1, sdkUrl: 'https://sdk.test/game-monetize.js', gameId}
         }});
         gameManager.events = new EventsManager();
         return gameManager;
     }
 
-    async activateProviders(adsPlugin, gameManager)
+    async activateGameMonetize(adsPlugin, gameManager)
     {
         gameManager.window.sdk = {showBanner: async () => true};
         adsPlugin.setup({gameManager, events: gameManager.events});
-        await adsPlugin.sdkHandler.setupProvidersSdk(adsPlugin.activeProviders, gameManager);
-        return adsPlugin.activeProviders.gameMonetize.service;
+        await gameManager.events.emit('reldens.beforeCreateEngine');
+        let gameMonetize = adsPlugin.activeProviders.gameMonetize.service;
+        gameMonetize.eventVideoAdsPlayer.requestedAd = {id: 7};
+        return gameMonetize;
     }
 
     async testGameMonetizeOptionsAreSetBeforeItsScriptIsAppended()
@@ -200,32 +219,41 @@ class TestAdsSdkPreload extends BaseTest
         });
     }
 
-    async testGameMonetizeEventsReachTheActivatedProvider()
+    async testGameMonetizeEventsReachTheStartedProvider()
     {
         await this.test('the SDK events of the preloaded GameMonetize script reach the provider of the activation', async () => {
             let gameManager = this.createGameMonetizeGameManager('game-1');
             let adsPlugin = this.preloadPlugin(gameManager);
-            let gameMonetize = await this.activateProviders(adsPlugin, gameManager);
+            let gameMonetize = await this.activateGameMonetize(adsPlugin, gameManager);
+            this.assert.ok(gameMonetize instanceof GameMonetize);
+            this.assert.strictEqual(gameMonetize.sdk, gameManager.window.sdk);
             this.assert.strictEqual(gameManager.appendedScripts.length, 1);
             await gameManager.window.SDK_OPTIONS.onEvent({name: 'CONTENT_PAUSE_REQUESTED'});
-            this.assert.strictEqual(gameMonetize.isPlayingAd, true);
+            this.assert.strictEqual(gameMonetize.eventVideoAdsPlayer.isPlayingAd, true);
             await gameManager.window.SDK_OPTIONS.onEvent({name: 'SDK_GAME_START'});
-            this.assert.strictEqual(gameMonetize.isPlayingAd, false);
+            this.assert.strictEqual(gameMonetize.eventVideoAdsPlayer.isPlayingAd, false);
             this.assert.deepStrictEqual(gameManager.muteStates, [[true, true], [false, false]]);
         });
     }
 
-    async testGameMonetizeEventsReachOnlyTheLastActivatedProvider()
+    async testASecondActivationStartsNoSecondGameMonetize()
     {
-        await this.test('a second activation moves the GameMonetize SDK events to its new provider', async () => {
+        await this.test('a second activation starts no second GameMonetize provider and its SDK events keep reaching the started one', async () => {
             let gameManager = this.createGameMonetizeGameManager('game-1');
             let adsPlugin = this.preloadPlugin(gameManager);
-            let firstProvider = await this.activateProviders(adsPlugin, gameManager);
-            let lastProvider = await this.activateProviders(adsPlugin, gameManager);
+            let startedProvider = await this.activateGameMonetize(adsPlugin, gameManager);
+            adsPlugin.setup({gameManager, events: gameManager.events});
+            await gameManager.events.emit('reldens.beforeCreateEngine');
             await gameManager.window.SDK_OPTIONS.onEvent({name: 'CONTENT_PAUSE_REQUESTED'});
-            this.assert.notStrictEqual(firstProvider, lastProvider);
-            this.assert.deepStrictEqual([firstProvider.isPlayingAd, lastProvider.isPlayingAd], [false, true]);
-            this.assert.deepStrictEqual(gameManager.muteStates, [[true, true]]);
+            this.assert.deepStrictEqual(
+                [
+                    gameManager.appendedScripts.length,
+                    adsPlugin.activeProviders.gameMonetize.service === startedProvider,
+                    startedProvider.eventVideoAdsPlayer.isPlayingAd,
+                    gameManager.muteStates
+                ],
+                [1, true, true, [[true, true]]]
+            );
         });
     }
 
