@@ -56,9 +56,7 @@ class AutoRecoveryShowcase
             [recoveryConfigPath+'/startDelayMs']: AutoRecoveryShowcase.START_DELAY_MS,
             [ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.TICK_MS]: AutoRecoveryShowcase.TICK_MS
         };
-        for(let configPath of Object.keys(overrides)){
-            await E2eSeedAndRestoreApi.overrideConfig(gameConfig, e2eGroup, configPath, overrides[configPath]);
-        }
+        await E2eSeedAndRestoreApi.overrideConfigs(gameConfig, e2eGroup, overrides);
         return true;
     }
 
