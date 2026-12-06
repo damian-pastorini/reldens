@@ -22,6 +22,7 @@ const { DeathReviveSteps } = require('./helpers/death-revive-steps');
 const { TestCombatDeath } = require('./helpers/test-combat-death');
 const { CombatSkillCasting } = require('./helpers/combat-skill-casting');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
+const { ServerTimersSteps } = require('./helpers/server-timers-steps');
 const { SceneSpritesRecorder } = require('./helpers/scene-sprites-recorder');
 const { Phaser } = require('./helpers/phaser');
 const { TimeConstants } = require('./helpers/time-constants');
@@ -100,13 +101,16 @@ class TestTeleportNpcObservers
         );
         let lifeAfterTeleport = await TestTeleportNpcObservers.fetchFirstPlayerLife(context, Login.FOREST_ROOM_NAME);
         await CombatSkillCasting.targetPlayer(context.secondPage, players[0].sessionId);
-        await CombatSkillCasting.clickWhenReady(context.secondPage, attacker, TestCombatDeath.PLAYER_ATTACK_SKILL);
         await CombatSkillCasting.expectNothingApplied(
             context.secondPage,
             attacker,
             1,
-            CombatSkillCasting.QUIET_MS,
-            'The skill sent on the teleported player finds no target'
+            'The skill sent on the teleported player finds no target',
+            async () => await CombatSkillCasting.clickWhenReady(
+                context.secondPage,
+                attacker,
+                TestCombatDeath.PLAYER_ATTACK_SKILL
+            )
         );
         expect(
             await TestTeleportNpcObservers.fetchFirstPlayerLife(context, Login.FOREST_ROOM_NAME),
@@ -127,13 +131,11 @@ class TestTeleportNpcObservers
         let lifeBefore = await TestTeleportNpcObservers.fetchFirstPlayerLife(context, Login.TOWN_ROOM_NAME);
         await CombatSkillCasting.startCast(context.secondPage, attacker, TestCombatDeath.PLAYER_ATTACK_SKILL);
         await TeleportNpcSteps.chooseDestination(context, players[1], npc);
-        await CombatSkillCasting.expectNothingApplied(
-            players[0].page,
-            attacker,
-            0,
-            TestTeleportNpcObservers.LONG_CAST_TIME_MS,
-            'The cast of the teleported player never hits'
-        );
+        await ServerTimersSteps.waitServerTimers(context, TestTeleportNpcObservers.LONG_CAST_TIME_MS);
+        expect(
+            (await CombatSkillCasting.fetchRecorded(attacker)).damages,
+            'The cast of the teleported player never hits once its cast time passed'
+        ).toEqual([]);
         expect(
             await TestTeleportNpcObservers.fetchFirstPlayerLife(context, Login.TOWN_ROOM_NAME),
             'The cast target keeps its life'
