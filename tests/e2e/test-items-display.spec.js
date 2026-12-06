@@ -4,7 +4,8 @@
  *
  * Tests the inventory and equipment panels of a client (TradeSteps: the inventory rows of the group players preserved,
  * the extra items seeded and the live items read from the server; ItemsSteps: the configured equipable item equipped):
- * the trash icon asks for a confirmation, the cancel keeps the item and the confirm removes its box and its row; the
+ * the trash icon asks for a confirmation, the cancel sends no trash and keeps the item and the confirm sends one trash
+ * of the item (the messages the page sends recorded) and removes its box and its row; the
  * item details open one at a time (the open details popup covers the next box, so its image click is dispatched) and a
  * second click on the same image hides them; the equip button of the equipment
  * panel returns the box to the inventory panel and empties the group slot; a base item shows only the trash action;
@@ -18,11 +19,13 @@ const { BaseE2eTest } = require('./base-e2e-test');
 const { TradeSteps } = require('./helpers/trade-steps');
 const { TeamSteps } = require('./helpers/team-steps');
 const { ItemsSteps } = require('./helpers/items-steps');
+const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { ParallelSpecGroups } = require('./helpers/parallel-spec-groups');
 const { SecurityApi } = require('./helpers/security-api');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
+const { InventoryConst } = require('../../lib/inventory/constants');
 const { ModifierConst } = require('@reldens/modifiers');
 let test = BaseE2eTest.test;
 let expect = BaseE2eTest.expect;
@@ -59,15 +62,23 @@ class TestItemsDisplay
         let page = player.page;
         let branchId = await TradeSteps.fetchItemId(context, player, TestItemsDisplay.BRANCH);
         let trashConfirm = page.locator('#trash-confirm-'+branchId);
+        await RoomMessagesRecorder.startSentRecording(page);
         await page.click(Selectors.inventory.boxImage(branchId));
         await page.click('#item-trash-'+branchId+' img');
         await expect(trashConfirm, 'The trash asks for a confirmation').toHaveClass(TestItemsDisplay.TRASH_VISIBLE);
         await page.click('#trash-cancel-'+branchId);
         await expect(trashConfirm, 'The cancel hides the confirmation').not.toHaveClass(TestItemsDisplay.TRASH_VISIBLE);
-        await page.waitForTimeout(TradeSteps.SETTLE_MS);
+        expect(
+            await RoomMessagesRecorder.fetchSent(page, InventoryConst.ACTIONS.REMOVE),
+            'The trash icon and the cancel send no trash'
+        ).toEqual([]);
         await TradeSteps.expectStoredQuantity(context, player, TestItemsDisplay.BRANCH, 1, 'The cancel keeps the item');
         await page.click('#item-trash-'+branchId+' img');
         await page.click('#trash-confirmed-'+branchId);
+        expect(
+            await RoomMessagesRecorder.fetchSent(page, InventoryConst.ACTIONS.REMOVE),
+            'The confirm sends one trash of the item'
+        ).toEqual([{'idx': branchId, act: InventoryConst.ACTIONS.REMOVE}]);
         await expect(page.locator('#item-'+branchId), 'The confirm removes the box').toHaveCount(0);
         await TradeSteps.expectStoredQuantity(context, player, TestItemsDisplay.BRANCH, 0, 'The confirm removes the row');
     }
