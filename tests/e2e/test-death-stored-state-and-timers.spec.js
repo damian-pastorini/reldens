@@ -29,7 +29,6 @@ let expect = BaseE2eTest.expect;
 class TestDeathStoredStateAndTimers
 {
 
-    static TELEPORT_OFF = {[ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false};
     static WALK_TILES_DISTANCES = [3, 2, 1];
 
     static async reloadAndLogin(context, roomName)
@@ -48,7 +47,7 @@ class TestDeathStoredStateAndTimers
     {
         await DeathReviveSteps.killPlayerCarryingItems(
             context,
-            Object.assign({}, TestDeathStoredStateAndTimers.TELEPORT_OFF, DeathReviveSteps.MANUAL_REVIVE_CONFIG),
+            Object.assign({}, DeathReviveSteps.TELEPORT_OFF, DeathReviveSteps.MANUAL_REVIVE_CONFIG),
             0
         );
         let deadPlayer = await DeathReviveSteps.fetchPlayer(context, Login.FOREST_ROOM_NAME);
@@ -70,7 +69,7 @@ class TestDeathStoredStateAndTimers
 
     static async runReloadAfterReviveInPlaceTest(context)
     {
-        await DeathReviveSteps.killPlayerCarryingItems(context, TestDeathStoredStateAndTimers.TELEPORT_OFF, 0);
+        await DeathReviveSteps.killPlayerCarryingItems(context, DeathReviveSteps.TELEPORT_OFF, 0);
         let revivedPlayer = await DeathReviveSteps.expectAliveInForest(context);
         let reloadedPlayer = await TestDeathStoredStateAndTimers.reloadAndLogin(context, Login.FOREST_ROOM_NAME);
         expect(reloadedPlayer.life, 'Full life after the reload').toBe(reloadedPlayer.totalLife);
@@ -101,7 +100,7 @@ class TestDeathStoredStateAndTimers
     {
         await DeathReviveSteps.killPlayerCarryingItems(context, Object.assign(
             {[ActionsConst.DEATH.CONFIG_PATHS.GAME_OVER_TIME_OUT]: 0},
-            TestDeathStoredStateAndTimers.TELEPORT_OFF
+            DeathReviveSteps.TELEPORT_OFF
         ), 0);
         await DeathReviveSteps.expectAliveInForest(context);
         let navTimeout = TimeConstants.forLongRun(TimeConstants.NAVIGATION, context.longRun);
@@ -121,7 +120,7 @@ class TestDeathStoredStateAndTimers
     {
         await DeathReviveSteps.prepareDeath(context, Object.assign(
             {[ActionsConst.DEATH.CONFIG_PATHS.GAME_OVER_TIME_OUT]: gameOverTimeOut},
-            TestDeathStoredStateAndTimers.TELEPORT_OFF,
+            DeathReviveSteps.TELEPORT_OFF,
             DeathReviveSteps.MANUAL_REVIVE_CONFIG
         ));
         await Login.loginAndEnterForest(context.page, context.gameConfig, context.longRun);
