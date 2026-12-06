@@ -118,7 +118,7 @@ class TestTeamUpdateMultiServerAnswers
     static async runOverlappingUpdatesTest(context)
     {
         let team = await TestTeamUpdateMultiServerAnswers.formTeamWithFakeServers(context);
-        await TeamSteps.expectNewerAnswerKept(context.gameConfig, team.owner, team.ownerLife, team.teamId);
+        await TeamSteps.expectNewerAnswerKept(context, team.owner, team.ownerLife, team.teamId);
     }
 
     static async runOlderFailureAfterNewerAnswerTest(context)
