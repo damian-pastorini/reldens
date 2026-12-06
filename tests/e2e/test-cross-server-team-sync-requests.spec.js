@@ -8,8 +8,10 @@
  * invalid arriving player id is refused and leaves no team copy; an update whose players is not an object changes none
  * of the team members; and an update of B whose players only have ids that are not positive integers adds none of
  * them, its players replacing the ones of B so the member of B is dropped; and a real team member walking into the
- * second house on server-2 while server-2 cancels its team creations (reldens.beforeTeamCreate) is refused there, so
- * server-1 drops it, ends the team of one and tells the mover it left (code audit untested paths,
+ * second house on server-2 while server-2 cancels its team copy creations (reldens.beforeTeamCreate) is refused
+ * there, so server-1 drops it, ends the team of one and tells the mover it left, the invite team create on server-1
+ * emitting only reldens.beforeInviteAcceptedTeamCreate and the cancelled arrival team copy create on server-2 only
+ * reldens.beforeTeamCreate, once each (ISSUE #596; code audit untested paths,
  * team-cross-server-state-sync.js and group-cross-server-state-sync.js received requests); and the owner removing the
  * member of the fake server C, then the team update C sent before it got that removal (its member still listed) never
  * adds the removed member back (ISSUE #544, PR #385 review comment 4744111612).
@@ -21,6 +23,7 @@ const { TeamSteps } = require('./helpers/team-steps');
 const { SecurityApi } = require('./helpers/security-api');
 const { CrossServerHouseAssignment } = require('./helpers/cross-server-house-assignment');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
+const { ServerEventsApi } = require('./helpers/server-events-api');
 const { TimeConstants } = require('./helpers/time-constants');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
 const { TeamsConst } = require('../../lib/teams/constants');
@@ -32,6 +35,8 @@ class TestCrossServerTeamSyncRequests
 {
 
     static SEND_PATH = '/api/e2e/teams/fake-servers/send';
+    static CREATE_EVENT = 'reldens.beforeTeamCreate';
+    static INVITE_CREATE_EVENT = 'reldens.beforeInviteAcceptedTeamCreate';
     static UNKNOWN_ACTION = 'e2e-unknown-action';
     static INVALID_ARRIVING_PLAYER_ID = '-3';
     static INVALID_GROUP_ID = '990001';
@@ -166,13 +171,45 @@ class TestCrossServerTeamSyncRequests
         let {page, gameConfig, e2eGroup} = context;
         let secondServerConfig = await CrossServerHouseAssignment.assignHouseToSecondServer(context);
         let [member, owner] = await TeamSteps.enterPlayers(context, 2);
+        let secondServerContext = {gameConfig: secondServerConfig, e2eGroup};
+        let createEvents = [
+            TestCrossServerTeamSyncRequests.INVITE_CREATE_EVENT,
+            TestCrossServerTeamSyncRequests.CREATE_EVENT
+        ];
+        await ServerEventsApi.record(context, createEvents);
         await TeamSteps.formTeam(gameConfig, owner, [member]);
-        let cancelled = await GameplayE2eStateApi.cancelEvent(secondServerConfig, e2eGroup, 'reldens.beforeTeamCreate', 'continueBeforeCreate');
-        expect(cancelled.cancelled, 'Server-2 cancels its next team creations: '+cancelled.error).toBe(true);
+        let cancelled = await GameplayE2eStateApi.cancelEvent(
+            secondServerConfig,
+            e2eGroup,
+            TestCrossServerTeamSyncRequests.CREATE_EVENT,
+            'continueBeforeCreate'
+        );
+        expect(cancelled.cancelled, 'Server-2 cancels its next team copy creations: '+cancelled.error).toBe(true);
+        await ServerEventsApi.record(secondServerContext, createEvents);
         await CrossServerHouseAssignment.walkFromTown(context, CrossServerHouseAssignment.SECOND_HOUSE);
         await TeamSteps.expectTeams(gameConfig, [], 'Server-1 drops the mover whose team copy server-2 could not create and the team of one ends');
         await expect(page.locator('#box-'+TeamsConst.KEY+owner.playerId), 'The mover is told it left the team')
             .toHaveCount(0, {timeout: TimeConstants.SERVER_RESPONSE});
+        let createdEvent = (isContinued) => [{teamProps: 'object', teamsPlugin: 'object', continueBeforeCreate: isContinued}];
+        let serverCreates = [
+            {serverContext: context, expectedEvents: [[createdEvent(true)], []]},
+            {serverContext: secondServerContext, expectedEvents: [[], [createdEvent(false)]]}
+        ];
+        for(let serverCreate of serverCreates){
+            await expect.poll(
+                async () => await ServerEventsApi.fetchRecordedByEvent(
+                    serverCreate.serverContext,
+                    createEvents,
+                    () => true
+                ),
+                {
+                    message: 'The invite team create of server-1 emits only reldens.beforeInviteAcceptedTeamCreate and'
+                        +' the cancelled arrival team copy create of server-2 only reldens.beforeTeamCreate, once each'
+                        +' (ISSUE #596)',
+                    timeout: TimeConstants.SERVER_RESPONSE
+                }
+            ).toEqual(serverCreate.expectedEvents);
+        }
     }
 
     static async postSignedSyncRequest(page, gameConfig, payloadLength, expiresInMs)
