@@ -22,7 +22,6 @@ const { CreatePlayerTeamHandler } = require('../lib/teams/server/event-handlers/
 const {
     EndPlayerHitChangePointTeamHandler
 } = require('../lib/teams/server/event-handlers/end-player-hit-change-point-team-handler');
-const { TeamCrossServerStateSync } = require('../lib/teams/server/team-cross-server-state-sync');
 const { TeamsConst } = require('../lib/teams/constants');
 
 class TestGroupRemovedMemberships extends BaseTest
@@ -195,25 +194,10 @@ class TestGroupRemovedMemberships extends BaseTest
         });
     }
 
-    createTeamJoinPlugin()
-    {
-        return {
-            teams: {},
-            teamPendingInvites: {1: {2: true}},
-            events: {emit: async () => true},
-            teamsSharedProperties: {},
-            teamCrossServerStateSync: ClanFixturesBuilder.createServersSync(
-                TeamCrossServerStateSync,
-                TeamsConst.SYNC.TEAMS_ROUTE,
-                []
-            )
-        };
-    }
-
     async testEveryAcceptedTeamInviteIsANewMembership()
     {
         await this.test('every accepted team invite gives the joining player and a new team owner new membership IDs (ISSUE #544)', async () => {
-            let teamsPlugin = this.createTeamJoinPlugin();
+            let teamsPlugin = ClanFixturesBuilder.createTeamJoinPlugin({1: {2: true}});
             let owner = ClanFixturesBuilder.createOwnerSchema('1', 'owner');
             let member = ClanFixturesBuilder.createOwnerSchema('2', 'member');
             let ownerClient = {ref: {readyState: 1}, send: () => true};
