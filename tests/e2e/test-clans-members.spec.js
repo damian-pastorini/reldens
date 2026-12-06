@@ -13,7 +13,8 @@
  * clan id and a leave by a player with no clan change nothing, and a leave with the remove of another member removes
  * only the sender; the owner remove of its own id disbands the clan; the left line is stored with the teams chat type;
  * a member declining the invite of another clan keeps the panel of its own clan; and with open invites on, the rejected
- * and accepted lines of an invite sent by a member reach that member and not the owner.
+ * and accepted lines of an invite sent by a member reach that member and not the owner. The rejected removes and leave
+ * are read once the scene room finished the leave and remove messages of the senders (MessageActionsSteps).
  *
  */
 
@@ -22,6 +23,8 @@ const { ClanSteps } = require('./helpers/clan-steps');
 const { TeamSteps } = require('./helpers/team-steps');
 const { ChatSteps } = require('./helpers/chat-steps');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
+const { MessageActionsSteps } = require('./helpers/message-actions-steps');
+const { ServerEventsApi } = require('./helpers/server-events-api');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { Login } = require('./helpers/login');
@@ -34,8 +37,6 @@ let expect = BaseE2eTest.expect;
 
 class TestClansMembers
 {
-
-    static SETTLE_MS = 1500;
 
     static async enter(context, membersCount)
     {
@@ -70,8 +71,17 @@ class TestClansMembers
             .toHaveText(TeamsConst.LABELS.CLAN.DISBAND);
         await expect(players[1].page.locator(Selectors.clans.disbandAction), 'The member sees the leave label')
             .toHaveText(TeamsConst.LABELS.CLAN.LEAVE);
+        await ServerEventsApi.record(context, ClanSteps.REMOVED_UPDATE_EVENTS);
         await ClanSteps.leave(players[0], entered.clanId);
         await TestClansMembers.expectStoredClan(context.gameConfig, entered.clanId, 0, 'The disband deletes the clan');
+        await ClanSteps.expectRemovedUpdates(
+            context,
+            entered,
+            players,
+            true,
+            players[0].playerId,
+            ClanSteps.REMOVE_MEMBER_EVENT
+        );
         for(let member of players.slice(1)){
             await ClanSteps.expectOutOfClan(
                 context.gameConfig,
@@ -88,8 +98,10 @@ class TestClansMembers
         let entered = await TestClansMembers.enter(context, 2);
         let players = entered.players;
         let gameConfig = context.gameConfig;
+        await ServerEventsApi.record(context, ClanSteps.REMOVED_UPDATE_EVENTS);
         await ClanSteps.leave(players[1], entered.clanId);
         await ClanSteps.expectMembers(gameConfig, entered.clanId, [players[0].playerId, players[2].playerId], 'Left');
+        await ClanSteps.expectRemovedUpdates(context, entered, [players[1]], false, false, ClanSteps.REMOVE_MEMBER_EVENT);
         await TestClansMembers.expectNoMembership(gameConfig, players[1], 'The membership is deleted');
         for(let remaining of [players[0], players[2]]){
             expect(
@@ -184,6 +196,7 @@ class TestClansMembers
         }
         await players[2].page.close();
         await ClanSteps.expectConnected(gameConfig, entered.clanId, players.slice(0, 2), 'The third player is offline');
+        await ServerEventsApi.record(context, ClanSteps.REMOVED_UPDATE_EVENTS);
         await ClanSteps.leave(players[0], entered.clanId, String(Math.max(...players.map(player => player.playerId)) + 1000));
         await ClanSteps.leave(players[0], entered.clanId, String(players[2].playerId));
         await ClanSteps.expectMembers(gameConfig, entered.clanId, [players[0].playerId, players[1].playerId], 'Offline');
@@ -197,6 +210,7 @@ class TestClansMembers
             TeamsConst.CHAT.MESSAGE.REMOVED,
             players[1].playerName
         );
+        await ClanSteps.expectRemovedUpdates(context, entered, players.slice(1), false, false, ClanSteps.REMOVE_MEMBER_EVENT);
     }
 
     static async runRejectedRemovesTest(context)
@@ -205,10 +219,19 @@ class TestClansMembers
         let players = entered.players;
         let clanId = entered.clanId;
         let leaveAct = TeamsConst.ACTIONS.CLAN_LEAVE;
-        await ClanSteps.leave(players[1], clanId, String(players[0].playerId));
-        await ClanSteps.leave(players[0], Number(clanId) + 1000, String(players[1].playerId));
-        await RoomMessagesRecorder.sendMessage(players[2].page, {act: leaveAct, id: clanId});
-        await players[0].page.waitForTimeout(TestClansMembers.SETTLE_MS);
+        await ServerEventsApi.record(context, ClanSteps.REMOVED_UPDATE_EVENTS);
+        await MessageActionsSteps.sendRoomHandled(
+            context,
+            players[0].page,
+            players.map(player => player.sessionId),
+            [leaveAct, TeamsConst.ACTIONS.CLAN_REMOVE],
+            players.length,
+            async () => {
+                await ClanSteps.leave(players[1], clanId, String(players[0].playerId));
+                await ClanSteps.leave(players[0], Number(clanId) + 1000, String(players[1].playerId));
+                await RoomMessagesRecorder.sendMessage(players[2].page, {act: leaveAct, id: clanId});
+            }
+        );
         let membersIds = [players[0].playerId, players[1].playerId];
         await ClanSteps.expectMembers(context.gameConfig, clanId, membersIds, 'Nothing changes');
         for(let member of players.slice(0, 2)){
@@ -217,14 +240,31 @@ class TestClansMembers
         await RoomMessagesRecorder.sendMessage(players[1].page, {act: leaveAct, id: clanId, remove: String(players[0].playerId)});
         await ClanSteps.expectMembers(context.gameConfig, clanId, [players[0].playerId], 'Only the sender leaves');
         await TestClansMembers.expectStoredClan(context.gameConfig, clanId, 1, 'The clan is kept');
+        await ClanSteps.expectRemovedUpdates(
+            context,
+            entered,
+            [players[1]],
+            false,
+            players[0].playerId,
+            ClanSteps.REMOVE_MEMBER_EVENT
+        );
     }
 
     static async runOwnerRemovesItselfTest(context)
     {
         let entered = await TestClansMembers.enter(context, 1);
         let players = entered.players;
+        await ServerEventsApi.record(context, ClanSteps.REMOVED_UPDATE_EVENTS);
         await ClanSteps.leave(players[0], entered.clanId, players[0].playerId);
         await TestClansMembers.expectStoredClan(context.gameConfig, entered.clanId, 0, 'The owner remove of itself disbands');
+        await ClanSteps.expectRemovedUpdates(
+            context,
+            entered,
+            players.slice(0, 2),
+            true,
+            players[0].playerId,
+            ClanSteps.REMOVE_MEMBER_EVENT
+        );
         await ClanSteps.expectOutOfClan(
             context.gameConfig,
             players[1],
