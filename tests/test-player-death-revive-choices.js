@@ -2,12 +2,23 @@
  *
  * Reldens - Test Player Death Revive Choices
  *
+ * Tests the restoration item choices of a dead player and server/players/exchanges/reviveOptionCancels (ISSUE #583):
+ * a revive option keeps the trade open only with the auto revive enabled and that option off (its default is on; the
+ * DeathReviveRequests reviveOptionCancels prop read once by the actions plugin, the ResurrectionAdGate
+ * adStartKeepsExchanges set by the ads plugin), then the town box does not offer the resurrection ad while the
+ * inventory is locked,
+ * the choice cancels nothing, and the chosen revive is applied at the revive time after the trade is cancelled on
+ * "reldens.playerReviveBefore" (use consumes the item, keep revives in the town room keeping it).
+ *
  */
 
 const { BaseTest } = require('./base-test');
 const { DeathRelocationBuilder } = require('./fixtures/death-relocation-builder');
+const { DeathReviveRequests } = require('../lib/actions/server/death-revive-requests');
 const { ActionsConst } = require('../lib/actions/constants');
+const { InventoryConst } = require('../lib/inventory/constants');
 const { GameConst } = require('../lib/game/constants');
+const { sc } = require('@reldens/utils');
 
 class TestPlayerDeathReviveChoices extends BaseTest
 {
@@ -22,6 +33,139 @@ class TestPlayerDeathReviveChoices extends BaseTest
         this.consumedItem = this.deathBuilder.consumedRestorationItem;
         this.townChange = this.deathBuilder.townSceneChange;
         this.teleportDisabled = {[ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false};
+        this.optionCancelsPath = InventoryConst.EXCHANGES.CONFIG_PATHS.REVIVE_OPTION_CANCELS;
+        this.optionKeeps = {[this.optionCancelsPath]: false};
+        this.manualOptionKeeps = Object.assign({}, this.optionKeeps, this.deathBuilder.manualReviveConfig);
+        this.cancelEventKey = 'reldens.cancelPlayerExchanges';
+    }
+
+    createRequests(setup)
+    {
+        return new DeathReviveRequests({
+            playerDeathRelocator: setup.relocator,
+            deathReviveNotifier: setup.notifier,
+            reviveOptionCancels: this.deathBuilder.isReviveOptionCancelling(setup.relocator.config)
+        });
+    }
+
+    async chooseRestorationItem(setup, use)
+    {
+        return await this.createRequests(setup).answerReviveRequestOrItemChoice({
+            room: setup.room,
+            client: setup.client,
+            playerSchema: setup.playerSchema,
+            messageData: {act: ActionsConst.DEATH.ACTIONS.RESTORATION_ITEM_CHOICE, use}
+        });
+    }
+
+    async testTheReviveOptionKeepsTheTradeOnlyWithTheAutoReviveAndTheOptionOff()
+    {
+        await this.test('a restoration item choice keeps the locked trade only with the auto revive enabled and reviveOptionCancels off, the ads gate keeps it on the ad start with the same values (ISSUE #583)', async () => {
+            let optionCases = [
+                {configValues: {}, isKept: false},
+                {configValues: {[this.optionCancelsPath]: true}, isKept: false},
+                {configValues: this.optionKeeps, isKept: true},
+                {configValues: this.manualOptionKeeps, isKept: false},
+                {
+                    configValues: Object.assign({[this.optionCancelsPath]: true}, this.deathBuilder.manualReviveConfig),
+                    isKept: false
+                }
+            ];
+            for(let optionCase of optionCases){
+                let setup = await this.deathBuilder.createNotifierSetup(
+                    Object.assign({}, optionCase.configValues, this.askedItem),
+                    {restorationQty: 1}
+                );
+                this.deathBuilder.startDeath(setup);
+                setup.playerSchema.inventory.manager.locked = true;
+                this.assert.deepStrictEqual(
+                    [
+                        await this.chooseRestorationItem(setup, true),
+                        setup.room.events.emittedEvents.filter(emitted => this.cancelEventKey === emitted.eventName)
+                            .length,
+                        setup.gate.adStartKeepsExchanges
+                    ],
+                    [true, optionCase.isKept ? 0 : 1, optionCase.isKept],
+                    'Config: '+sc.toJsonString(optionCase.configValues)
+                );
+            }
+        });
+    }
+
+    async testTheResurrectionAdIsHiddenOnlyWhileAKeptTradeLocksTheInventory()
+    {
+        await this.test('the town box hides the resurrection ad only while a trade a revive option would keep locks the inventory (ISSUE #583)', async () => {
+            let adKey = this.deathBuilder.resurrectionAd.eventKey;
+            let offerCases = [
+                {configValues: this.optionKeeps, isLocked: true, adEventKey: ''},
+                {configValues: this.optionKeeps, isLocked: false, adEventKey: adKey},
+                {configValues: {}, isLocked: true, adEventKey: adKey},
+                {configValues: this.manualOptionKeeps, isLocked: true, adEventKey: adKey}
+            ];
+            for(let offerCase of offerCases){
+                let setup = await this.deathBuilder.createNotifierSetup(offerCase.configValues, {restorationQty: 0});
+                this.deathBuilder.startDeath(setup);
+                setup.playerSchema.inventory.manager.locked = offerCase.isLocked;
+                setup.notify();
+                this.assert.deepStrictEqual(
+                    setup.client.sentMessages.map(
+                        message => [message.mode, sc.get(message, 'resurrectionAdEventKey', '')]
+                    ),
+                    [[ActionsConst.DEATH.REVIVE_MODES.TOWN, offerCase.adEventKey]],
+                    'Config: '+sc.toJsonString(offerCase.configValues)+', locked: '+offerCase.isLocked
+                );
+            }
+        });
+    }
+
+    async testTheKeptTradeIsCancelledAtTheReviveTimeBeforeTheChosenRevive()
+    {
+        await this.test('with the revive option cancel off the choice keeps the trade, the revive time cancels it and applies the choice (ISSUE #583)', async () => {
+            let choiceCases = [
+                {use: true, decreasedItems: this.consumedItem, sceneChanges: [], revivedPlayers: 1},
+                {use: false, decreasedItems: [], sceneChanges: this.townChange, revivedPlayers: 0}
+            ];
+            for(let choiceCase of choiceCases){
+                let setup = await this.deathBuilder.createNotifierSetup(
+                    Object.assign({}, this.optionKeeps, this.askedItem),
+                    {restorationQty: 1}
+                );
+                this.deathBuilder.startDeath(setup);
+                setup.playerSchema.inventory.manager.locked = true;
+                setup.eventsEmitter.on(
+                    'reldens.playerReviveBefore',
+                    (event) => event.targetSchema.inventory.manager.locked = false
+                );
+                let isChosen = await this.chooseRestorationItem(setup, choiceCase.use);
+                let isLockedAfterChoice = setup.playerSchema.inventory.manager.locked;
+                let choiceCancels = setup.room.events.emittedEvents.filter(
+                    emitted => this.cancelEventKey === emitted.eventName
+                );
+                this.assert.deepStrictEqual(
+                    [
+                        isChosen,
+                        isLockedAfterChoice,
+                        choiceCancels,
+                        await setup.relocator.resolveDeath(setup.event),
+                        setup.emittedEvents.map(emitted => emitted.eventKey),
+                        setup.playerSchema.inventory.manager.decreasedItems,
+                        setup.sceneChanges,
+                        setup.revivedPlayers
+                    ],
+                    [
+                        true,
+                        true,
+                        [],
+                        true,
+                        ['reldens.playerReviveBefore'],
+                        choiceCase.decreasedItems,
+                        choiceCase.sceneChanges,
+                        choiceCase.revivedPlayers
+                    ],
+                    'Use: '+choiceCase.use
+                );
+            }
+        });
     }
 
     async createAskedItemSetup()
