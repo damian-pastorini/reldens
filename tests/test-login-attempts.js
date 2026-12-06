@@ -8,7 +8,9 @@ const { BaseTest } = require('./base-test');
 const { LoginAttempts } = require('../lib/game/server/memory/login-attempts');
 const { GameConst } = require('../lib/game/constants');
 const { AppServerFactory } = require('@reldens/server-utils');
-const { sc } = require('@reldens/utils');
+const { LoggerOutputCapture } = require('./fixtures/logger-output-capture');
+const { Logger, sc } = require('@reldens/utils');
+const timersPromises = require('timers/promises');
 
 class TestLoginAttempts extends BaseTest
 {
@@ -111,6 +113,31 @@ class TestLoginAttempts extends BaseTest
             this.assert.strictEqual(await loginAttempts.persistAddressBlock(addressKey, Date.now()+900000), false);
             this.assert.strictEqual(ipListsRepository.createdRows.length, 0);
             this.assert.strictEqual(ipListsRepository.updatedRows.length, 0);
+        });
+    }
+
+    async testARejectedAddressBlockStoreIsLoggedAndTheBlockStays()
+    {
+        await this.test('an address block whose store is rejected is logged and the address stays blocked in memory', async () => {
+            let ipListsRepository = this.createIpListsRepository([]);
+            ipListsRepository.loadOne = async () => {
+                throw {message: 'The address lists are not available.'};
+            };
+            let loginAttempts = new LoginAttempts({ipListsRepository, maxAttempts: 1});
+            let addressKey = GameConst.LOGIN_ATTEMPTS_KEYS.ADDRESS+'10.0.0.1';
+            let now = Date.now();
+            let failure = {};
+            let loggedText = await LoggerOutputCapture.capture(Logger.logLevels.error, async () => {
+                failure.isBlocked = loginAttempts.registerFailure(addressKey, now);
+                await timersPromises.setImmediate();
+            });
+            this.assert.strictEqual(failure.isBlocked, true);
+            this.assert.ok(
+                loggedText.includes('The address block could not be stored: The address lists are not available.'),
+                loggedText
+            );
+            this.assert.strictEqual(loginAttempts.isBlocked(addressKey, now), true);
+            this.assert.deepStrictEqual([ipListsRepository.createdRows, ipListsRepository.updatedRows], [[], []]);
         });
     }
 
