@@ -8,6 +8,8 @@ const { BaseTest } = require('./base-test');
 const { AdsRewardClaimsBuilder } = require('./fixtures/ads-reward-claims-builder');
 const { AdsConst } = require('../lib/ads/constants');
 const { GameConst } = require('../lib/game/constants');
+const { LoggerOutputCapture } = require('./fixtures/logger-output-capture');
+const { Logger } = require('@reldens/utils');
 
 class TestAdsMessagesGuards extends BaseTest
 {
@@ -101,6 +103,52 @@ class TestAdsMessagesGuards extends BaseTest
             this.assert.ok(new Date(storedAd.started_at).getTime() > new Date(firstStartedAt).getTime());
             this.assert.strictEqual(storedAd.ended_at, null);
             this.assert.deepStrictEqual(adsSetup.deactivatedStates, [GameConst.STATUS.DISABLED]);
+        });
+    }
+
+    async runWithARejectedPlayedAdLoad(adsSetup, actionMethod, message)
+    {
+        let repository = adsSetup.adsMessageActions.adsPlayedRepository;
+        let loadOne = repository.loadOne;
+        repository.loadOne = async () => {
+            repository.loadOne = loadOne;
+            throw {message: 'The played ad could not be loaded.'};
+        };
+        let action = {};
+        action.loggedText = await LoggerOutputCapture.capture(Logger.logLevels.error, async () => {
+            action.result = await adsSetup.adsMessageActions[actionMethod](message, adsSetup.room, adsSetup.playerSchema);
+        });
+        this.assert.strictEqual(action.result, false);
+        this.assert.ok(action.loggedText.includes('The played ad could not be loaded.'), action.loggedText);
+        return action.loggedText;
+    }
+
+    async testARejectedAdStartIsLoggedAndEmittedAsNotStarted()
+    {
+        await this.test('a rejected ad start is logged, answers false and its after started event carries the false result', async () => {
+            let adsSetup = this.adsBuilder.createAdsSetup(true);
+            let loggedText = await this.runWithARejectedPlayedAdLoad(adsSetup, 'adStart', adsSetup.startedMessage);
+            this.assert.ok(loggedText.includes('Ad started process error.'), loggedText);
+            this.assert.deepStrictEqual(adsSetup.emittedEvents, ['reldens.afterAdStarted']);
+            this.assert.strictEqual([...adsSetup.emittedEventsData].pop().startResult, false);
+            this.assert.deepStrictEqual(adsSetup.storedRecords, {});
+            this.assert.deepStrictEqual(adsSetup.deactivatedStates, []);
+        });
+    }
+
+    async testARejectedAdEndReleasesTheClaimForTheNextEnd()
+    {
+        await this.test('a rejected ad end is logged, answers false with its after ended event and the next end claims the reward', async () => {
+            let adsSetup = this.adsBuilder.createAdsSetup(true);
+            this.adsBuilder.storeStartedAd(adsSetup, AdsConst.VIDEOS_MINIMUM_DURATION * 2);
+            let loggedText = await this.runWithARejectedPlayedAdLoad(adsSetup, 'adEnded', adsSetup.endedMessage);
+            this.assert.ok(loggedText.includes('Ad ended process error.'), loggedText);
+            this.assert.deepStrictEqual(adsSetup.emittedEvents, ['reldens.afterAdEnded']);
+            this.assert.strictEqual([...adsSetup.emittedEventsData].pop().claimResult, false);
+            this.assert.deepStrictEqual(adsSetup.adsMessageActions.pendingAdEndedClaims, {});
+            this.assert.deepStrictEqual(adsSetup.givenRewards, []);
+            await adsSetup.adsMessageActions.adEnded(adsSetup.endedMessage, adsSetup.room, adsSetup.playerSchema);
+            this.assert.deepStrictEqual(adsSetup.givenRewards, ['coins']);
         });
     }
 
