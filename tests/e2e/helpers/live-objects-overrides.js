@@ -10,10 +10,14 @@
  * node of the room path finder grid "roomWorld/pathFinder/grid/nodes/row/column/walkable"), make the next calls of a method (of a scene room or of another live
  * server object, like the kill score subscriber) fail the way the method fails on a storage error (rejected, like the
  * stats save, or answering false, like the state save, after the given passed calls that still run the method, like the
- * first unit of a reward of several units, the calls after the given failures run the method, and the calls
- * and failures done are counted per room, or calls key, and method so a spec proves the failure happened; the same for
+ * first unit of a reward of several units, the calls after the given failures run the method, and the calls, the
+ * failures done and the calls the method finished are counted per room, or calls key, and method so a spec proves the
+ * failure happened or a message was handled (only the calls with an argument of one of the given session ids, like the
+ * client of a message sender, and with an argument of one of the given acts, like the sent message, when any is given,
+ * the other calls just run the method); the same for
  * a method of a storage repository, like the rooms delete the administration panel runs), delay every
- * call of that method, hold its first calls until the release endpoint (or the group restore) lets them run (a storage
+ * call of that method, hold its first calls until the release endpoint (every held call, or only the calls held with
+ * the given release key, so two held flows are let run in order) or the group restore lets them run (a storage
  * load kept pending while another flow writes, like a clan members change racing a clan join; or run first and hold only
  * its result, so a storage load read before another flow writes is used after it), hide the client of a player from the room
  * (its schema stays in the state while the room finds no client for it, like a socket gone before the leave) and
@@ -38,10 +42,18 @@ class LiveObjectsOverrides
     static methodFailures = {};
     static heldCallsEvents = new EventEmitter();
 
-    static releaseHeldCalls()
+    static releaseHeldCalls(releaseKey = '')
     {
-        let heldCallsCount = LiveObjectsOverrides.heldCallsEvents.listenerCount('release');
-        LiveObjectsOverrides.heldCallsEvents.emit('release');
+        let heldCallsCount = 0;
+        let eventsNames = releaseKey
+            ? ['release.'+releaseKey]
+            : LiveObjectsOverrides.heldCallsEvents.eventNames().filter(
+                eventName => String(eventName).startsWith('release.')
+            );
+        for(let eventName of eventsNames){
+            heldCallsCount += LiveObjectsOverrides.heldCallsEvents.listenerCount(eventName);
+            LiveObjectsOverrides.heldCallsEvents.emit(eventName);
+        }
         return heldCallsCount;
     }
 
@@ -149,10 +161,25 @@ class LiveObjectsOverrides
             return {error: 'Method '+methodKey+' not found in '+behavior.callsKey+'.'};
         }
         let passesCount = Number(sc.get(behavior, 'passesCount', 0));
-        let calls = {left: behavior.failuresCount, done: 0, called: 0, held: 0};
+        let sessionIds = sc.get(behavior, 'sessionIds', []);
+        let acts = sc.get(behavior, 'acts', []);
+        let calls = {
+            left: behavior.failuresCount,
+            done: 0,
+            called: 0,
+            held: 0,
+            finished: 0,
+            releaseEvent: 'release.'+sc.get(behavior, 'releaseKey', '')
+        };
         LiveObjectsOverrides.methodFailures[behavior.callsKey+'.'+methodKey] = calls;
         let method = target[methodKey];
         LiveObjectsOverrides.changeProperty(groupKey, target, methodKey, async (...methodArguments) => {
+            if(
+                !LiveObjectsOverrides.hasArgumentValue(methodArguments, 'sessionId', sessionIds)
+                || !LiveObjectsOverrides.hasArgumentValue(methodArguments, 'act', acts)
+            ){
+                return await method.apply(target, methodArguments);
+            }
             calls.called++;
             let isHeldCall = calls.called <= Number(sc.get(behavior, 'holdsCount', 0));
             if(isHeldCall && !behavior.holdsAfterCall){
@@ -163,6 +190,7 @@ class LiveObjectsOverrides
             }
             if(calls.called <= passesCount || 0 >= calls.left){
                 let result = await method.apply(target, methodArguments);
+                calls.finished++;
                 if(isHeldCall && behavior.holdsAfterCall){
                     await LiveObjectsOverrides.holdCall(calls);
                 }
@@ -175,10 +203,16 @@ class LiveObjectsOverrides
         return Object.assign({methodKey}, behavior);
     }
 
+    static hasArgumentValue(methodArguments, propertyKey, values)
+    {
+        return 0 === values.length
+            || methodArguments.some(argument => values.includes(sc.get(argument, propertyKey, '')));
+    }
+
     static async holdCall(calls)
     {
         calls.held++;
-        await once(LiveObjectsOverrides.heldCallsEvents, 'release');
+        await once(LiveObjectsOverrides.heldCallsEvents, calls.releaseEvent);
     }
 
     static hideRoomClient(room, groupKey, playerName)
