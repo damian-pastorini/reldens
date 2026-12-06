@@ -4,7 +4,8 @@
  *
  * Builds the teams and clans of the teams tests. A synced team or clan gets the real cross server state sync of this
  * server with no other servers, whose sends are recorded as [action, target id, payload] instead of sent; a team on
- * three servers has its owner here and a member on each of the two other servers, with the real sync of this server.
+ * three servers has its owner here and a member on each of the two other servers, with the real sync of this server. A
+ * team join plugin has no teams, the given pending invites and a synced team sync for the TeamJoin tests.
  *
  */
 
@@ -110,6 +111,21 @@ class ClanFixturesBuilder
             sentSyncs.push([action, String(targetId), payload]);
         };
         return serversSync;
+    }
+
+    /**
+     * @param {Object} teamPendingInvites
+     * @returns {Object}
+     */
+    static createTeamJoinPlugin(teamPendingInvites)
+    {
+        return {
+            teams: {},
+            teamPendingInvites,
+            events: {emit: async () => true},
+            teamsSharedProperties: {},
+            teamCrossServerStateSync: this.createServersSync(TeamCrossServerStateSync, TeamsConst.SYNC.TEAMS_ROUTE, [])
+        };
     }
 
     /**
