@@ -8,10 +8,11 @@ const { BaseTest } = require('./base-test');
 const { TraderObject } = require('../lib/objects/server/object/type/trader-object');
 const { ObjectsManager } = require('../lib/objects/server/manager');
 const { GameplayPlayerBuilder } = require('./fixtures/gameplay-player-builder');
+const { LoggerOutputCapture } = require('./fixtures/logger-output-capture');
 const { ObjectsConst } = require('../lib/objects/constants');
 const { GameConst } = require('../lib/game/constants');
-const { ItemsManager, ItemsDataGenerator, ItemsConst } = require('@reldens/items-system');
-const { EventsManager, sc } = require('@reldens/utils');
+const { ItemsManager, ItemsDataGenerator, ItemsConst, ItemsEvents } = require('@reldens/items-system');
+const { EventsManager, Logger, sc } = require('@reldens/utils');
 
 class TestTraderObject extends BaseTest
 {
@@ -32,7 +33,7 @@ class TestTraderObject extends BaseTest
     createTrader()
     {
         let trader = new TraderObject({
-            events: {},
+            events: new EventsManager(),
             config: {get: () => this.interactionDistance, getWithoutLogs: (path, defaultValue) => defaultValue},
             dataServer: {},
             client_key: 'merchant_1',
@@ -138,6 +139,68 @@ class TestTraderObject extends BaseTest
         });
     }
 
+    fetchEntityRows(rowsByEntity, loadedEntities, entityKey)
+    {
+        loadedEntities.push(entityKey);
+        return rowsByEntity[entityKey];
+    }
+
+    createRowsDataServer(rowsByEntity, loadedEntities)
+    {
+        return {
+            getEntity: (entityKey) => ({
+                loadByWithRelations: async () => this.fetchEntityRows(rowsByEntity, loadedEntities, entityKey),
+                loadBy: async () => this.fetchEntityRows(rowsByEntity, loadedEntities, entityKey)
+            })
+        };
+    }
+
+    async testTraderWithItemsHasThemLoadedWhenItsSetupEnds()
+    {
+        await this.test('a trader with assigned items has its requirements, rewards and items loaded when its setup ends (ISSUE #616)', async () => {
+            let loadedEntities = [];
+            let rowsByEntity = {
+                objectsItemsInventory: [
+                    {id: 21, qty: 3, is_active: 0, related_items_item: {id: 1, key: 'coins', type: 3, label: 'Coins'}},
+                    {id: 22, qty: 1, is_active: 0, related_items_item: {id: 4, key: 'axe', type: 4, label: 'Axe'}}
+                ],
+                objectsItemsRequirements: [],
+                objectsItemsRewards: [this.axeReward]
+            };
+            let trader = new TraderObject({
+                events: new EventsManager(),
+                config: {
+                    get: () => this.interactionDistance,
+                    getWithoutLogs: (path, defaultValue) => defaultValue,
+                    inventory: {items: ItemsDataGenerator.itemsListMappedData({}, this.sampleItems.map(item => Object.assign({}, item)))}
+                },
+                dataServer: {},
+                client_key: 'merchant_1',
+                id: this.traderId
+            });
+            await trader.runAdditionalSetup({objectsManager: {dataServer: this.createRowsDataServer(rowsByEntity, loadedEntities)}});
+            let items = trader.inventory.items;
+            this.assert.deepStrictEqual(
+                [loadedEntities, Object.keys(items).map(itemId => [items[itemId].key, items[itemId].qty])],
+                [['objectsItemsInventory', 'objectsItemsRequirements', 'objectsItemsRewards'], [['coins', 3], ['axe', 1]]]
+            );
+        });
+    }
+
+    async testTraderWithoutDataServerCreatesNoInventory()
+    {
+        await this.test('a trader set up without a data server logs it, loads nothing and creates no inventory', async () => {
+            let trader = this.createTrader();
+            let loggedText = await LoggerOutputCapture.capture(Logger.logLevels.error, async () => {
+                await trader.runAdditionalSetup({objectsManager: {}});
+            });
+            this.assert.deepStrictEqual(
+                [loggedText.includes('Data Server was not specified.'), trader.dataServer, trader.inventory],
+                [true, false, false]
+            );
+        });
+    }
+
     async testRequiredRewardMissingOnTraderRefusesTheSale()
     {
         await this.test('a sold item with a required reward the trader does not own is refused with its error', async () => {
@@ -155,13 +218,16 @@ class TestTraderObject extends BaseTest
 
     async testLeavingPlayerTradeIsCancelledAndRemoved()
     {
-        await this.test('the trade of a leaving player is cancelled, unlocking its inventory, and removed', async () => {
+        await this.test('the trade of a leaving player is cancelled on the trader events, unlocking its inventory, and removed', async () => {
             let trader = await this.createRequiredRewardTrader({axe: 1});
             let seller = await this.createSeller();
             await this.sendSellMessage(trader, seller, {});
             let objectsManager = new ObjectsManager({config: {}, events: {}, dataServer: {}});
             let sellerInventory = seller.playerSchema.inventory.manager;
             let playerId = seller.playerSchema.player_id;
+            let tradePlatform = trader.tradesInProgress[playerId];
+            let cancelledPlatforms = [];
+            trader.events.on(ItemsEvents.EXCHANGE.BEFORE_CANCEL, (event) => cancelledPlatforms.push(event.exchangePlatform));
             let lockedWhileTrading = sellerInventory.locked;
             let cancelledWithoutObjects = objectsManager.cancelPlayerTrades(playerId, false);
             objectsManager.roomObjects = {[this.traderId]: trader};
@@ -172,9 +238,10 @@ class TestTraderObject extends BaseTest
                     objectsManager.cancelPlayerTrades(playerId, false),
                     sellerInventory.locked,
                     sc.hasOwn(trader.tradesInProgress, playerId),
-                    trader.cancelPlayerTrade(playerId)
+                    trader.cancelPlayerTrade(playerId),
+                    cancelledPlatforms.map(platform => platform === tradePlatform)
                 ],
-                [true, false, true, false, false, false]
+                [true, false, true, false, false, false, [true]]
             );
         });
     }
