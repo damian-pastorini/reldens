@@ -34,7 +34,6 @@ class TestDeathReviveOptions
 
     static CONFIG_PATHS = ActionsConst.DEATH.CONFIG_PATHS;
     static INITIAL_ROOM_PATH = 'server/'+RoomsConst.DEFAULT_ROOM_CONFIG_PATH;
-    static TELEPORT_OFF = {[ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false};
 
     static async loadForestRoom(gameConfig)
     {
@@ -157,12 +156,7 @@ class TestDeathReviveOptions
 
     static async runTeleportOffAskedItemTest(context)
     {
-        let restorationItemKey = await DeathReviveSteps.killPlayerCarryingItems(
-            context,
-            Object.assign({}, TestDeathReviveOptions.TELEPORT_OFF, DeathReviveSteps.ASKED_ITEM_CONFIG),
-            1
-        );
-        await DeathReviveSteps.expectGameOverMessage(context, DeathReviveSteps.DEATH_SNIPPETS.reviveInPlace, 0);
+        let restorationItemKey = await DeathReviveSteps.killPlayerInPlaceUnasked(context);
         await expect(context.page.locator(Selectors.gameOver.restorationItemUseButton), 'No question').toHaveCount(0);
         await DeathReviveSteps.expectAliveInForest(context);
         await DeathReviveSteps.expectRestorationItemQuantity(context, restorationItemKey, 1);
@@ -172,7 +166,7 @@ class TestDeathReviveOptions
     {
         let restorationItemKey = await DeathReviveSteps.killPlayerCarryingItems(
             context,
-            Object.assign({}, TestDeathReviveOptions.TELEPORT_OFF, DeathReviveSteps.MANUAL_REVIVE_CONFIG),
+            Object.assign({}, DeathReviveSteps.TELEPORT_OFF, DeathReviveSteps.MANUAL_REVIVE_CONFIG),
             1
         );
         await DeathReviveSteps.expectGameOverMessage(context, DeathReviveSteps.DEATH_SNIPPETS.reviveInPlace, 0);
