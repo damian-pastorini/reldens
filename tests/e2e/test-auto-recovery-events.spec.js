@@ -36,24 +36,19 @@ let expect = BaseE2eTest.expect;
 class TestAutoRecoveryEvents
 {
 
-    static PLAYERS_PATH = ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.PLAYERS;
     static PERSIST_PATH = ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.PLAYERS+'/persistEveryTicks';
     static INCREMENT_OPERATION = 1;
     static BASE_LIFE_BONUS = 10;
     static CLAN_STAT_KEY = 'atk';
     static CLAN_STAT_BONUS = 10;
-    static LOW_LIFE = 1;
     static DELAY_LIFE = 10;
-    static POLL_MS = 100;
-    static RECOVERY_WAIT_MS = 8000;
     static DISPOSE_WAIT_MS = 15000;
     static BEFORE_DELAY_MS = 2000;
-    static TELEPORT_OFF = {[ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false};
 
     static async startCase(context, configValues = {})
     {
         await AutoRecoverySteps.prepareFastRecovery(context, Object.assign(
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryEvents.PLAYERS_PATH),
+            AutoRecoverySteps.fastRecoveryConfig(AutoRecoverySteps.PLAYERS_PATH),
             configValues
         ));
     }
@@ -77,7 +72,7 @@ class TestAutoRecoveryEvents
     {
         await expect.poll(
             async () => (await TestAutoRecoveryEvents.fetchPlayer(gameConfig)).life,
-            {message, timeout: TestAutoRecoveryEvents.RECOVERY_WAIT_MS, intervals: [TestAutoRecoveryEvents.POLL_MS]}
+            {message, timeout: AutoRecoverySteps.RECOVERY_WAIT_MS, intervals: [AutoRecoverySteps.POLL_MS]}
         ).toBeGreaterThan(aboveLife);
     }
 
@@ -114,7 +109,7 @@ class TestAutoRecoveryEvents
     {
         await TestAutoRecoveryEvents.startCase(
             context,
-            {[TestAutoRecoveryEvents.PLAYERS_PATH+'/properties/hp']: TestAutoRecoveryEvents.BASE_LIFE_BONUS}
+            {[AutoRecoverySteps.PLAYERS_HP_PATH]: TestAutoRecoveryEvents.BASE_LIFE_BONUS}
         );
         let equipmentKey = await TestAutoRecoveryEvents.seedEquipmentBaseLife(context, false);
         await AutoRecoverySteps.enterForestWithFastTicks(context);
@@ -124,7 +119,7 @@ class TestAutoRecoveryEvents
         await TestAutoRecoveryEvents.sendEquipAndWaitBase(context, equipmentKey, newBase, 'The item raises the base life');
         await expect.poll(
             async () => (await TestAutoRecoveryEvents.fetchPlayer(context.gameConfig)).life,
-            {message: 'The life recovers up to the new base', timeout: TestAutoRecoveryEvents.RECOVERY_WAIT_MS}
+            {message: 'The life recovers up to the new base', timeout: AutoRecoverySteps.RECOVERY_WAIT_MS}
         ).toBe(newBase);
     }
 
@@ -179,12 +174,12 @@ class TestAutoRecoveryEvents
             (await TestAutoRecoveryEvents.fetchPlayer(context.gameConfig)).stats[TestAutoRecoveryEvents.CLAN_STAT_KEY],
             'The clan level modifier is applied to the live stats'
         ).toBe(storedStat + TestAutoRecoveryEvents.CLAN_STAT_BONUS);
-        await TestAutoRecoveryEvents.lowerLife(context.gameConfig, TestAutoRecoveryEvents.LOW_LIFE);
-        await TestAutoRecoveryEvents.waitForRecovery(context.gameConfig, TestAutoRecoveryEvents.LOW_LIFE, 'Recovery');
+        await TestAutoRecoveryEvents.lowerLife(context.gameConfig, AutoRecoverySteps.LOW_LIFE);
+        await TestAutoRecoveryEvents.waitForRecovery(context.gameConfig, AutoRecoverySteps.LOW_LIFE, 'Recovery');
         await expect.poll(
             async () => await ForestEnemyKill.fetchStoredLife(context.gameConfig, context.gameConfig.e2ePlayerName),
             {message: 'The persist tick stores the recovered life', timeout: TimeConstants.SERVER_RESPONSE}
-        ).toBeGreaterThan(TestAutoRecoveryEvents.LOW_LIFE);
+        ).toBeGreaterThan(AutoRecoverySteps.LOW_LIFE);
         expect(
             await ClanSeed.fetchStoredStatValue(context.gameConfig, playerId, TestAutoRecoveryEvents.CLAN_STAT_KEY),
             'The stored stats have the clan modifier reverted'
@@ -194,7 +189,7 @@ class TestAutoRecoveryEvents
     static async runDeathDuringDelayTest(context)
     {
         await TestAutoRecoveryEvents.startCase(context);
-        await DeathReviveSteps.prepareDeath(context, TestAutoRecoveryEvents.TELEPORT_OFF);
+        await DeathReviveSteps.prepareDeath(context, DeathReviveSteps.TELEPORT_OFF);
         await AutoRecoverySteps.enterForestWithFastTicks(context);
         await TestAutoRecoveryEvents.lowerLife(context.gameConfig, TestAutoRecoveryEvents.DELAY_LIFE);
         await TestCombatDeath.killPlayerAgain(context.page, context.gameConfig, TimeConstants.ENEMY_KILL);
@@ -206,15 +201,15 @@ class TestAutoRecoveryEvents
             await RoomMessagesRecorder.fetchMessages(context.page, GameConst.PLAYER_STATS),
             'The recovery ticks send nothing to the revived player at full life'
         ).toEqual([]);
-        await TestAutoRecoveryEvents.lowerLife(context.gameConfig, TestAutoRecoveryEvents.LOW_LIFE);
+        await TestAutoRecoveryEvents.lowerLife(context.gameConfig, AutoRecoverySteps.LOW_LIFE);
         await context.page.waitForTimeout(TestAutoRecoveryEvents.BEFORE_DELAY_MS);
         expect(
             (await TestAutoRecoveryEvents.fetchPlayer(context.gameConfig)).life,
             'The new damage waits the full delay again'
-        ).toBe(TestAutoRecoveryEvents.LOW_LIFE);
+        ).toBe(AutoRecoverySteps.LOW_LIFE);
         await TestAutoRecoveryEvents.waitForRecovery(
             context.gameConfig,
-            TestAutoRecoveryEvents.LOW_LIFE,
+            AutoRecoverySteps.LOW_LIFE,
             'The life recovers after the delay'
         );
     }
@@ -223,7 +218,7 @@ class TestAutoRecoveryEvents
     {
         await TestAutoRecoveryEvents.startCase(context, {[TestAutoRecoveryEvents.PERSIST_PATH]: 1});
         await AutoRecoverySteps.enterForestWithFastTicks(context);
-        await TestAutoRecoveryEvents.lowerLife(context.gameConfig, TestAutoRecoveryEvents.LOW_LIFE);
+        await TestAutoRecoveryEvents.lowerLife(context.gameConfig, AutoRecoverySteps.LOW_LIFE);
         let failure = await GameplayE2eStateApi.failRoomMethod(
             context.gameConfig,
             context.e2eGroup,
@@ -238,7 +233,7 @@ class TestAutoRecoveryEvents
                 Login.FOREST_ROOM_NAME,
                 'savePlayerStats'
             )).done,
-            {message: 'The persist tick save is rejected', timeout: TestAutoRecoveryEvents.RECOVERY_WAIT_MS}
+            {message: 'The persist tick save is rejected', timeout: AutoRecoverySteps.RECOVERY_WAIT_MS}
         ).toBe(1);
         await TestAutoRecoveryEvents.waitForRecovery(
             context.gameConfig,
@@ -252,12 +247,12 @@ class TestAutoRecoveryEvents
         await TestAutoRecoveryEvents.startCase(context);
         let secondContext = await DeathObserverSteps.loginBothInForest(context);
         await AutoRecoverySteps.restartFastTicks(context);
-        await TestAutoRecoveryEvents.lowerLife(context.gameConfig, TestAutoRecoveryEvents.LOW_LIFE);
-        await TestAutoRecoveryEvents.lowerLife(secondContext.gameConfig, TestAutoRecoveryEvents.LOW_LIFE);
+        await TestAutoRecoveryEvents.lowerLife(context.gameConfig, AutoRecoverySteps.LOW_LIFE);
+        await TestAutoRecoveryEvents.lowerLife(secondContext.gameConfig, AutoRecoverySteps.LOW_LIFE);
         await context.page.goto('about:blank');
         await TestAutoRecoveryEvents.waitForRecovery(
             secondContext.gameConfig,
-            TestAutoRecoveryEvents.LOW_LIFE,
+            AutoRecoverySteps.LOW_LIFE,
             'The second player keeps recovering after the first one left'
         );
     }
@@ -301,10 +296,10 @@ class TestAutoRecoveryEvents
             await TestAutoRecoveryEvents.fetchForestTicks(context.gameConfig),
             'The new forest room starts its own ticks'
         ).toBe(true);
-        await TestAutoRecoveryEvents.lowerLife(context.gameConfig, TestAutoRecoveryEvents.LOW_LIFE);
+        await TestAutoRecoveryEvents.lowerLife(context.gameConfig, AutoRecoverySteps.LOW_LIFE);
         await TestAutoRecoveryEvents.waitForRecovery(
             context.gameConfig,
-            TestAutoRecoveryEvents.LOW_LIFE,
+            AutoRecoverySteps.LOW_LIFE,
             'The new forest room recovers the player'
         );
     }
