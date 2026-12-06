@@ -456,8 +456,9 @@ Fired by the items-system `ItemGrowthLeveler` when a growing item reaches a new 
 2. `ItemsEvents.GROWTH_LEVEL_UP` - After the modifiers were scaled to the new level
    - **Listener**: `ItemsGrowthApplier.applyReachedLevel()` - Calculates the display data again and sends the level
      reached chat message
-3. `ItemsEvents.UPDATE_ITEM` - The items sender sends `ItemsConst.ACTION_UPDATE` with the item `customData`, the client
-   receiver updates the client item and the inventory plugin renders its box again
+3. `ItemsEvents.GROWTH_LEVEL_UP_AFTER` - The items sender sends `ItemsConst.ACTION_ITEM_GROWTH` with the item
+   `customData`, the client receiver updates the client item and fires `ITEM_GROWTH_RECEIVED`, and the inventory plugin
+   renders its box again
 4. The equip sequence above, when the item was equipped
 5. `ItemsEvents.GROWTH_EXPERIENCE_ADDED` - After every experience added, also without a level up
    - **Listener**: `ItemsGrowthApplier.saveItemGrowth()` - Saves the level and experience in `items_inventory.customData`
