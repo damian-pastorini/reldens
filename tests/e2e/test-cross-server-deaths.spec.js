@@ -196,7 +196,7 @@ class TestCrossServerDeaths
     static async runSameServerLoginBeforeReviveTest(context)
     {
         let {page, gameConfig, longRun} = context;
-        await DeathReviveSteps.killPlayerCarryingItems(context, {[ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false}, 0);
+        await DeathReviveSteps.killPlayerCarryingItems(context, DeathReviveSteps.TELEPORT_OFF, 0);
         await TestCrossServerDeaths.leaveDead(page, gameConfig);
         await Login.loginToSelection(page, gameConfig.e2eUsername, gameConfig.e2ePassword, longRun);
         test.setTimeout(test.info().timeout + context.gameOverTimeOut);
