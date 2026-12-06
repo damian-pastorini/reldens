@@ -9,8 +9,7 @@
  * rooms by the first change point tile of each room; the round trips between two rooms that use every change point
  * tile of both ways (a stored change point on a blocked tile gets no body from the server, it is checked as blocked and
  * the change uses another change point to the same room); a player placed on the return point below a change point (a
- * town house door) walking up into the next room with the up key held;
- * the change uses another change point to the same room); and a room change through one change point tile
+ * town house door) walking up into the next room with the up key held; and a room change through one change point tile
  * (RoomObjectsApi places the player on the body of that tile), checked on the client room and on the stored state the
  * server saves for the change (the room, position and direction of the arrival, read before any later move, checked
  * with the name of the moving player and the room its client stays in, so a refused join or a bounce back shows). Every
