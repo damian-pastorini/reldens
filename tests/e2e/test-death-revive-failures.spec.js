@@ -6,10 +6,14 @@
  * then the next save of the forest room fails once the way it fails on a storage error, LiveObjectsOverrides): with the
  * death teleport and the auto revive on, a rejected stats save in the town revive keeps the player dead with no revive
  * button and the automatic retry revives it in the town room; with the teleport off, a rejected stats save in the in
- * place revive leaves the player activated on the server with no revive broadcast and the game over box open; with
- * two restoration items carried, a rejected stats save after the item was consumed consumes exactly one item, also
- * after the retry; and a failed relocation to the town room (the state save answering false, the town room not
- * available from the forest, or the body already changing scene) revives the player where it died.
+ * place revive is logged and still revives the player (ISSUE #187): the player is active, its revive is broadcast once,
+ * the game over box is closed, the stats save was called once and no retry runs; with two restoration items carried,
+ * a rejected stats save after the item was consumed revives the player the same way and consumes exactly one item;
+ * and a failed relocation to the town room (the state save answering false, the town room not available from the
+ * forest, or the body already changing scene) revives the player where it died. The revives with a failed save count
+ * the death resolutions once the save failed (DeathResolutionSteps, the first resolution is already running), expect
+ * no retry resolution after a server wait of the retry time and ping the room before reading the broadcasts, the
+ * stored items and the save calls.
  *
  */
 
@@ -18,6 +22,8 @@ const { DeathReviveSteps } = require('./helpers/death-revive-steps');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { WorldE2eStateApi } = require('./helpers/world-e2e-state-api');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
+const { DeathResolutionSteps } = require('./helpers/death-resolution-steps');
+const { DeathObserverSteps } = require('./helpers/death-observer-steps');
 const { Login } = require('./helpers/login');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
@@ -31,8 +37,6 @@ class TestDeathReviveFailures
 
     static STATS_SAVE = 'savePlayerStats';
     static STATE_SAVE = 'savePlayerState';
-    static QUIET_MS = 1500;
-    static TELEPORT_OFF = {[ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false};
 
     static async killPlayer(context, configValues, restorationItemsCount)
     {
@@ -42,7 +46,7 @@ class TestDeathReviveFailures
             restorationItemsCount
         );
         test.setTimeout(
-            test.info().timeout + ActionsConst.DEATH.DEFAULTS.REVIVE_RETRY_MS + TestDeathReviveFailures.QUIET_MS
+            test.info().timeout + ActionsConst.DEATH.DEFAULTS.REVIVE_RETRY_MS + TimeConstants.SERVER_RESPONSE
         );
         await RoomMessagesRecorder.start(context.page);
         return restorationItemKey;
@@ -61,21 +65,47 @@ class TestDeathReviveFailures
         expect(failure.methodKey, 'The '+methodKey+' failure must be set: '+failure.error).toBe(methodKey);
     }
 
-    static async fetchFailuresDone(context, methodKey)
-    {
-        return (await GameplayE2eStateApi.fetchRoomMethodFailures(
-            context.gameConfig,
-            Login.FOREST_ROOM_NAME,
-            methodKey
-        )).done;
-    }
-
     static async waitForFailedSave(context, methodKey)
     {
         await expect.poll(
-            async () => await TestDeathReviveFailures.fetchFailuresDone(context, methodKey),
-            {message: 'The '+methodKey+' must fail once', timeout: context.gameOverTimeOut + TimeConstants.PLAYER_REVIVE}
+            async () => (await GameplayE2eStateApi.fetchRoomMethodFailures(
+                context.gameConfig,
+                Login.FOREST_ROOM_NAME,
+                methodKey
+            )).done,
+            {
+                message: 'The '+methodKey+' must fail once',
+                timeout: context.gameOverTimeOut + TimeConstants.PLAYER_REVIVE
+            }
         ).toBe(1);
+    }
+
+    static async expectRevivedAfterFailedSave(context)
+    {
+        await TestDeathReviveFailures.waitForFailedSave(context, TestDeathReviveFailures.STATS_SAVE);
+        await DeathResolutionSteps.countResolutions(context);
+        await DeathResolutionSteps.expectNoResolutionAfter(
+            context,
+            ActionsConst.DEATH.DEFAULTS.REVIVE_RETRY_MS,
+            'No revive retry runs after the revive with a failed stats save'
+        );
+        await RoomMessagesRecorder.ping(context.page);
+        let sessionId = await DeathObserverSteps.fetchSessionId(context.page);
+        let revives = await RoomMessagesRecorder.fetchMessages(context.page, GameConst.REVIVED);
+        expect(revives.filter(revive => sessionId === revive.t), 'The revive is broadcast once').toHaveLength(1);
+        expect(
+            (await DeathReviveSteps.fetchPlayer(context, Login.FOREST_ROOM_NAME)).inState,
+            'The revived player is active'
+        ).toBe(GameConst.STATUS.ACTIVE);
+        await expect(context.page.locator(Selectors.gameOver.box), 'The game over box is closed').toBeHidden();
+        expect(
+            await GameplayE2eStateApi.fetchRoomMethodFailures(
+                context.gameConfig,
+                Login.FOREST_ROOM_NAME,
+                TestDeathReviveFailures.STATS_SAVE
+            ),
+            'The revive stats save was called once and failed'
+        ).toMatchObject({done: 1, called: 1, finished: 0});
     }
 
     static async expectRevivedWhereItDied(context)
@@ -102,24 +132,10 @@ class TestDeathReviveFailures
 
     static async runInPlaceReviveFailedSaveTest(context)
     {
-        await TestDeathReviveFailures.killPlayer(context, TestDeathReviveFailures.TELEPORT_OFF, 0);
+        await TestDeathReviveFailures.killPlayer(context, DeathReviveSteps.TELEPORT_OFF, 0);
         await TestDeathReviveFailures.failForestSave(context, TestDeathReviveFailures.STATS_SAVE, true);
-        await TestDeathReviveFailures.waitForFailedSave(context, TestDeathReviveFailures.STATS_SAVE);
-        expect(
-            (await DeathReviveSteps.fetchPlayer(context, Login.FOREST_ROOM_NAME)).inState,
-            'The server already activated the player'
-        ).toBe(GameConst.STATUS.ACTIVE);
-        await context.page.waitForTimeout(ActionsConst.DEATH.DEFAULTS.REVIVE_RETRY_MS + TestDeathReviveFailures.QUIET_MS);
-        expect(
-            await RoomMessagesRecorder.fetchMessages(context.page, GameConst.REVIVED),
-            'No revive is broadcast'
-        ).toEqual([]);
-        await expect(context.page.locator(Selectors.gameOver.box), 'The game over box stays open').toBeVisible();
-        expect(
-            await TestDeathReviveFailures.fetchFailuresDone(context, TestDeathReviveFailures.STATS_SAVE),
-            'The revive is not saved again'
-        ).toBe(1);
-        await context.screenshots.capture(context.page, 'game-over-box-open-after-failed-revive-save');
+        await TestDeathReviveFailures.expectRevivedAfterFailedSave(context);
+        await context.screenshots.capture(context.page, 'revived-in-place-after-failed-revive-save');
     }
 
     static async runConsumedItemRetryTest(context)
@@ -127,13 +143,8 @@ class TestDeathReviveFailures
         let restorationItemKey = await TestDeathReviveFailures.killPlayer(context, {}, 2);
         await TestDeathReviveFailures.failForestSave(context, TestDeathReviveFailures.STATS_SAVE, true);
         await DeathReviveSteps.expectItemReviveMessage(context, restorationItemKey);
-        await TestDeathReviveFailures.waitForFailedSave(context, TestDeathReviveFailures.STATS_SAVE);
-        await context.page.waitForTimeout(ActionsConst.DEATH.DEFAULTS.REVIVE_RETRY_MS + TestDeathReviveFailures.QUIET_MS);
+        await TestDeathReviveFailures.expectRevivedAfterFailedSave(context);
         await DeathReviveSteps.expectRestorationItemQuantity(context, restorationItemKey, 1);
-        expect(
-            await TestDeathReviveFailures.fetchFailuresDone(context, TestDeathReviveFailures.STATS_SAVE),
-            'The revive save failed once'
-        ).toBe(1);
         await context.screenshots.capture(context.page, 'one-item-consumed-after-failed-revive-save');
     }
 
@@ -178,15 +189,19 @@ class TestDeathReviveFailures
     {
         test.describe('Death Revive Failures', () => {
             test('rejected stats save in the town revive keeps the player dead until the retry revives it in town', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestDeathReviveFailures.runTownReviveRetryTest({page, screenshots, gameConfig, e2eGroup, longRun});
+                await TestDeathReviveFailures.runTownReviveRetryTest(
+                    {page, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
-            test('rejected stats save in the in place revive leaves the player active with the game over box open', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
+            test('rejected stats save in the in place revive is logged and still revives the player with the game over box closed', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestDeathReviveFailures.runInPlaceReviveFailedSaveTest(
                     {page, screenshots, gameConfig, e2eGroup, longRun}
                 );
             });
             test('rejected stats save after the restoration item was consumed consumes exactly one item', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestDeathReviveFailures.runConsumedItemRetryTest({page, screenshots, gameConfig, e2eGroup, longRun});
+                await TestDeathReviveFailures.runConsumedItemRetryTest(
+                    {page, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
             test('failed relocation state save revives the player where it died', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestDeathReviveFailures.runFailedRelocationSaveTest(
@@ -199,7 +214,9 @@ class TestDeathReviveFailures
                 );
             });
             test('town room not available revives the player where it died', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestDeathReviveFailures.runUnavailableTownTest({page, screenshots, gameConfig, e2eGroup, longRun});
+                await TestDeathReviveFailures.runUnavailableTownTest(
+                    {page, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
         });
     }
