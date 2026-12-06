@@ -36,21 +36,13 @@ class TestChatUi
     static BALLOON = '#notification-balloon';
     static UI_PATH = 'client/ui/chat/';
     static MESSAGES_PATH = 'client/chat/messages/';
-    static SETTLE_MS = 1500;
     static OVERHEAD_LIMIT_PATH = 'client/chat/messages/characterLimitOverhead';
     static OVERHEAD_TIME_OUT_PATH = 'client/ui/chat/overheadText/timeOut';
-
-    static async overrideChatConfig(context, configValues)
-    {
-        for(let configPath of Object.keys(configValues)){
-            await E2eSeedAndRestoreApi.overrideConfig(context.gameConfig, context.e2eGroup, configPath, configValues[configPath]);
-        }
-    }
 
     static async enter(context, configValues = {}, withSecond = true)
     {
         test.setTimeout(TimeConstants.forLongRun(TimeConstants.GAME_START * 3, context.longRun));
-        await TestChatUi.overrideChatConfig(context, configValues);
+        await E2eSeedAndRestoreApi.overrideConfigs(context.gameConfig, context.e2eGroup, configValues);
         if(!withSecond){
             await Login.loginRootPlayer(context.page, context.gameConfig, context.longRun);
             await ChatSteps.recordChat(context.page);
@@ -90,7 +82,11 @@ class TestChatUi
     static async runDefaultOpenTest(context)
     {
         test.setTimeout(TimeConstants.forLongRun(TimeConstants.GAME_START * 2, context.longRun));
-        await TestChatUi.overrideChatConfig(context, {[TestChatUi.UI_PATH+'defaultOpen']: true});
+        await E2eSeedAndRestoreApi.overrideConfigs(
+            context.gameConfig,
+            context.e2eGroup,
+            {[TestChatUi.UI_PATH+'defaultOpen']: true}
+        );
         await Login.startConfigPlayer(context.page, context.gameConfig, context.longRun, null, true);
         await expect(context.page.locator(TestChatUi.CHAT_BOX), 'The chat is open after the login').toBeVisible();
     }
@@ -177,9 +173,10 @@ class TestChatUi
                 {message: 'The overhead text is cut at the limit', timeout: TimeConstants.SERVER_RESPONSE}
             ).toBe(text.substring(0, limit));
         }
-        await context.secondPage.waitForTimeout(timeOut + TimeConstants.ACTION);
-        expect(await TestChatUi.fetchOverheadText(context.secondPage, context.gameConfig.e2ePlayerName), 'Removed after the time out')
-            .toBe('');
+        await expect.poll(
+            async () => await TestChatUi.fetchOverheadText(context.secondPage, context.gameConfig.e2ePlayerName),
+            {message: 'Removed after the time out', timeout: timeOut + TimeConstants.SERVER_RESPONSE}
+        ).toBe('');
     }
 
     static async runNoOverheadTest(context, configValues, withSecond, message)
