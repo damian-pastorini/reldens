@@ -75,51 +75,56 @@ class TestPlayerSubscriber extends BaseTest
         });
     }
 
+    async createInventoryWithClientPlugin(setup)
+    {
+        await this.createInventory(setup);
+        let clientPlugin = new InventoryPlugin();
+        clientPlugin.gameManager = {config: setup.room.config};
+        clientPlugin.loadConfig();
+        clientPlugin.createInventoryInstance({sessionId: 'session-7'}, {gameManager: clientPlugin.gameManager});
+        return clientPlugin;
+    }
+
     async testTheInventoryUnequipOnRemoveIsConfigured()
     {
         await this.test('the server and client inventories get the same configured unequip on remove, on by default', async () => {
             let unequipOnRemoveValues = [];
             for(let configValues of [{}, {'client/players/inventory/unequipOnRemove': false}, {'client/players/inventory/unequipOnRemove': true}]){
                 let setup = this.createSetup(configValues);
-                await this.createInventory(setup);
-                let roomEvents = {gameManager: {config: setup.room.config}};
-                let clientPlugin = new InventoryPlugin();
-                clientPlugin.gameManager = roomEvents.gameManager;
-                clientPlugin.loadConfig();
-                clientPlugin.createInventoryInstance({sessionId: 'session-7'}, roomEvents);
+                let clientPlugin = await this.createInventoryWithClientPlugin(setup);
                 unequipOnRemoveValues.push([
                     setup.currentPlayer.inventory.manager.unequipOnRemove,
-                    roomEvents.gameManager.inventory.manager.unequipOnRemove
+                    clientPlugin.gameManager.inventory.manager.unequipOnRemove
                 ]);
             }
             this.assert.deepStrictEqual(unequipOnRemoveValues, [[true, true], [false, false], [true, true]]);
         });
     }
 
-    async testItemsDisplayDataIsSentOnlyWithTheAddAndUpdateMessages()
+    createGrownSword(inventoryManager)
     {
-        await this.test('the items display data is sent only with the item add and update messages', async () => {
+        let item = new ItemBase({key: 'growing_sword', id: 12, uid: 'growing_sword', manager: inventoryManager});
+        item.growthLevel = 2;
+        item.growthExperience = 9;
+        item.customData = {modifiersDisplay: [], growthLevel: 2};
+        return item;
+    }
+
+    async testItemsDisplayDataIsSentOnlyWithTheAddAndItemGrowthMessages()
+    {
+        await this.test('the items display data is sent only with the item add and item growth messages, the loaded growth and every level up send the item growth (ISSUE #602)', async () => {
             let setup = this.createSetup();
             await this.createInventory(setup);
             let itemsSender = setup.currentPlayer.inventory.client;
-            let displayDataActions = [ItemsConst.ACTION_ADD, ItemsConst.ACTION_UPDATE];
-            for(let itemAction of Object.keys(itemsSender.sendProperties)){
-                this.assert.strictEqual(
-                    sc.get(itemsSender.sendProperties[itemAction], 'send', []).includes('customData'),
-                    displayDataActions.includes(itemAction)
-                );
-            }
-            let inventoryManager = setup.currentPlayer.inventory.manager;
-            let item = new ItemBase({key: 'growing_sword', id: 12, uid: 'growing_sword', manager: inventoryManager});
-            item.growthLevel = 2;
-            item.growthExperience = 9;
-            item.customData = {modifiersDisplay: [], growthLevel: 2};
-            await inventoryManager.fireEvent(ItemsEvents.UPDATE_ITEM, item);
-            this.assert.deepStrictEqual([...setup.client.sentMessages].pop(), {
-                act: ItemsConst.ACTION_UPDATE,
+            let item = this.createGrownSword(setup.currentPlayer.inventory.manager);
+            let sentBefore = setup.client.sentMessages.length;
+            await itemsSender.sendItemGrowthData(item);
+            await setup.currentPlayer.inventory.manager.fireEvent(ItemsEvents.GROWTH_LEVEL_UP_AFTER, item);
+            let itemGrowthMessage = {
+                act: ItemsConst.ACTION_ITEM_GROWTH,
                 owner: 7,
                 item: {
-                    idx: 'growing_sword',
+                    'idx': 'growing_sword',
                     id: 12,
                     key: 'growing_sword',
                     growthLevel: 2,
@@ -127,7 +132,63 @@ class TestPlayerSubscriber extends BaseTest
                     customData: {modifiersDisplay: [], growthLevel: 2}
                 },
                 targetProps: {}
-            });
+            };
+            this.assert.deepStrictEqual(
+                [
+                    Object.keys(itemsSender.sendProperties).filter(
+                        itemAction => sc.get(itemsSender.sendProperties[itemAction], 'send', []).includes('customData')
+                    ),
+                    setup.client.sentMessages.slice(sentBefore)
+                ],
+                [[ItemsConst.ACTION_ADD, ItemsConst.ACTION_ITEM_GROWTH], [itemGrowthMessage, itemGrowthMessage]]
+            );
+        });
+    }
+
+    async testTheReceivedItemGrowthRendersTheItemBoxAgain()
+    {
+        await this.test('the item growth received by the client updates its item and renders its box again (ISSUE #602)', async () => {
+            let setup = this.createSetup();
+            let clientPlugin = await this.createInventoryWithClientPlugin(setup);
+            let clientInventory = clientPlugin.gameManager.inventory;
+            clientInventory.manager.events = new EventsManager();
+            let serverManager = setup.currentPlayer.inventory.manager;
+            let item = this.createGrownSword(serverManager);
+            await serverManager.setItems({[item.getInventoryId()]: item});
+            await clientInventory.processMessage([...setup.client.sentMessages].pop());
+            let displayedItems = [];
+            clientPlugin.itemDisplay = {
+                displayItem: (displayedItem, uiScene, equipmentPanel, inventoryPanel, itemId) => displayedItems.push([
+                    itemId,
+                    equipmentPanel,
+                    inventoryPanel,
+                    displayedItem.growthLevel,
+                    displayedItem.growthExperience,
+                    displayedItem.rawCustomData
+                ])
+            };
+            clientPlugin.listenInventoryEvents(
+                {gameManager: clientPlugin.gameManager},
+                'inventory-panel',
+                'equipment-panel'
+            );
+            let clientItem = clientInventory.manager.items[item.getInventoryId()];
+            let clientItemBefore = [sc.hasOwn(clientItem, 'growthExperience'), clientItem.growthLevel];
+            item.growthLevel = 3;
+            item.customData = {modifiersDisplay: [], growthLevel: 3};
+            await setup.currentPlayer.inventory.client.sendItemGrowthData(item);
+            this.assert.deepStrictEqual(
+                [
+                    clientItemBefore,
+                    await clientInventory.processMessage([...setup.client.sentMessages].pop()),
+                    displayedItems
+                ],
+                [
+                    [false, 2],
+                    true,
+                    [['growing_sword', 'equipment-panel', 'inventory-panel', 3, 9, {modifiersDisplay: [], growthLevel: 3}]]
+                ]
+            );
         });
     }
 
