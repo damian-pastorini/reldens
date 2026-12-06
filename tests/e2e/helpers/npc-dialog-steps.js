@@ -7,12 +7,15 @@
  * while the sprite still walks to the tile can fall behind the player sprite), the logged player of a page is placed
  * next to it (MovementScenario) and opens its dialog with the interaction message its sprite click sends; the visible NPC dialog
  * of a page; the room custom data changed for the group (restored by the group reset); and the sessions with the NPC
- * dialog open on the server (the random movement pause list, read by the room objects probe).
+ * dialog open on the server (the random movement pause list, read by the room objects probe); and one logged player
+ * opening the e2eNpcKey dialog with the given client events recorded from before the open.
  *
  */
 
 const { expect } = require('@playwright/test');
 const { MovementScenario } = require('./movement-scenario');
+const { TeamSteps } = require('./team-steps');
+const { ClientEventsRecorder } = require('./client-events-recorder');
 const { RoomMovementApi } = require('./room-movement-api');
 const { GameplayE2eStateApi } = require('./gameplay-e2e-state-api');
 const { SecurityApi } = require('./security-api');
@@ -48,6 +51,13 @@ class NpcDialogSteps
         expect(await Phaser.triggerObjectInteraction(page, npcKey), 'The '+npcKey+' interaction is sent').toBe(true);
         await expect(npc.dialog, 'The '+npcKey+' dialog is open').toBeVisible({timeout: TimeConstants.UI_OPEN});
         return npc;
+    }
+
+    static async openDialogRecording(context, eventNames)
+    {
+        let player = (await TeamSteps.enterPlayers(context, 1)).shift();
+        await ClientEventsRecorder.start(player.page, eventNames);
+        return {player, npc: await NpcDialogSteps.openDialog(context, player.page, context.gameConfig.e2eNpcKey)};
     }
 
     static async changeRoomCustomData(context, roomName, customData)
