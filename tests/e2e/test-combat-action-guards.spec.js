@@ -18,6 +18,7 @@ const { CombatSkillCasting } = require('./helpers/combat-skill-casting');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { LoginServerApi } = require('./helpers/login-server-api');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
+const { ServerTimersSteps } = require('./helpers/server-timers-steps');
 const { Selectors } = require('./selectors');
 const { GameConst } = require('../../lib/game/constants');
 const { ActionsConst } = require('../../lib/actions/constants');
@@ -30,9 +31,9 @@ class TestCombatActionGuards
 {
 
     static ATTACK_SHORT = 'attackShort';
+    static ATTACK_SHORT_BUTTON = Selectors.combat.skillButton(TestCombatActionGuards.ATTACK_SHORT);
     static ATTACK_BULLET = 'attackBullet';
     static LONG_CAST_TIME_MS = 3000;
-    static QUIET_MS = 1500;
     static WALK_MS = 600;
     static MISSING_TARGET_ID = 'e2e-missing-target';
     static UNKNOWN_TARGET_TYPE = 'e2e-unknown-type';
@@ -40,7 +41,7 @@ class TestCombatActionGuards
 
     static async prepareDirectAttack(page, gameConfig, e2eGroup, longRun, properties)
     {
-        let context = await CombatSkillCasting.prepareEnemyTarget(page, gameConfig, longRun);
+        let context = await CombatSkillCasting.prepareEnemyTarget(page, gameConfig, longRun, e2eGroup);
         await GameplayE2eStateApi.changeEnemyBattle(gameConfig, e2eGroup, context.roomName, context.bodyKey, {
             actionsKeys: []
         }, false);
@@ -89,13 +90,13 @@ class TestCombatActionGuards
             async () => (await CombatSkillCasting.fetchSkill(context, attackShort)).isReady,
             {timeout: context.timeout}
         ).toBe(true);
-        await page.dblclick(Selectors.combat.skillButton(attackShort), {force: true});
         await CombatSkillCasting.expectNothingApplied(
             page,
             context,
             1,
-            TestCombatActionGuards.QUIET_MS,
-            'The second click during the skill delay must not hit'
+            'The second click during the skill delay must not hit',
+            async () => await page.dblclick(Selectors.combat.skillButton(attackShort), {force: true}),
+            2
         );
         let recordedDamage = [...(await CombatSkillCasting.fetchRecorded(context)).damages].pop();
         expect((await CombatSkillCasting.fetchSkill(context, attackShort)).uses, 'One use').toBe(1);
@@ -112,7 +113,12 @@ class TestCombatActionGuards
         let attackShort = TestCombatActionGuards.ATTACK_SHORT;
         let attackBullet = TestCombatActionGuards.ATTACK_BULLET;
         await CombatSkillCasting.startCast(page, context, attackShort);
-        await page.click(Selectors.combat.skillButton(attackBullet), {force: true});
+        await CombatSkillCasting.sendActionsHandled(
+            page,
+            context,
+            1,
+            async () => await page.click(Selectors.combat.skillButton(attackBullet), {force: true})
+        );
         let castWalk = await TestCombatActionGuards.walkAway(page, context);
         expect(castWalk.toPosition, 'No movement during the cast').toEqual(castWalk.fromPosition);
         await CombatSkillCasting.waitForEndStates(context, attackShort, 1);
@@ -134,7 +140,7 @@ class TestCombatActionGuards
             async () => await LoginServerApi.fetchPlayersInRoom(gameConfig, context.roomName, context.playerName),
             {message: 'The player must leave the room', timeout: context.timeout}
         ).toBe(0);
-        await page.waitForTimeout(TestCombatActionGuards.LONG_CAST_TIME_MS + TestCombatActionGuards.QUIET_MS);
+        await ServerTimersSteps.waitServerTimers(context, TestCombatActionGuards.LONG_CAST_TIME_MS);
         expect(await CombatSkillCasting.fetchEnemyLife(context), 'The pending cast never lands').toBe(lifeBefore);
     }
 
@@ -144,19 +150,38 @@ class TestCombatActionGuards
         let attackShort = TestCombatActionGuards.ATTACK_SHORT;
         await page.keyboard.press('Escape');
         expect(await page.evaluate(() => window.reldens.getCurrentPlayer().currentTarget), 'No target').toBe(false);
-        await CombatSkillCasting.clickWhenReady(page, context, attackShort);
-        await CombatSkillCasting.expectNothingApplied(page, context, 0, TestCombatActionGuards.QUIET_MS, 'No target');
-        expect((await CombatSkillCasting.fetchSkill(context, attackShort)).uses, 'No use').toBe(0);
-        expect((await CombatSkillCasting.fetchRecorded(context)).endStates, 'No skill logic').toEqual([]);
+        await TestCombatActionGuards.expectActionIgnored(
+            page,
+            context,
+            'No target',
+            async () => await CombatSkillCasting.clickWhenReady(page, context, attackShort)
+        );
         await screenshots.capture(page, 'skill-without-target');
+    }
+
+    static async expectActionIgnored(page, context, label, sendAction)
+    {
+        let lifeBefore = await CombatSkillCasting.fetchEnemyLife(context);
+        await CombatSkillCasting.expectNothingApplied(page, context, 0, label, sendAction);
+        expect(
+            [
+                (await CombatSkillCasting.fetchSkill(context, TestCombatActionGuards.ATTACK_SHORT)).uses,
+                (await CombatSkillCasting.fetchRecorded(context)).endStates,
+                await CombatSkillCasting.fetchEnemyLife(context)
+            ],
+            label+': no use, no skill logic and no damage'
+        ).toEqual([0, [], lifeBefore]);
     }
 
     static async expectStateIgnoresSkill(page, context, inState, label)
     {
         await GameplayE2eStateApi.setPlayerState(context.gameConfig, context.roomName, context.playerName, inState);
-        await page.click(Selectors.combat.skillButton(TestCombatActionGuards.ATTACK_SHORT), {force: true});
-        await CombatSkillCasting.expectNothingApplied(page, context, 0, TestCombatActionGuards.QUIET_MS, label);
-        expect((await CombatSkillCasting.fetchSkill(context, TestCombatActionGuards.ATTACK_SHORT)).uses, label).toBe(0);
+        await TestCombatActionGuards.expectActionIgnored(
+            page,
+            context,
+            label,
+            async () => await page.click(TestCombatActionGuards.ATTACK_SHORT_BUTTON, {force: true})
+        );
     }
 
     static async runInactivePlayerTest(page, screenshots, gameConfig, e2eGroup, longRun)
@@ -178,11 +203,12 @@ class TestCombatActionGuards
 
     static async expectTamperedIgnored(page, context, message, label)
     {
-        let lifeBefore = await CombatSkillCasting.fetchEnemyLife(context);
-        await RoomMessagesRecorder.sendMessage(page, message);
-        await CombatSkillCasting.expectNothingApplied(page, context, 0, TestCombatActionGuards.QUIET_MS, label);
-        expect((await CombatSkillCasting.fetchRecorded(context)).endStates, label).toEqual([]);
-        expect(await CombatSkillCasting.fetchEnemyLife(context), label).toBe(lifeBefore);
+        await TestCombatActionGuards.expectActionIgnored(
+            page,
+            context,
+            label,
+            async () => await RoomMessagesRecorder.sendMessage(page, message)
+        );
     }
 
     static async runTamperedActionsTest(page, screenshots, gameConfig, e2eGroup, longRun)
@@ -223,9 +249,12 @@ class TestCombatActionGuards
         await GameplayE2eStateApi.changePlayerBody(gameConfig, e2eGroup, context.roomName, context.playerName, {
             isChangingScene: true
         });
-        await page.click(Selectors.combat.skillButton(TestCombatActionGuards.ATTACK_SHORT), {force: true});
-        await CombatSkillCasting.expectNothingApplied(page, context, 0, TestCombatActionGuards.QUIET_MS, 'Scene change');
-        expect((await CombatSkillCasting.fetchSkill(context, TestCombatActionGuards.ATTACK_SHORT)).uses, 'No use').toBe(0);
+        await TestCombatActionGuards.expectActionIgnored(
+            page,
+            context,
+            'Scene change',
+            async () => await page.click(TestCombatActionGuards.ATTACK_SHORT_BUTTON, {force: true})
+        );
         await screenshots.capture(page, 'cast-while-changing-scene');
     }
 
