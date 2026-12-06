@@ -14,7 +14,10 @@
  * clan; a long name is cut at the name limit and a name of exactly
  * the limit is kept; a lowered name limit and a set of starting points are used; a second create by an owner answers
  * CREATE_ERROR with no second clan; a create sent by a member of another clan answers CREATE_ERROR and stores no clan; two creates of one name at once make one clan; a non string name creates nothing
- * and the room keeps answering; and a name of a disbanded clan can be used again.
+ * and the room keeps answering; and a name of a disbanded clan can be used again. The stored clans of a raw create
+ * are read once the scene room finished the create messages of the senders (MessageActionsSteps, the create runs whole
+ * in the room message actions), and an empty name is read from the recorded sent messages right after the click (the
+ * client click handler sends synchronously).
  *
  */
 
@@ -23,6 +26,7 @@ const { TeamSteps } = require('./helpers/team-steps');
 const { ClanSteps } = require('./helpers/clan-steps');
 const { ClanSeed } = require('./helpers/clan-seed');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
+const { MessageActionsSteps } = require('./helpers/message-actions-steps');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
@@ -38,15 +42,12 @@ class TestClansCreate
     static STARTING_POINTS_PATH = 'server/clan/settings/startingPoints';
     static LOWERED_LIMIT = 10;
     static STARTING_POINTS = 7;
-    static SETTLE_MS = 1500;
     static TITLE_PATTERNS_PREFIX = 'E2e$&%leaderName';
 
     static async enter(context, playersCount = 1, configValues = {})
     {
         test.setTimeout(TimeConstants.forLongRun(TimeConstants.GAME_START * (playersCount + 2), context.longRun));
-        for(let configPath of Object.keys(configValues)){
-            await E2eSeedAndRestoreApi.overrideConfig(context.gameConfig, context.e2eGroup, configPath, configValues[configPath]);
-        }
+        await E2eSeedAndRestoreApi.overrideConfigs(context.gameConfig, context.e2eGroup, configValues);
         let players = await TeamSteps.enterPlayers(context, playersCount);
         await ClanSteps.preserveClanRows(context.gameConfig, context.e2eGroup, players);
         for(let player of players){
@@ -54,6 +55,18 @@ class TestClansCreate
                 .toEqual([]);
         }
         return players;
+    }
+
+    static async sendCreatesHandled(context, players, sendCreates)
+    {
+        await MessageActionsSteps.sendRoomHandled(
+            context,
+            players[0].page,
+            players.map(player => player.sessionId),
+            [TeamsConst.ACTIONS.CLAN_CREATE],
+            players.length,
+            sendCreates
+        );
     }
 
     static uniqueName(prefix)
@@ -171,7 +184,6 @@ class TestClansCreate
         await RoomMessagesRecorder.start(players[0].page);
         await players[0].page.locator(Selectors.clans.nameInput).fill('');
         await players[0].page.click(Selectors.clans.submitCreate);
-        await players[0].page.waitForTimeout(TestClansCreate.SETTLE_MS);
         expect(await RoomMessagesRecorder.fetchMessages(players[0].page, TeamsConst.ACTIONS.CLAN_CREATE), 'Nothing is sent').toEqual([]);
     }
 
@@ -226,19 +238,24 @@ class TestClansCreate
         for(let player of players){
             await RoomMessagesRecorder.start(player.page);
         }
-        await Promise.all(players.map(player => RoomMessagesRecorder.sendMessage(player.page, {
-            act: TeamsConst.ACTIONS.CLAN_CREATE,
-            [TeamsConst.ACTIONS.CLAN_NAME]: clanName
-        })));
-        await players[0].page.waitForTimeout(TestClansCreate.SETTLE_MS);
+        await TestClansCreate.sendCreatesHandled(context, players, async () => {
+            await Promise.all(players.map(player => RoomMessagesRecorder.sendMessage(player.page, {
+                act: TeamsConst.ACTIONS.CLAN_CREATE,
+                [TeamsConst.ACTIONS.CLAN_NAME]: clanName
+            })));
+        });
         expect((await ClanSteps.fetchStoredClans(context.gameConfig, {name: clanName})).length, 'One clan').toBe(1);
     }
 
     static async runNonStringNameTest(context)
     {
         let players = await TestClansCreate.enter(context);
-        await RoomMessagesRecorder.sendMessage(players[0].page, {act: TeamsConst.ACTIONS.CLAN_CREATE, [TeamsConst.ACTIONS.CLAN_NAME]: 12345});
-        await players[0].page.waitForTimeout(TestClansCreate.SETTLE_MS);
+        await TestClansCreate.sendCreatesHandled(context, players, async () => {
+            await RoomMessagesRecorder.sendMessage(players[0].page, {
+                act: TeamsConst.ACTIONS.CLAN_CREATE,
+                [TeamsConst.ACTIONS.CLAN_NAME]: 12345
+            });
+        });
         expect(await ClanSteps.fetchStoredClans(context.gameConfig, {owner_id: players[0].playerId}), 'No clan').toEqual([]);
         await ClanSteps.createClan(players[0], TestClansCreate.uniqueName('E2eAfter'));
     }
