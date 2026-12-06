@@ -8,7 +8,10 @@
  * (a player with the players size offsets) and the scene never keeps an interpolation entry. The tracked sprites are
  * another player walking a clear line as the observer client sees it (WalkObserverSetup), the town NPC placed next to
  * its original tile and walking back (ObjectInterpolationSteps) and the bullet the first player shoots at a forest
- * enemy as the observer client sees it (BulletObserverSetup).
+ * enemy as the observer client sees it (BulletObserverSetup). For the NPC and the bullet, every body property change
+ * the client gets ("reldens.objectBodyChange", the objects plugin listener) emits its own changed event once with the
+ * same key and never the other one: the NPC animation update "reldens.objectBodyChanged" and the bullet position update
+ * "reldens.bulletBodyPositionChanged" (recorded by ClientEventsRecorder, ISSUE #592).
  *
  */
 
@@ -22,6 +25,7 @@ const { MovementScenario } = require('./helpers/movement-scenario');
 const { RoomMovementApi } = require('./helpers/room-movement-api');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { InterpolationFramesRecorder } = require('./helpers/interpolation-frames-recorder');
+const { ClientEventsRecorder } = require('./helpers/client-events-recorder');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
 let test = BaseE2eTest.test;
@@ -86,6 +90,33 @@ class TestClientInterpolationDisabled
         return recorder.frames;
     };
 
+    static OBJECT_CHANGED_EVENT = 'reldens.objectBodyChanged';
+    static BULLET_CHANGED_EVENT = 'reldens.bulletBodyPositionChanged';
+    static CHANGED_EVENTS = [
+        TestClientInterpolationDisabled.OBJECT_CHANGED_EVENT,
+        TestClientInterpolationDisabled.BULLET_CHANGED_EVENT
+    ];
+    static BODY_EVENTS = ['reldens.objectBodyChange'].concat(TestClientInterpolationDisabled.CHANGED_EVENTS);
+    static FETCH_BODY_EVENTS = (eventNames) => eventNames.map(
+        eventName => (window.e2eClientEvents[eventName] || []).map(eventData => eventData.join()).sort()
+    );
+
+    static async expectOneChangedPerChange(page, isTracked, kind, changedEventName)
+    {
+        let bodyEvents = (await page.evaluate(
+            TestClientInterpolationDisabled.FETCH_BODY_EVENTS,
+            TestClientInterpolationDisabled.BODY_EVENTS
+        )).map(eventsKeys => eventsKeys.filter(isTracked));
+        let changes = bodyEvents.shift();
+        expect(changes.length, 'The '+kind+' body properties change on the client').toBeGreaterThan(0);
+        expect(
+            bodyEvents,
+            'Every '+kind+' body property change emits '+changedEventName+' once with its key and no other changed event'
+        ).toEqual(TestClientInterpolationDisabled.CHANGED_EVENTS.map(
+            eventName => changedEventName === eventName ? changes : []
+        ));
+    }
+
     static async disableInterpolation(context)
     {
         await E2eSeedAndRestoreApi.overrideConfig(
@@ -146,6 +177,7 @@ class TestClientInterpolationDisabled
         let walkContext = await MovementScenario.start(context.page, context.gameConfig, context.longRun);
         let npc = await walkContext.fetchNpc();
         expect(npc, 'The e2eNpcKey object must be in the town room').toBeTruthy();
+        await ClientEventsRecorder.start(context.page, TestClientInterpolationDisabled.BODY_EVENTS);
         await context.page.evaluate(TestClientInterpolationDisabled.RECORD_DIRECT, {
             players: [],
             objects: [walkContext.npcKey],
@@ -166,12 +198,19 @@ class TestClientInterpolationDisabled
             await context.page.evaluate(TestClientInterpolationDisabled.STOP_DIRECT),
             'object'
         );
+        await TestClientInterpolationDisabled.expectOneChangedPerChange(
+            context.page,
+            eventKey => 'key:'+walkContext.npcKey === eventKey,
+            'object',
+            TestClientInterpolationDisabled.OBJECT_CHANGED_EVENT
+        );
     }
 
     static async runBulletTest(context)
     {
         await TestClientInterpolationDisabled.disableInterpolation(context);
         let entered = await BulletObserverSetup.enterShooterAndObserver(context, false);
+        await ClientEventsRecorder.start(entered.observer.page, TestClientInterpolationDisabled.BODY_EVENTS);
         await entered.observer.page.evaluate(TestClientInterpolationDisabled.RECORD_DIRECT, {
             players: [],
             objects: [],
@@ -189,6 +228,12 @@ class TestClientInterpolationDisabled
         TestClientInterpolationDisabled.expectDirectFrames(
             await entered.observer.page.evaluate(TestClientInterpolationDisabled.STOP_DIRECT),
             'bullet'
+        );
+        await TestClientInterpolationDisabled.expectOneChangedPerChange(
+            entered.observer.page,
+            eventKey => eventKey.includes('bullet'),
+            'bullet',
+            TestClientInterpolationDisabled.BULLET_CHANGED_EVENT
         );
     }
 
