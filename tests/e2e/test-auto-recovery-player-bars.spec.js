@@ -34,16 +34,12 @@ let expect = BaseE2eTest.expect;
 class TestAutoRecoveryPlayerBars
 {
 
-    static PLAYERS_PATH = ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.PLAYERS;
     static LIFE_BAR_PATH = 'client/ui/lifeBar';
-    static LOW_LIFE = 1;
-    static POLL_MS = 100;
-    static RECOVERY_WAIT_MS = 8000;
 
     static async startCase(context, configValues = {})
     {
         await AutoRecoverySteps.prepareFastRecovery(context, Object.assign(
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryPlayerBars.PLAYERS_PATH),
+            AutoRecoverySteps.fastRecoveryConfig(AutoRecoverySteps.PLAYERS_PATH),
             configValues
         ));
         let secondContext = await DeathObserverSteps.loginBothInForest(context);
@@ -74,18 +70,18 @@ class TestAutoRecoveryPlayerBars
         return await AutoRecoverySteps.lowerPlayerLife(
             context.gameConfig,
             context.gameConfig.e2ePlayerName,
-            TestAutoRecoveryPlayerBars.LOW_LIFE
+            AutoRecoverySteps.LOW_LIFE
         );
     }
 
-    static async waitForRecoveredLife(gameConfig, aboveLife)
+    static async waitForRecoveredLife(gameConfig, aboveLife = AutoRecoverySteps.LOW_LIFE)
     {
         await expect.poll(
             async () => await TestAutoRecoveryPlayerBars.fetchLife(gameConfig),
             {
                 message: 'The life must recover',
-                timeout: TestAutoRecoveryPlayerBars.RECOVERY_WAIT_MS,
-                intervals: [TestAutoRecoveryPlayerBars.POLL_MS]
+                timeout: AutoRecoverySteps.RECOVERY_WAIT_MS,
+                intervals: [AutoRecoverySteps.POLL_MS]
             }
         ).toBeGreaterThan(aboveLife);
         return await TestAutoRecoveryPlayerBars.fetchLife(gameConfig);
@@ -98,7 +94,7 @@ class TestAutoRecoveryPlayerBars
         let secondStats = (await TestAutoRecoveryPlayerBars.fetchPlayer(secondGameConfig)).stats;
         await RoomMessagesRecorder.start(context.secondPage);
         await TestAutoRecoveryPlayerBars.lowerFirstPlayer(context);
-        await TestAutoRecoveryPlayerBars.waitForRecoveredLife(context.gameConfig, TestAutoRecoveryPlayerBars.LOW_LIFE);
+        await TestAutoRecoveryPlayerBars.waitForRecoveredLife(context.gameConfig);
         expect(
             await RoomMessagesRecorder.fetchMessages(context.secondPage, GameConst.PLAYER_STATS),
             'The second player gets no stats message from the first player recovery'
@@ -113,7 +109,7 @@ class TestAutoRecoveryPlayerBars
     {
         let started = await TestAutoRecoveryPlayerBars.startCase(context);
         await TestAutoRecoveryPlayerBars.lowerFirstPlayer(context);
-        await TestAutoRecoveryPlayerBars.waitForRecoveredLife(context.gameConfig, TestAutoRecoveryPlayerBars.LOW_LIFE);
+        await TestAutoRecoveryPlayerBars.waitForRecoveredLife(context.gameConfig);
         await context.secondPage.waitForTimeout(AutoRecoverySteps.FAST_TICK_MS);
         expect(
             (await LifeBarState.fetchPlayerBar(context.secondPage, started.firstSessionId)).isDrawn,
@@ -121,19 +117,17 @@ class TestAutoRecoveryPlayerBars
         ).toBe(false);
     }
 
-    static async runAllPlayersBarTest(context)
+    static async expectShownBarRecovered(context, page, pageConfig, message)
     {
         let started = await TestAutoRecoveryPlayerBars.startCase(context);
-        await LifeBarState.setPageConfig(context.secondPage, {showAllPlayers: true});
+        await LifeBarState.setPageConfig(page, pageConfig);
         await TestAutoRecoveryPlayerBars.lowerFirstPlayer(context);
-        let recoveredLife = await TestAutoRecoveryPlayerBars.waitForRecoveredLife(
-            context.gameConfig,
-            TestAutoRecoveryPlayerBars.LOW_LIFE
-        );
+        let recoveredLife = await TestAutoRecoveryPlayerBars.waitForRecoveredLife(context.gameConfig);
         await expect.poll(
-            async () => await LifeBarState.fetchPlayerBar(context.secondPage, started.firstSessionId),
-            {message: 'The second client shows the first player bar grow', timeout: TimeConstants.SERVER_RESPONSE}
+            async () => await LifeBarState.fetchPlayerBar(page, started.firstSessionId),
+            {message, timeout: TimeConstants.SERVER_RESPONSE}
         ).toEqual(expect.objectContaining({isDrawn: true, value: recoveredLife}));
+        return {firstSessionId: started.firstSessionId, recoveredLife};
     }
 
     static async runOnlyOwnUpdateTest(context)
@@ -145,7 +139,7 @@ class TestAutoRecoveryPlayerBars
         await RoomMessagesRecorder.start(context.page);
         await RoomMessagesRecorder.start(context.secondPage);
         await TestAutoRecoveryPlayerBars.lowerFirstPlayer(context);
-        await TestAutoRecoveryPlayerBars.waitForRecoveredLife(context.gameConfig, TestAutoRecoveryPlayerBars.LOW_LIFE);
+        await TestAutoRecoveryPlayerBars.waitForRecoveredLife(context.gameConfig);
         await context.page.waitForTimeout(AutoRecoverySteps.FAST_TICK_MS);
         let fetchOwnUpdates = async (page) => (await RoomMessagesRecorder.fetchMessages(
             page,
@@ -163,20 +157,15 @@ class TestAutoRecoveryPlayerBars
 
     static async runOwnBarTest(context)
     {
-        let started = await TestAutoRecoveryPlayerBars.startCase(context);
-        await LifeBarState.setPageConfig(context.page, {showCurrentPlayer: true});
-        await TestAutoRecoveryPlayerBars.lowerFirstPlayer(context);
-        let recoveredLife = await TestAutoRecoveryPlayerBars.waitForRecoveredLife(
-            context.gameConfig,
-            TestAutoRecoveryPlayerBars.LOW_LIFE
+        let shown = await TestAutoRecoveryPlayerBars.expectShownBarRecovered(
+            context,
+            context.page,
+            {showCurrentPlayer: true},
+            'The own bar shows the recovered life'
         );
+        let nextLife = await TestAutoRecoveryPlayerBars.waitForRecoveredLife(context.gameConfig, shown.recoveredLife);
         await expect.poll(
-            async () => await LifeBarState.fetchPlayerBar(context.page, started.firstSessionId),
-            {message: 'The own bar shows the recovered life', timeout: TimeConstants.SERVER_RESPONSE}
-        ).toEqual(expect.objectContaining({isDrawn: true, value: recoveredLife}));
-        let nextLife = await TestAutoRecoveryPlayerBars.waitForRecoveredLife(context.gameConfig, recoveredLife);
-        await expect.poll(
-            async () => (await LifeBarState.fetchPlayerBar(context.page, started.firstSessionId)).value,
+            async () => (await LifeBarState.fetchPlayerBar(context.page, shown.firstSessionId)).value,
             {message: 'The own bar grows on the next tick', timeout: TimeConstants.SERVER_RESPONSE}
         ).toBe(nextLife);
     }
@@ -191,13 +180,10 @@ class TestAutoRecoveryPlayerBars
         let baseText = ' / '+(await TestAutoRecoveryPlayerBars.fetchPlayer(context.gameConfig)).totalLife;
         await TestAutoRecoveryPlayerBars.lowerFirstPlayer(context);
         await expect(lifeValue, 'The stats panel shows the lowered life and the base life').toHaveText(
-            TestAutoRecoveryPlayerBars.LOW_LIFE+baseText,
+            AutoRecoverySteps.LOW_LIFE+baseText,
             {timeout: TimeConstants.SERVER_RESPONSE}
         );
-        let recoveredLife = await TestAutoRecoveryPlayerBars.waitForRecoveredLife(
-            context.gameConfig,
-            TestAutoRecoveryPlayerBars.LOW_LIFE
-        );
+        let recoveredLife = await TestAutoRecoveryPlayerBars.waitForRecoveredLife(context.gameConfig);
         await expect(lifeValue, 'The stats panel life value grows on the tick').toHaveText(
             recoveredLife+baseText,
             {timeout: TimeConstants.SERVER_RESPONSE}
@@ -212,10 +198,7 @@ class TestAutoRecoveryPlayerBars
         let lifeBarFill = context.page.locator('.stat-bar-'+lifeKey+' .stat-bar-fill');
         let totalLife = (await TestAutoRecoveryPlayerBars.fetchPlayer(context.gameConfig)).totalLife;
         await TestAutoRecoveryPlayerBars.lowerFirstPlayer(context);
-        let recoveredLife = await TestAutoRecoveryPlayerBars.waitForRecoveredLife(
-            context.gameConfig,
-            TestAutoRecoveryPlayerBars.LOW_LIFE
-        );
+        let recoveredLife = await TestAutoRecoveryPlayerBars.waitForRecoveredLife(context.gameConfig);
         await expect(lifeBarText, 'The player box life bar value grows').toHaveText(
             recoveredLife+' / '+totalLife,
             {timeout: TimeConstants.SERVER_RESPONSE}
@@ -240,8 +223,11 @@ class TestAutoRecoveryPlayerBars
                 );
             });
             test('every player bar shown on the other client shows the recovering player bar grow', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestAutoRecoveryPlayerBars.runAllPlayersBarTest(
-                    {page, secondPage, screenshots, gameConfig, e2eGroup, longRun}
+                await TestAutoRecoveryPlayerBars.expectShownBarRecovered(
+                    {page, secondPage, screenshots, gameConfig, e2eGroup, longRun},
+                    secondPage,
+                    {showAllPlayers: true},
+                    'The second client shows the first player bar grow'
                 );
             });
             test('every player bar and bar on click off sends the recovery bar update only to the player', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
