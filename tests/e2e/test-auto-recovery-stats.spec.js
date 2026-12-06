@@ -27,19 +27,14 @@ let expect = BaseE2eTest.expect;
 class TestAutoRecoveryStats
 {
 
-    static PLAYERS_PATH = ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.PLAYERS;
-    static OBJECTS_PATH = ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.OBJECTS;
     static PROPERTIES_PATH = ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.PLAYERS+'/properties';
-    static QUIET_TICKS = 3;
-    static POLL_MS = 100;
-    static LONG_START_DELAY_MS = 5000;
     static LATER_CHECK_MS = 7500;
     static SECOND_PLAYER_LIFE = 20;
 
     static async startCase(context, properties, configValues = {})
     {
         await AutoRecoverySteps.prepareFastRecovery(context, Object.assign(
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryStats.PLAYERS_PATH),
+            AutoRecoverySteps.fastRecoveryConfig(AutoRecoverySteps.PLAYERS_PATH),
             {[TestAutoRecoveryStats.PROPERTIES_PATH]: properties},
             configValues
         ));
@@ -58,22 +53,17 @@ class TestAutoRecoveryStats
         return Date.now();
     }
 
-    static recoveryWindowMs()
-    {
-        return AutoRecoverySteps.FAST_START_DELAY_MS + TestAutoRecoveryStats.QUIET_TICKS * AutoRecoverySteps.FAST_TICK_MS;
-    }
-
     static async waitForStatAbove(gameConfig, statKey, value, message, roomName = Login.FOREST_ROOM_NAME)
     {
         await expect.poll(
             async () => (await TestAutoRecoveryStats.fetchPlayer(gameConfig, roomName)).stats[statKey],
-            {message, timeout: TestAutoRecoveryStats.recoveryWindowMs(), intervals: [TestAutoRecoveryStats.POLL_MS]}
+            {message, timeout: AutoRecoverySteps.RECOVERY_WINDOW_MS, intervals: [AutoRecoverySteps.POLL_MS]}
         ).toBeGreaterThan(value);
     }
 
     static async expectStatsKept(context, stats, message)
     {
-        await context.page.waitForTimeout(TestAutoRecoveryStats.recoveryWindowMs());
+        await context.page.waitForTimeout(AutoRecoverySteps.RECOVERY_WINDOW_MS);
         expect((await TestAutoRecoveryStats.fetchPlayer(context.gameConfig)).stats, message).toEqual(
             expect.objectContaining(stats)
         );
@@ -126,7 +116,7 @@ class TestAutoRecoveryStats
         await TestAutoRecoveryStats.startCase(
             context,
             {hp: 1, mp: 1},
-            {[TestAutoRecoveryStats.PLAYERS_PATH+'/startDelayMs']: TestAutoRecoveryStats.LONG_START_DELAY_MS}
+            {[AutoRecoverySteps.PLAYERS_PATH+'/startDelayMs']: AutoRecoverySteps.LONG_START_DELAY_MS}
         );
         let hpLoweredAt = await TestAutoRecoveryStats.lowerStats(context.gameConfig, {hp: 1});
         await context.page.waitForTimeout(3 * AutoRecoverySteps.FAST_TICK_MS);
@@ -144,7 +134,7 @@ class TestAutoRecoveryStats
     {
         await AutoRecoverySteps.prepareFastRecovery(
             context,
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryStats.PLAYERS_PATH)
+            AutoRecoverySteps.fastRecoveryConfig(AutoRecoverySteps.PLAYERS_PATH)
         );
         let secondContext = await DeathObserverSteps.loginBothInForest(context);
         await AutoRecoverySteps.restartFastTicks(context);
@@ -166,8 +156,8 @@ class TestAutoRecoveryStats
     static async runOnlyOneSideTest(context, playersEnabled)
     {
         await AutoRecoverySteps.prepareFastRecovery(context, Object.assign(
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryStats.PLAYERS_PATH, playersEnabled),
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryStats.OBJECTS_PATH, !playersEnabled)
+            AutoRecoverySteps.fastRecoveryConfig(AutoRecoverySteps.PLAYERS_PATH, playersEnabled),
+            AutoRecoverySteps.fastRecoveryConfig(AutoRecoverySteps.OBJECTS_PATH, !playersEnabled)
         ));
         await Login.loginAndEnterForest(context.page, context.gameConfig, context.longRun);
         let [bodyKey] = await AutoRecoverySteps.keepPassiveEnemies(context.gameConfig, 1);
@@ -182,7 +172,7 @@ class TestAutoRecoveryStats
         let fetchPlayerLife = async () => (await TestAutoRecoveryStats.fetchPlayer(context.gameConfig)).stats.hp;
         await expect.poll(
             playersEnabled ? fetchPlayerLife : fetchEnemyLife,
-            {message: 'The enabled side recovers', timeout: TestAutoRecoveryStats.recoveryWindowMs()}
+            {message: 'The enabled side recovers', timeout: AutoRecoverySteps.RECOVERY_WINDOW_MS}
         ).toBeGreaterThan(1);
         expect(await (playersEnabled ? fetchEnemyLife : fetchPlayerLife)(), 'The disabled side does not recover').toBe(1);
     }
@@ -191,7 +181,7 @@ class TestAutoRecoveryStats
     {
         await AutoRecoverySteps.prepareFastRecovery(
             context,
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryStats.PLAYERS_PATH)
+            AutoRecoverySteps.fastRecoveryConfig(AutoRecoverySteps.PLAYERS_PATH)
         );
         test.setTimeout(test.info().timeout + TimeConstants.forLongRun(TimeConstants.GAME_START, context.longRun));
         await AutoRecoverySteps.enterForestWithFastTicks(context);
