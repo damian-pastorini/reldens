@@ -19,7 +19,6 @@ const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
 const { Login } = require('./helpers/login');
-const { ActionsConst } = require('../../lib/actions/constants');
 const { GameConst } = require('../../lib/game/constants');
 let test = BaseE2eTest.test;
 let expect = BaseE2eTest.expect;
@@ -27,21 +26,13 @@ let expect = BaseE2eTest.expect;
 class TestAutoRecoveryPlayers
 {
 
-    static PLAYERS_PATH = ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.PLAYERS;
-    static LOW_LIFE = 1;
-    static QUIET_TICKS = 3;
-    static POLL_MS = 100;
     static TICK_TOLERANCE_MS = 150;
-    static LONG_START_DELAY_MS = 5000;
     static LOWERED_AGAIN_CHECK_MS = 7500;
     static AMOUNT_TO_MAX = 5;
 
     static async startCase(context, configValues = {})
     {
-        await AutoRecoverySteps.prepareFastRecovery(context, Object.assign(
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryPlayers.PLAYERS_PATH),
-            configValues
-        ));
+        await AutoRecoverySteps.prepareFastRecovery(context, configValues, AutoRecoverySteps.PLAYERS_PATH);
         await AutoRecoverySteps.enterForestWithFastTicks(context);
         return await TestAutoRecoveryPlayers.fetchPlayer(context);
     }
@@ -69,7 +60,7 @@ class TestAutoRecoveryPlayers
     {
         return Number(await E2eSeedAndRestoreApi.fetchConfigValue(
             gameConfig,
-            TestAutoRecoveryPlayers.PLAYERS_PATH+'/properties/hp'
+            AutoRecoverySteps.PLAYERS_HP_PATH
         ));
     }
 
@@ -81,7 +72,7 @@ class TestAutoRecoveryPlayers
             if(fromLife !== life){
                 return {life, changedAt: Date.now()};
             }
-            await context.page.waitForTimeout(TestAutoRecoveryPlayers.POLL_MS);
+            await context.page.waitForTimeout(AutoRecoverySteps.POLL_MS);
         }
         let lastLife = await TestAutoRecoveryPlayers.fetchLife(context);
         expect(lastLife, message).not.toBe(fromLife);
@@ -94,22 +85,17 @@ class TestAutoRecoveryPlayers
         expect(await TestAutoRecoveryPlayers.fetchLife(context), message).toBe(life);
     }
 
-    static recoveryWindowMs()
-    {
-        return AutoRecoverySteps.FAST_START_DELAY_MS + TestAutoRecoveryPlayers.QUIET_TICKS * AutoRecoverySteps.FAST_TICK_MS;
-    }
-
     static async runRecoveryOffTest(context)
     {
         await TestAutoRecoveryPlayers.startCase(
             context,
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryPlayers.PLAYERS_PATH, false)
+            AutoRecoverySteps.fastRecoveryConfig(AutoRecoverySteps.PLAYERS_PATH, false)
         );
-        await TestAutoRecoveryPlayers.lowerLife(context, TestAutoRecoveryPlayers.LOW_LIFE);
+        await TestAutoRecoveryPlayers.lowerLife(context, AutoRecoverySteps.LOW_LIFE);
         await TestAutoRecoveryPlayers.expectLifeKept(
             context,
-            TestAutoRecoveryPlayers.LOW_LIFE,
-            TestAutoRecoveryPlayers.recoveryWindowMs(),
+            AutoRecoverySteps.LOW_LIFE,
+            AutoRecoverySteps.RECOVERY_WINDOW_MS,
             'The lowered life never recovers with the players recovery off'
         );
     }
@@ -118,21 +104,21 @@ class TestAutoRecoveryPlayers
     {
         await TestAutoRecoveryPlayers.startCase(context);
         let amount = await TestAutoRecoveryPlayers.fetchStoredAmount(context.gameConfig);
-        await TestAutoRecoveryPlayers.lowerLife(context, TestAutoRecoveryPlayers.LOW_LIFE);
+        await TestAutoRecoveryPlayers.lowerLife(context, AutoRecoverySteps.LOW_LIFE);
         let changes = [];
-        let lastLife = TestAutoRecoveryPlayers.LOW_LIFE;
-        for(let i = 0; i < TestAutoRecoveryPlayers.QUIET_TICKS; i++){
+        let lastLife = AutoRecoverySteps.LOW_LIFE;
+        for(let i = 0; i < AutoRecoverySteps.QUIET_TICKS; i++){
             let change = await TestAutoRecoveryPlayers.waitForLifeChange(
                 context,
                 lastLife,
-                TestAutoRecoveryPlayers.recoveryWindowMs(),
+                AutoRecoverySteps.RECOVERY_WINDOW_MS,
                 'The life must recover on tick '+(i + 1)
             );
             changes.push(change);
             lastLife = change.life;
         }
         expect(changes.map(change => change.life), 'Each tick adds exactly the configured amount').toEqual(
-            [1, 2, 3].map(ticks => TestAutoRecoveryPlayers.LOW_LIFE + ticks * amount)
+            [1, 2, 3].map(ticks => AutoRecoverySteps.LOW_LIFE + ticks * amount)
         );
         for(let i = 1; i < changes.length; i++){
             expect(
@@ -146,20 +132,20 @@ class TestAutoRecoveryPlayers
     {
         let player = await TestAutoRecoveryPlayers.startCase(
             context,
-            {[TestAutoRecoveryPlayers.PLAYERS_PATH+'/properties/hp']: TestAutoRecoveryPlayers.AMOUNT_TO_MAX}
+            {[AutoRecoverySteps.PLAYERS_HP_PATH]: TestAutoRecoveryPlayers.AMOUNT_TO_MAX}
         );
         await TestAutoRecoveryPlayers.lowerLife(context, player.totalLife - 1);
         let change = await TestAutoRecoveryPlayers.waitForLifeChange(
             context,
             player.totalLife - 1,
-            TestAutoRecoveryPlayers.recoveryWindowMs(),
+            AutoRecoverySteps.RECOVERY_WINDOW_MS,
             'The life must recover'
         );
         expect(change.life, 'The recovery stops at the base life').toBe(player.totalLife);
         await TestAutoRecoveryPlayers.expectLifeKept(
             context,
             player.totalLife,
-            TestAutoRecoveryPlayers.QUIET_TICKS * AutoRecoverySteps.FAST_TICK_MS,
+            AutoRecoverySteps.QUIET_TICKS * AutoRecoverySteps.FAST_TICK_MS,
             'The life never passes the base life'
         );
     }
@@ -169,7 +155,7 @@ class TestAutoRecoveryPlayers
         let player = await TestAutoRecoveryPlayers.startCase(context);
         expect(player.life, 'The player starts with its full life').toBe(player.totalLife);
         await RoomMessagesRecorder.start(context.page);
-        await context.page.waitForTimeout(TestAutoRecoveryPlayers.recoveryWindowMs());
+        await context.page.waitForTimeout(AutoRecoverySteps.RECOVERY_WINDOW_MS);
         expect(
             await RoomMessagesRecorder.fetchMessages(context.page, GameConst.PLAYER_STATS),
             'A player at full life gets no stats message from the recovery'
@@ -181,7 +167,7 @@ class TestAutoRecoveryPlayers
     {
         await TestAutoRecoveryPlayers.startCase(
             context,
-            {[TestAutoRecoveryPlayers.PLAYERS_PATH+'/startDelayMs']: TestAutoRecoveryPlayers.LONG_START_DELAY_MS}
+            {[AutoRecoverySteps.PLAYERS_PATH+'/startDelayMs']: AutoRecoverySteps.LONG_START_DELAY_MS}
         );
         let firstLife = 10;
         let secondLife = 5;
@@ -198,7 +184,7 @@ class TestAutoRecoveryPlayers
         await TestAutoRecoveryPlayers.waitForLifeChange(
             context,
             secondLife,
-            TestAutoRecoveryPlayers.LONG_START_DELAY_MS,
+            AutoRecoverySteps.LONG_START_DELAY_MS,
             'The life recovers once the restarted delay passed'
         );
     }
@@ -207,10 +193,10 @@ class TestAutoRecoveryPlayers
     {
         await TestAutoRecoveryPlayers.startCase(
             context,
-            {[TestAutoRecoveryPlayers.PLAYERS_PATH+'/startDelayMs']: TestAutoRecoveryPlayers.LONG_START_DELAY_MS}
+            {[AutoRecoverySteps.PLAYERS_PATH+'/startDelayMs']: AutoRecoverySteps.LONG_START_DELAY_MS}
         );
         let healedLife = 10;
-        let loweredAt = await TestAutoRecoveryPlayers.lowerLife(context, TestAutoRecoveryPlayers.LOW_LIFE);
+        let loweredAt = await TestAutoRecoveryPlayers.lowerLife(context, AutoRecoverySteps.LOW_LIFE);
         await context.page.waitForTimeout(3 * AutoRecoverySteps.FAST_TICK_MS);
         await TestAutoRecoveryPlayers.lowerLife(context, healedLife);
         await context.page.waitForTimeout(
@@ -225,42 +211,36 @@ class TestAutoRecoveryPlayers
     static async runFullThenLoweredTest(context)
     {
         let player = await TestAutoRecoveryPlayers.startCase(context);
-        await E2eSeedAndRestoreApi.overrideConfig(
-            context.gameConfig,
-            context.e2eGroup,
-            TestAutoRecoveryPlayers.PLAYERS_PATH+'/properties/hp',
-            player.totalLife
-        );
-        await TestAutoRecoveryPlayers.lowerLife(context, TestAutoRecoveryPlayers.LOW_LIFE);
+        await AutoRecoverySteps.lowerLifeWithFullRecoveryAmount(context, player);
         let recovered = await TestAutoRecoveryPlayers.waitForLifeChange(
             context,
-            TestAutoRecoveryPlayers.LOW_LIFE,
-            TestAutoRecoveryPlayers.recoveryWindowMs(),
+            AutoRecoverySteps.LOW_LIFE,
+            AutoRecoverySteps.RECOVERY_WINDOW_MS,
             'The life must recover to full'
         );
         expect(recovered.life, 'One tick recovers the full life').toBe(player.totalLife);
-        await TestAutoRecoveryPlayers.lowerLife(context, TestAutoRecoveryPlayers.LOW_LIFE);
+        await TestAutoRecoveryPlayers.lowerLife(context, AutoRecoverySteps.LOW_LIFE);
         await TestAutoRecoveryPlayers.expectLifeKept(
             context,
-            TestAutoRecoveryPlayers.LOW_LIFE,
+            AutoRecoverySteps.LOW_LIFE,
             AutoRecoverySteps.FAST_START_DELAY_MS - 500,
             'The life lowered again waits the full delay again'
         );
         await TestAutoRecoveryPlayers.waitForLifeChange(
             context,
-            TestAutoRecoveryPlayers.LOW_LIFE,
-            TestAutoRecoveryPlayers.recoveryWindowMs(),
+            AutoRecoverySteps.LOW_LIFE,
+            AutoRecoverySteps.RECOVERY_WINDOW_MS,
             'The life recovers after the full delay'
         );
     }
 
     static async runNoStartDelayTest(context)
     {
-        await TestAutoRecoveryPlayers.startCase(context, {[TestAutoRecoveryPlayers.PLAYERS_PATH+'/startDelayMs']: 0});
-        await TestAutoRecoveryPlayers.lowerLife(context, TestAutoRecoveryPlayers.LOW_LIFE);
+        await TestAutoRecoveryPlayers.startCase(context, {[AutoRecoverySteps.PLAYERS_PATH+'/startDelayMs']: 0});
+        await TestAutoRecoveryPlayers.lowerLife(context, AutoRecoverySteps.LOW_LIFE);
         await TestAutoRecoveryPlayers.waitForLifeChange(
             context,
-            TestAutoRecoveryPlayers.LOW_LIFE,
+            AutoRecoverySteps.LOW_LIFE,
             AutoRecoverySteps.FAST_TICK_MS + 500,
             'With no start delay the life recovers on the next tick'
         );
@@ -269,12 +249,12 @@ class TestAutoRecoveryPlayers
     static async runInactivePlayerTest(context, inactivate, message)
     {
         await TestAutoRecoveryPlayers.startCase(context);
-        await TestAutoRecoveryPlayers.lowerLife(context, TestAutoRecoveryPlayers.LOW_LIFE);
+        await TestAutoRecoveryPlayers.lowerLife(context, AutoRecoverySteps.LOW_LIFE);
         await inactivate();
         await TestAutoRecoveryPlayers.expectLifeKept(
             context,
-            TestAutoRecoveryPlayers.LOW_LIFE,
-            TestAutoRecoveryPlayers.recoveryWindowMs(),
+            AutoRecoverySteps.LOW_LIFE,
+            AutoRecoverySteps.RECOVERY_WINDOW_MS,
             message
         );
     }
