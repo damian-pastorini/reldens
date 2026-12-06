@@ -9,12 +9,16 @@
  * cast time of the enemy actions (only while its owner casts), and that turn frees its entry and continues the battle;
  * an action failing its validation for another reason still chases the player; a left battle clears the pending turn
  * of the player; a new turn replaces the pending one, a turn is never added while one is pending and a failed turn is
- * logged and frees its entry.
+ * logged and frees its entry; a rejected target client update after an enemy hit is logged and leaves the battle once
+ * with no next turn (ISSUE #624).
  *
  */
 
 const { BaseTest } = require('./base-test');
 const { PveBattleBuilder } = require('./fixtures/pve-battle-builder');
+const { GameplayPlayerBuilder } = require('./fixtures/gameplay-player-builder');
+const { LoggerOutputCapture } = require('./fixtures/logger-output-capture');
+const { Logger } = require('@reldens/utils');
 
 class TestPveBattleTurns extends BaseTest
 {
@@ -44,6 +48,28 @@ class TestPveBattleTurns extends BaseTest
             throw failure;
         }
         return timers;
+    }
+
+    async testARejectedTargetUpdateLeavesTheBattleOnceWithNoNextTurn()
+    {
+        await this.test('a rejected target client update after the hit is logged and leaves the battle once with no next turn', async () => {
+            let setup = PveBattleBuilder.createChaseSetup(0);
+            setup.pve.updateTargetClient = async () => {
+                throw {message: 'The target client could not be updated.'};
+            };
+            let room = {getClientById: () => GameplayPlayerBuilder.createClient()};
+            let enemyAction = PveBattleBuilder.createEnemyAction({execute: async () => true});
+            let attack = {};
+            let loggedText = await LoggerOutputCapture.capture(Logger.logLevels.error, async () => {
+                attack.result = await setup.pve.attackInRange(enemyAction, setup.playerSchema, room);
+            });
+            this.assert.ok(loggedText.includes('Leave battle, update target client catch error.'), loggedText);
+            this.assert.ok(loggedText.includes('The target client could not be updated.'), loggedText);
+            this.assert.deepStrictEqual(
+                [attack.result, setup.originMoves, setup.delayedStarts, setup.pve.inBattleWithPlayers],
+                [true, 1, 0, {}]
+            );
+        });
     }
 
     async testABattleStartedAgainDuringTheSkillDelayKeepsItsPendingTurn()
