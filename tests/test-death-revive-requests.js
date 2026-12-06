@@ -31,7 +31,8 @@ class TestDeathReviveRequests extends BaseTest
         this.deathBuilder.startDeath(setup);
         setup.requests = new DeathReviveRequests({
             playerDeathRelocator: setup.relocator,
-            deathReviveNotifier: setup.notifier
+            deathReviveNotifier: setup.notifier,
+            reviveOptionCancels: this.deathBuilder.isReviveOptionCancelling(setup.relocator.config)
         });
         setup.createEvent = (messageData) => ({
             room: setup.room,
