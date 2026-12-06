@@ -78,7 +78,7 @@ class TestCombatBroadcasts
 
     static async prepareAttack(page, gameConfig, e2eGroup, longRun)
     {
-        let context = await CombatSkillCasting.prepareEnemyTarget(page, gameConfig, longRun);
+        let context = await CombatSkillCasting.prepareEnemyTarget(page, gameConfig, longRun, e2eGroup);
         let directAttack = TestCombatBroadcasts.DIRECT_ATTACK;
         await CombatSkillCasting.changeSkill(context, e2eGroup, TestCombatBroadcasts.ATTACK_SHORT, directAttack);
         return context;
