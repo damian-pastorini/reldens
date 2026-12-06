@@ -10,10 +10,10 @@
  * logged in on server-2 (its join there replaces the old row server-2 kept) and removed again is never listed by a
  * delayed server-1 update with its old row; and with server-1 sending only the members change of the removal and the
  * server-2 members load holding only its result after it ran without the member (holdsAfterCall), the member joined
- * again and logged in on server-2 before that load is applied stays in the clan on server-2 once it is applied (a clan
- * player with its panel, listed by the viewer, no clan removed message, its old row ended and its new row never
- * ended), and a later server-1 update listing it with that new row is applied (Greptile on PR 385, valid clan members
- * disappear).
+ * again that logs in on server-2 before that load is applied waits for it (its login clan join is queued after the held
+ * members change, ISSUE #577) and joins the clan on server-2 with its new row once it is applied (a clan player with
+ * its panel, listed by the viewer, no clan removed message, its old row ended and its new row never ended), and a
+ * later server-1 update listing it with that new row is applied (Greptile on PR 385, valid clan members disappear).
  *
  */
 
@@ -23,6 +23,7 @@ const { E2eServerInstances } = require('./helpers/e2e-server-instances');
 const { TeamSteps } = require('./helpers/team-steps');
 const { ClanSteps } = require('./helpers/clan-steps');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
+const { RoomObjectsApi } = require('./helpers/room-objects-api');
 const { SecurityApi } = require('./helpers/security-api');
 const { Navigation } = require('./helpers/navigation');
 const { Login } = require('./helpers/login');
@@ -36,6 +37,7 @@ class TestCrossServerClanRejoinedMembers
 {
 
     static MEMBERS_CHANGES_PATH = '/api/e2e/live-objects/room-method-failures?callsKey=clanCrossServerStateSync&methodKey=receiveMembersChange';
+    static MEMBERS_QUEUE_CALLS_PATH = '/api/e2e/live-objects/room-method-failures?callsKey=clanCrossServerStateSync&methodKey=queue';
 
     static async runRejoinedBeforeReloadTest(context)
     {
@@ -112,22 +114,52 @@ class TestCrossServerClanRejoinedMembers
         await ClanSteps.expectMembersLoadHeld(secondServerConfig, 'Server-2 loaded the members of the removal without the member and holds that load');
         await ClanSteps.joinAgain(gameConfig, owner, member, clanId, entered.membershipId, allIds);
         let newMembershipId = String([...await ClanSteps.fetchStoredMemberships(gameConfig, member.playerId)].shift().id);
-        await CrossServerHouseAssignment.walkFromTown(context, CrossServerHouseAssignment.SECOND_HOUSE, member);
-        await ClanSteps.expectConnected(secondServerConfig, clanId, [member, viewer], 'The member logs in on server-2 with its new row while the load is held');
-        await RoomMessagesRecorder.start(member.page);
+        let houseName = CrossServerHouseAssignment.SECOND_HOUSE;
+        let queueCounter = {targetKeys: ['membersChangesLock'], failuresCount: 0};
+        await ClanSteps.overrideSyncMethod(secondServerConfig, e2eGroup, 'queue', queueCounter);
+        let placed = await RoomObjectsApi.placePlayerOnChangePoint(member.page, gameConfig, Login.TOWN_ROOM_NAME, houseName);
+        expect(placed.position, 'The member is placed on the change point to the server-2 house: '+placed.error)
+            .toBeTruthy();
+        await expect.poll(
+            async () => (await SecurityApi.request(
+                secondServerConfig,
+                'GET',
+                TestCrossServerClanRejoinedMembers.MEMBERS_QUEUE_CALLS_PATH
+            )).called,
+            {
+                message: 'The login clan join of the member on server-2 is queued after the held members change'
+                    +' (ISSUE #577)',
+                timeout: TimeConstants.SERVER_RESPONSE
+            }
+        ).toBe(1);
+        await ClanSteps.expectConnected(
+            secondServerConfig,
+            clanId,
+            [viewer],
+            'The member joins no clan on server-2 while the held members change runs'
+        );
+        expect(await Navigation.getCurrentRoomName(member.page), 'The member scene join waits for its clan join')
+            .not.toBe(houseName);
         let released = await SecurityApi.request(secondServerConfig, 'POST', '/api/e2e/live-objects/held-calls-release', {});
-        expect(released.released, 'The held load without the member is applied after its login').toBe(1);
+        expect(released.released, 'The held load without the member is applied before its login clan join').toBe(1);
+        await Navigation.waitForRoom(member.page, houseName, TimeConstants.ROOM_TRANSITION);
+        await RoomMessagesRecorder.start(member.page);
         await expect.poll(async () => (await ClanSteps.fetchClans(secondServerConfig))[clanId]?.isMembersChangePending, {
-            message: 'Server-2 ends applying the members change of the held load',
+            message: 'Server-2 ends applying the members change of the held load and the login clan join',
             timeout: TimeConstants.SERVER_RESPONSE
         }).toBe(false);
-        await ClanSteps.expectConnected(secondServerConfig, clanId, [member, viewer], 'The member is still a clan player on server-2');
+        await ClanSteps.expectConnected(
+            secondServerConfig,
+            clanId,
+            [member, viewer],
+            'The member joins the clan on server-2 with its new row'
+        );
         await ClanSteps.expectMembers(secondServerConfig, clanId, allIds, 'Server-2 keeps the member with its new row');
         await expect(member.page.locator(Selectors.clans.container), 'The member keeps its clan panel').toHaveCount(1);
         await expect(member.page.locator(Selectors.clans.nameInput), 'The member never gets the create form').toHaveCount(0);
         await expect(viewer.page.locator('.clan-player-'+member.playerId), 'The viewer clan panel lists the member').toHaveCount(1);
         expect(
-            await RoomMessagesRecorder.fetchMessages(member.page, TeamsConst.ACTIONS.CLAN_REMOVED),
+            await RoomMessagesRecorder.fetchReceived(member.page, TeamsConst.ACTIONS.CLAN_REMOVED),
             'The member never gets the clan removed message'
         ).toEqual([]);
         let endedMembershipIds = (await TeamSteps.fetchFakeServersState(secondServerConfig, clanId, 'clans')).endedMembershipIds;
@@ -155,7 +187,7 @@ class TestCrossServerClanRejoinedMembers
             test('a member joined again on server-1 and logged in on server-2 while server-2 refused the removal is never listed by its old row', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerClanRejoinedMembers.runRejoinedOnSecondServerTest({page, secondPage, gameConfig, e2eGroup, longRun});
             });
-            test('a member joined again on server-1 and logged in on server-2 while a stale members load is held stays in the clan', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
+            test('a member joined again on server-1 that logs in on server-2 while a stale members load is held joins the clan with its new row once the load is applied', async ({ page, secondPage, gameConfig, e2eGroup, longRun }) => {
                 await TestCrossServerClanRejoinedMembers.runLoginDuringStaleLoadTest({page, secondPage, gameConfig, e2eGroup, longRun});
             });
         });
