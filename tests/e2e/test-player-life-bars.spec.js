@@ -16,6 +16,7 @@
 
 const { BaseE2eTest } = require('./base-e2e-test');
 const { DeathObserverSteps } = require('./helpers/death-observer-steps');
+const { ObserverSteps } = require('./helpers/observer-steps');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { RoomObjectsApi } = require('./helpers/room-objects-api');
@@ -40,23 +41,15 @@ class TestPlayerLifeBars
 
     static async enterBoth(context, configValues = {})
     {
-        for(let configKey of Object.keys(configValues)){
-            await E2eSeedAndRestoreApi.overrideConfig(
-                context.gameConfig,
-                context.e2eGroup,
-                TestPlayerLifeBars.LIFE_BAR_PATH+'/'+configKey,
-                configValues[configKey]
-            );
-        }
+        await E2eSeedAndRestoreApi.overrideConfigs(
+            context.gameConfig,
+            context.e2eGroup,
+            configValues,
+            TestPlayerLifeBars.LIFE_BAR_PATH+'/'
+        );
         await DeathObserverSteps.loginBothInForest(context);
         let firstSessionId = await DeathObserverSteps.fetchSessionId(context.page);
-        let placed = await RoomObjectsApi.placePlayerNearPlayer(
-            context.gameConfig,
-            Login.FOREST_ROOM_NAME,
-            context.gameConfig.e2ePlayerName2,
-            context.gameConfig.e2ePlayerName
-        );
-        expect(placed.position, 'The second player must be placed next to the first one: '+placed.error).toBeTruthy();
+        await ObserverSteps.placeSecondNextToFirst(context.gameConfig);
         await Phaser.waitForPlayerBySessionId(context.secondPage, firstSessionId, TimeConstants.SCENE_LOAD);
         return firstSessionId;
     }
@@ -89,6 +82,12 @@ class TestPlayerLifeBars
             .toEqual(expect.objectContaining(expectedBar));
     }
 
+    static async lowerAndExpectFirstBar(context, firstSessionId, message)
+    {
+        let life = await TestPlayerLifeBars.lowerLife(context.gameConfig);
+        await TestPlayerLifeBars.expectFirstBar(context, firstSessionId, Object.assign({isDrawn: true}, life), message);
+    }
+
     static async runBarOnClickTest(context)
     {
         let firstSessionId = await TestPlayerLifeBars.enterBoth(context);
@@ -102,23 +101,15 @@ class TestPlayerLifeBars
             value: first.life,
             total: first.totalLife
         }, 'The targeted player bar is drawn with its life');
-        let lowered = await TestPlayerLifeBars.lowerLife(context.gameConfig);
-        await TestPlayerLifeBars.expectFirstBar(
-            context,
-            firstSessionId,
-            Object.assign({isDrawn: true}, lowered),
-            'The targeted player bar follows its life'
-        );
+        await TestPlayerLifeBars.lowerAndExpectFirstBar(context, firstSessionId, 'The targeted player bar follows its life');
     }
 
     static async runAllPlayersBarTest(context)
     {
         let firstSessionId = await TestPlayerLifeBars.enterBoth(context, {showOnClick: false, showAllPlayers: true});
-        let lowered = await TestPlayerLifeBars.lowerLife(context.gameConfig);
-        await TestPlayerLifeBars.expectFirstBar(
+        await TestPlayerLifeBars.lowerAndExpectFirstBar(
             context,
             firstSessionId,
-            Object.assign({isDrawn: true}, lowered),
             'The first player bar is drawn without a target and follows its life'
         );
     }
