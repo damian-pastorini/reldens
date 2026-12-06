@@ -64,13 +64,6 @@ class TestTradingExchanges
         await TradeSteps.expectQuantity(context, receiver, potionKey, startQuantities[1] + offered, message+': receiver');
     }
 
-    static async expectPotionsMovedOnce(context, sender, receiver, startQuantities)
-    {
-        await TestTradingExchanges.expectPotionsMoved(context, sender, receiver, startQuantities, 'Moved once');
-        await sender.page.waitForTimeout(TradeSteps.SETTLE_MS);
-        await TestTradingExchanges.expectPotionsMoved(context, sender, receiver, startQuantities, 'Still moved once');
-    }
-
     static async countInstances(context, player, itemKey)
     {
         let items = (await TradeSteps.fetchState(context, player)).items;
@@ -231,8 +224,8 @@ class TestTradingExchanges
     {
         let [sender, receiver] = await TestTradingExchanges.enter(context);
         let startQuantities = await TestTradingExchanges.openPotionsOffer(context, sender, receiver);
-        await TradeSteps.confirm(receiver, sender, 2);
-        await TestTradingExchanges.expectPotionsMovedOnce(context, sender, receiver, startQuantities);
+        await TradeSteps.sendHandled(context, receiver, async () => await TradeSteps.confirm(receiver, sender, 2), 2);
+        await TestTradingExchanges.expectPotionsMoved(context, sender, receiver, startQuantities, 'Moved once');
     }
 
     static async runEmptyConfirmTest(context)
@@ -260,8 +253,14 @@ class TestTradingExchanges
         let {sender, receiver, startQuantities, potionId} = await TestTradingExchanges.openPotionsTrade(context);
         await TradeSteps.offer(sender, receiver, potionId, TestTradingExchanges.OFFERED_QUANTITY);
         await TradeSteps.expectOffered(context, sender, {[potionId]: TestTradingExchanges.OFFERED_QUANTITY}, 'Offered');
-        await Promise.all([TradeSteps.confirm(sender, receiver), TradeSteps.confirm(receiver, sender)]);
-        await TestTradingExchanges.expectPotionsMovedOnce(context, sender, receiver, startQuantities);
+        await TradeSteps.sendHandled(
+            context,
+            sender,
+            async () => await Promise.all([TradeSteps.confirm(sender, receiver), TradeSteps.confirm(receiver, sender)]),
+            2,
+            [receiver]
+        );
+        await TestTradingExchanges.expectPotionsMoved(context, sender, receiver, startQuantities, 'Moved once');
     }
 
     static async runConfirmAndLeaveTest(context)
@@ -270,9 +269,8 @@ class TestTradingExchanges
         let potionKey = context.gameConfig.e2eConsumableItemId;
         let startQuantities = await TestTradingExchanges.openPotionsOffer(context, sender, receiver);
         await sender.page.close();
-        await receiver.page.waitForTimeout(TradeSteps.SETTLE_MS);
-        await TradeSteps.confirm(receiver, sender);
-        await receiver.page.waitForTimeout(TradeSteps.SETTLE_MS);
+        await TradeSteps.expectLeftRoom(context, sender);
+        await TradeSteps.sendHandled(context, receiver, async () => await TradeSteps.confirm(receiver, sender));
         expect(
             [
                 await TradeSteps.fetchQuantity(context, receiver, potionKey),
