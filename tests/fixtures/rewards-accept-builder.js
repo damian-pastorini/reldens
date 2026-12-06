@@ -4,8 +4,8 @@
  *
  * Builds the rewards events message actions over stubbed repositories, so the real provider, updater, mapper and data
  * sender run: the daily login reward event row with the given reward items and active dates, the players reward state rows (read and
- * saved in memory, every read waits one timers tick so overlapping accept messages really overlap, the read can reject
- * and the save can fail), the given items (a give answers the given quantity like GiveRewardAction, every give or the
+ * saved in memory, every read waits one timers tick so overlapping accept messages really overlap, the given number of
+ * first reads reject and the save can fail), the given items (a give answers the given quantity like GiveRewardAction, every give or the
  * give of some items can reject, and some items can be not added, answering 0) and the messages sent to every player
  * client are recorded.
  *
@@ -103,7 +103,8 @@ class RewardsAcceptBuilder
     async loadStateWithReward(setup, filters)
     {
         await timersPromises.setImmediate();
-        if(setup.options.loadRejects){
+        if(0 < setup.options.loadRejects){
+            setup.options.loadRejects--;
             return Promise.reject({message: 'Storage.'});
         }
         let stateRow = setup.stateRows.find(row => filters.player_id === row.player_id);
