@@ -10,6 +10,8 @@
 const { BaseTest } = require('./base-test');
 const { ScoresPeriodResetBuilder } = require('./fixtures/scores-period-reset-builder');
 const { ScoresConst } = require('../lib/scores/constants');
+const { LoggerOutputCapture } = require('./fixtures/logger-output-capture');
+const { Logger } = require('@reldens/utils');
 
 class TestScoresPeriodReset extends BaseTest
 {
@@ -253,13 +255,17 @@ class TestScoresPeriodReset extends BaseTest
 
     async testFailedResetKeepsThePendingStateAndIsRetried()
     {
-        await this.test('a failed reset keeps its pending state and is retried with the same ids', async () => {
+        await this.test('a failed reset is logged, keeps its pending state and is retried with the same ids', async () => {
             let setup = this.builder.createSetup(this.previousPeriodKey);
             let deleteScores = setup.repositories.scores.delete;
             setup.repositories.scores.delete = async () => {
                 throw new TypeError('Scores storage not available.');
             };
-            this.assert.strictEqual(await setup.scoresPeriodReset.check(this.resetDate), false);
+            let loggedText = await LoggerOutputCapture.capture(Logger.logLevels.error, async () => {
+                this.assert.strictEqual(await setup.scoresPeriodReset.check(this.resetDate), false);
+            });
+            this.assert.ok(loggedText.includes('Scores period reset error.'), loggedText);
+            this.assert.ok(loggedText.includes('Scores storage not available.'), loggedText);
             this.assert.strictEqual(setup.scoresPeriodReset.isRunning, false);
             this.assert.strictEqual(setup.repositories.config.lastPeriodRow.value, this.resetPendingValue);
             setup.repositories.scores.delete = deleteScores;
