@@ -6,10 +6,16 @@
  * own client page, also added to two players already logged in, with the chat of every page recorded), the chat
  * messages a client receives recorded from the rooms that send them (the scene room for the room messages and the
  * system lines, the global chat room for the global, private and error messages, and the chat room of every other
- * server the client joined on a server change), each with the room it came from,
- * read whole or without the joined and left notices (the global chat room sends the left notice of every player, also
- * of the players of the other groups running at the same time), the chat opened and a text typed and sent like a player does (ENTER on the input), a raw chat message sent to the
- * scene room or to the global chat room like a modified client would, a sent text waited on the general tab, a private
+ * server the client joined on a server change), each with the room it came from, read whole or without the joined and
+ * left notices (the global chat room sends the left notice of every player, also of the players of the other groups
+ * running at the same time), the chat opened and a text typed and sent like a player does (ENTER on the input), a raw
+ * chat message sent to the scene room or to the global chat room like a modified client would, the server chat cooldown
+ * set for the group and waited on the server (so the last message of the player no longer holds it), the chat messages
+ * of a player sent and read once the server handled them (the chat messages of the scene room counted until they
+ * finished; then a room ping of the scene and global chat rooms of the sender, answered once the chat room ran the part
+ * of every earlier message that decides it, sends or drops it, and of every receiver, answered once every earlier
+ * message of those rooms reached it; a private message to a player who is not in that chat room waits on the relay to
+ * the other servers before it is sent, so the ping does not cover it), a sent text waited on the general tab, a private
  * message sent to a player and waited in its recorded private messages (the recipient chat must be recorded first),
  * the one busy room error line a player gets when its scene change is refused, and the text a chat tab shows.
  *
@@ -17,6 +23,10 @@
 
 const { expect } = require('@playwright/test');
 const { Login } = require('./login');
+const { DeathObserverSteps } = require('./death-observer-steps');
+const { MessageActionsSteps } = require('./message-actions-steps');
+const { E2eSeedAndRestoreApi } = require('./e2e-seed-and-restore-api');
+const { ServerTimersSteps } = require('./server-timers-steps');
 const { TimeConstants } = require('./time-constants');
 const { Selectors } = require('../selectors');
 const { ChatConst } = require('../../../lib/chat/constants');
@@ -27,6 +37,7 @@ class ChatSteps
 
     static SCENE_ROOM = 'scene';
     static CHAT_ROOM = 'chat';
+    static COOLDOWN_PATH = 'server/chat/messages/cooldownMs';
     static PRESENCE_NOTICES = [ChatConst.SNIPPETS.JOINED_ROOM, ChatConst.SNIPPETS.LEFT_ROOM];
 
     static async enterPlayers(context, withThird = false)
@@ -151,6 +162,51 @@ class ChatSteps
             }
             window.reldens.activeRoomEvents.send(sent.message);
         }, {message: Object.assign({act: ChatConst.CHAT_ACTION}, message), toChatRoom, globalKey: ChatConst.CHAT_GLOBAL});
+    }
+
+    static async setPassedCooldown(context, cooldownMs)
+    {
+        await E2eSeedAndRestoreApi.overrideConfig(
+            context.gameConfig,
+            context.e2eGroup,
+            ChatSteps.COOLDOWN_PATH,
+            cooldownMs
+        );
+        await ServerTimersSteps.waitServerTimers(context, cooldownMs);
+    }
+
+    static async sendHandled(context, senderPage, sendMessages, sceneMessagesCount, receiverPages)
+    {
+        await MessageActionsSteps.sendRoomHandled(
+            context,
+            senderPage,
+            [await DeathObserverSteps.fetchSessionId(senderPage)],
+            [ChatConst.CHAT_ACTION],
+            sceneMessagesCount,
+            sendMessages
+        );
+        await ChatSteps.pingRooms([senderPage, ...receiverPages]);
+    }
+
+    static async pingRooms(pages)
+    {
+        for(let page of pages){
+            await ChatSteps.pingPageRooms(page);
+        }
+    }
+
+    static async pingPageRooms(page)
+    {
+        await page.evaluate((globalKey) => {
+            window.e2eChatRoomsPings = 0;
+            window.reldens.activeRoomEvents.room.ping(() => window.e2eChatRoomsPings++);
+            window.reldens.joinedRooms[globalKey].ping(() => window.e2eChatRoomsPings++);
+        }, ChatConst.CHAT_GLOBAL);
+        await page.waitForFunction(
+            () => 2 === window.e2eChatRoomsPings,
+            null,
+            {timeout: TimeConstants.SERVER_RESPONSE}
+        );
     }
 
     static async fetchTabText(page, tabId)
