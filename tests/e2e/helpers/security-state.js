@@ -4,8 +4,11 @@
  *
  * Server side e2e endpoints and reset for the login security features. The endpoints lower the limits a spec needs to
  * reach quickly, ban accounts, list the stored address blocks, simulate the restart that restores them, register the
- * address lists endpoints (IpListsState), mark a reset password email as sent and switch the mailer on or off with a test sender that only records the emails,
- * so no real email is ever sent and the app .env mailer settings never matter. The reset runs before every test with
+ * address lists endpoints (IpListsState), mark a reset password email as sent and switch the mailer on or off with a
+ * test sender that only records the emails, so no real email is ever sent and the app .env mailer settings never
+ * matter. The admin role black list is cleared and filled in place on the panel serverAdmin.blackList, the object its
+ * router reads on every request and the one a project "reldens.afterCreateAdminManager" listener
+ * (RELDENS_BLOCKED_ADMIN) fills. The reset runs before every test with
  * the players reset, so the lockouts, joins, bans, denied addresses, stored blocks and mailer state left by one spec
  * never affect the next one.
  *
@@ -193,12 +196,20 @@ class SecurityState
         SecurityState.resetSentUsernames = [];
     }
 
+    static clearAdminBlackList(serverAdmin)
+    {
+        for(let roleId of Object.keys(serverAdmin.blackList)){
+            delete serverAdmin.blackList[roleId];
+        }
+        serverAdmin.router.blackList = serverAdmin.blackList;
+    }
+
     static async resetAll(serverManager)
     {
         SecurityState.applySettings(serverManager, SecurityState.defaultSettings);
         serverManager.loginManager.loginAttempts.reset();
         if(serverManager.serverAdmin?.router){
-            serverManager.serverAdmin.router.blackList = {};
+            SecurityState.clearAdminBlackList(serverManager.serverAdmin);
         }
         await SecurityState.restoreBannedUsers(serverManager);
         await IpListsState.liftLists(serverManager);
@@ -232,7 +243,8 @@ class SecurityState
             response.json({restored: await serverManager.loginManager.loginAttempts.restoreAddressBlocks(Date.now())});
         });
         app.post('/api/e2e/security/admin-black-list', (request, response) => {
-            serverManager.serverAdmin.router.blackList = sc.get(request.body, 'blackList', {});
+            SecurityState.clearAdminBlackList(serverManager.serverAdmin);
+            Object.assign(serverManager.serverAdmin.blackList, sc.get(request.body, 'blackList', {}));
             response.json({ok: true});
         });
         app.get('/api/e2e/security/identity-hits', (request, response) => {
