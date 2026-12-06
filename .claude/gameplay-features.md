@@ -110,9 +110,11 @@ every use, except its interval.
   `actions/pve/chaseTimeOut` above 0 the enemy that has to chase a player whose last hit is older than that time leaves
   the battle and goes back to its origin, so running far enough escapes
 - `PlayersAutoRecovery` raises the configured stats of every alive player up to `statsBase`, skipping the dead, the
-  disabled, the players changing scene and the ones without a client; every tick emits
-  `reldens.savePlayerStatsUpdateClient` and sends the `PLAYER_STATS` message, every `persistEveryTicks` recoveries it
-  calls `room.savePlayerStats()` (the count is the `autoRecoveryTicks` private data)
+  disabled, the players changing scene and the ones without a client; every `persistEveryTicks` recoveries it calls
+  `room.savePlayerStats()` (which emits `reldens.savePlayerStatsUpdateClient` and sends the `PLAYER_STATS` message, the
+  count is the `autoRecoveryTicks` private data), every other recovery emits
+  `reldens.autoRecoveryPlayerStatsUpdateClient` (`client, playerSchema, room`) and sends the `PLAYER_STATS` message;
+  the users plugin life bars and the teams plugin team and clan stats listen to both events with one callback each
 - `ObjectsAutoRecovery` raises the configured stats of every active enemy up to `initialStats`; the enemy
   `private_params` `"autoRecovery"` overrides the amounts (`{"hp": 5}`) or disables it (`false`), and the life bar
   update is broadcast when the life property changed
@@ -182,29 +184,29 @@ Every item instance keeps its own level and experience in its `items_inventory.c
 `ItemGrowthLeveler` (`initializeItem()`, `addOwnerExperience()`, the level up and the modifiers scaling),
 `ItemGrowthCalculator` (the maths) and `ItemsConst.GROWTH` (the default level, the percent base and the operations that
 are never scaled). On a level up the package unequips an equipped item, scales its modifiers, fires
-`ItemsEvents.GROWTH_LEVEL_UP`, fires `ItemsEvents.UPDATE_ITEM` (the items sender sends the `ItemsConst.ACTION_UPDATE`
-message, the items receiver assigns the sent properties to the client item and fires `UPDATE_ITEM` on the client
-manager) and equips the item again; `ItemsEvents.GROWTH_EXPERIENCE_ADDED` follows every experience added. The
+`ItemsEvents.GROWTH_LEVEL_UP`, fires `ItemsEvents.GROWTH_LEVEL_UP_AFTER` (the items sender sends the
+`ItemsConst.ACTION_ITEM_GROWTH` message, the items receiver assigns the sent properties to the client item and fires
+`ITEM_GROWTH_RECEIVED` on the client manager) and equips the item again; `ItemsEvents.GROWTH_EXPERIENCE_ADDED` follows every experience added. The
 experience added to the same item runs in order (the experience received during a level up is never lost), and a failed
 step (the unequip, a growth listener or the equip again) is logged and stored as the items manager `lastError`
 (`items.growth.stepFailed`): a failed unequip stops the level up, the failed listeners never stop the equip again.
 
 `ItemsGrowthApplier` (`lib/inventory/server/items-growth-applier.js`) connects the package growth to the player on
 `reldens.createPlayerInventoryAfter`: it loads the rows of the growing items, initializes them with their stored growth
-and fires their `UPDATE_ITEM` (the items set was already sent), initializes every item added on `ADD_ITEM_BEFORE` (a new
+and sends each one with the items sender `sendItemGrowthData()` (the items set was already sent), initializes every item added on `ADD_ITEM_BEFORE` (a new
 item starts at level 1, before the item is sent), passes the class path `LEVEL_EXPERIENCE_ADDED` experience to
 `addOwnerExperience()` (listened after the stored growth is loaded, an experience saved before would replace the
 stored growth), saves the growth on `GROWTH_EXPERIENCE_ADDED`, and on `GROWTH_LEVEL_UP` calculates the item
-display data again (before the item update is sent) and sends the system chat message with the
+display data again (before the item growth is sent) and sends the system chat message with the
 `items.growth.reachedLevel` snippet (`%itemLabel reached level %level.`, translated on the client).
 
 Every player item keeps its display data in its `customData`, `modifiersDisplay`
 (`ItemsModifiersEnricher.extractModifiers()`, the scaled values) and `growthLevel` (0 for the items that do not grow),
 set by `ItemsModifiersEnricher.applyDisplayData()` when the item is loaded (`ItemsFactory.fromModel()`), added, grown or
-loaded with its stored growth. `PlayerSubscriber` adds `customData` to the items sender add and update properties, so
-the items set, add and update messages carry it. On the client every new item spreads its custom data (items-system
-`ItemBase`), the update message spreads it on the existing item (`ItemBase.updateProperties()`), and the inventory plugin
-renders the item box again on `UPDATE_ITEM` with the `item.html` template, which shows the translated
+loaded with its stored growth. `PlayerSubscriber` adds `customData` to the items sender add and item growth
+properties, so the items set, add and item growth messages carry it. On the client every new item spreads its custom
+data (items-system `ItemBase`), the item growth message spreads it on the existing item (`ItemBase.updateProperties()`),
+and the inventory plugin renders the item box again on `ITEM_GROWTH_RECEIVED` with the `item.html` template, which shows the translated
 `items.growth.level` snippet when the level is above 0 and every modifier (`.item-modifiers`), in the inventory and in
 the equipment slots; the trade boxes built from the plain items data read the same values from their `customData`.
 
@@ -255,7 +257,7 @@ with that room loaded, an unknown room logs the error and the players revive whe
 
 The resulting cases, with or without items:
 
-1. teleport disabled, auto revive: the battle timer revives the player where it died (the item is never used)
+1. teleport disabled, auto revive: at the game over time the player revives where it died (the item is never used)
 2. teleport disabled, no auto revive: wait, then the revive button revives the player where it died
 3. teleport enabled without item, auto revive: revived in the town (or where it died after the resurrection ad)
 4. teleport enabled without item, no auto revive: the same, after the revive button
@@ -264,8 +266,8 @@ The resulting cases, with or without items:
    answer revives in the town keeping the item, at the game over time
 7. teleport enabled with item, no auto consume, no auto revive: the same choice, applied by the revive button
 
-With the teleport enabled or the auto revive disabled it replaces the battle timer by its own, with the same
-`players/gameOver/timeOut`, and on the revive (the timer end or the accepted revive request):
+It replaces the battle timer by its own for every death, so every revive goes through the same resolution, with the
+same `players/gameOver/timeOut`, and on the revive (the timer end or the accepted revive request):
 
 - a player who left the room or is alive again is ignored
 - with the teleport disabled the player revives where it died
@@ -292,7 +294,8 @@ data is passed to the `reldens.deathTownReviveData` subscribers with `playerSche
 `hasRestorationItem` and `reviveData`, the ads `ResurrectionAdGate` adds `resurrectionAdEventKey` there). Without the
 auto revive it also carries `reviveWaitSeconds` (rounded up, at least 1) or, once the revive is ready, `reviveReady`.
 It sends it again on `reldens.deathReviveNotify` (`{playerSchema, room}`, emitted by the resurrection ad when its
-reward reaches a dead player or the requested ad is closed), and after every accepted restoration item choice. The client
+reward reaches a dead player) and on `reldens.resurrectionAdClosedReviveNotify` (the same data, emitted when the
+requested ad is closed without the reward), both with one callback, and after every accepted restoration item choice. The client
 `GameOverReviveMessage` (`lib/actions/client/game-over-revive-message.js`) renders the game over box content from the
 `theme/default/assets/features/skills/templates/ui-game-over.html` template with the translated `actions.death.*`
 snippets (`ActionsConst.SNIPPETS.DEATH_*`; title and wait on `GAME_OVER`, with no button until the `drm` message offers
@@ -320,7 +323,7 @@ false when the start was rejected, an unavailable ad, a played non replay ad, a 
 stored start holds the revive again from that time, a rejected one closes the ad. After processing an `AD_ENDED`
 message it emits `reldens.afterAdEnded`: with its reward (already given) the ad is closed and the hold released,
 without it, like the `AD_FAILED` message of the requested ad, the ad is closed, the hold released and the dead player
-told its revive again (`reldens.deathReviveNotify`). A closed ad is not offered again in that death; the ad state
+told its revive again (`reldens.resurrectionAdClosedReviveNotify`). A closed ad is not offered again in that death; the ad state
 (`resurrectionAd` private data) is bound to the death event, so every death starts with a new one.
 `AdsMessageActions` receives the data server and the ads plugin, loads the `adsPlayed` repository (`setRepository()`) and
 `executeMessageActions()` does nothing without them; the ads plugin `listenEvents()` attaches nothing without its events
@@ -329,6 +332,54 @@ once when it is created (`loadConfig()`), so the messages only read those proper
 `AD_ENDED`, so the ad never revives a dead player, and no other ad can start in the same death. The death timers are
 cleared when the player leaves
 (`RoomScene.removeAllPlayerReferences()`) and when the room is disposed (`RoomScene.clearPlayersTimers()`).
+
+## Exchanges and the death
+
+A player trade or a trader shop locks the player inventory until it ends. Three server options decide what the death
+does with it. Every cancel calls `Processor.cancelActiveExchanges(room, playersSchemas, isCancelEnabled)`
+(`lib/inventory/server/exchange/processor.js`, a false `isCancelEnabled` cancels nothing), the only emitter of
+`reldens.cancelPlayerExchanges`
+(`{room, playerSchema}`, only for a locked inventory: the inventory plugin closes the player trade and the trade box on
+both clients, the objects plugin cancels the trader shops); the battle and the death relocator know nothing about the
+exchanges:
+
+- `server/players/exchanges/allowWhileDead` (default `0`): off, the inventory plugin cancels the open exchanges on
+  `reldens.playerDeath` before it drops the items (the inventory listeners run before the actions ones, so before the
+  revive notice), and `InventoryActionsGuard` (`lib/inventory/server/inventory-actions-guard.js`) refuses the dead
+  player `TRADE_START` and `TRADE_ACCEPTED`, also an invite accepted from a starter that died meanwhile (that invite is
+  cancelled). On, a dead player keeps its trade and can start or accept a trade (the use and equip of an item stay
+  refused while dead or locked). The NPCs, trader shops included, refuse every dead or disabled player whatever the
+  option (`NpcObject.executeMessageActions()`), so it covers the player trades only.
+- every revive cancels the dead player exchanges first: `PlayerDeathRelocator.runDeathResolution()` emits
+  `reldens.playerReviveBefore` (the death event) once the revive hold passed and before the revive, and the inventory
+  plugin cancels there; a failing listener fails the resolution (logged, retried with the auto revive), and a
+  restoration item that can not be consumed (the inventory still locked) revives the player in the town keeping it, so
+  the revive where it died is never given without the item.
+- `server/players/exchanges/reviveOptionCancels` (default `1`): a revive option picked cancels the exchanges: the
+  accepted restoration item choice (`DeathReviveRequests.answerReviveRequestOrItemChoice()`, before the box is told
+  again, so it is told with the inventory unlocked; a choice that is not a boolean, a second answer or a choice sent
+  while no question is open cancels nothing) and the resurrection ad accepted start
+  (`ResurrectionAdGate.closeRequestOrHoldRevive()`). Off with the auto revive enabled (the actions plugin passes the
+  option value to `DeathReviveRequests`, which reads the auto revive from the death relocator, and the ads plugin passes
+  both as `adStartKeepsExchanges`), the option
+  keeps the trade and only the revive time cancels it, and the resurrection ad is not offered while the inventory is
+  locked (`adStartKeepsExchanges`). With the auto revive disabled the option always cancels, since the revive waits for
+  the player request.
+- `server/players/drop/cancelsExchanges` (default `1`): the death items drop (`PlayerDeathSubscriber`) of an inventory
+  locked by a kept exchange cancels the exchanges first so the items drop; off, or when the cancel left it locked, the
+  locked inventory drops nothing (logged). Only an item removed from the inventory drops, so an item is never dropped
+  and kept at once.
+
+A started exchange that ends (a player trade or a trader shop) fires the `@reldens/items-system` `ExchangePlatform`
+`ItemsEvents.EXCHANGE.FINALIZED` (finalized) or `ItemsEvents.EXCHANGE.BEFORE_CANCEL` (cancelled, while its inventories
+are still set), and the actions plugin tells its dead players their revive box again
+(`DeathReviveNotifier.notifyExchangePlayers()`, each player found through its inventory sender client room), as the
+exchange can change the restoration item and the lock: both players whether it is finalized, closed by a player, closed
+by the server, replaced by a new trade or left by its partner, so a cancel inside the death listeners (the items drop)
+that runs after the death notice still re-sends the box. An invite never started has no inventories and tells nothing. Covered by
+`tests/test-death-exchanges-allow-while-dead.js`, `tests/test-death-locked-inventory-revive.js`,
+`tests/test-player-death-revive-choices.js`, `tests/test-resurrection-ad-gate.js` and
+`tests/test-player-death-equipped-items-drop.js`.
 
 ## Scores reset per period
 
@@ -354,7 +405,11 @@ to the claimed `scoresMaxId` deletes that previous period row and stores the new
 player run one after the other (`IncreaseScoreOnKill.queuePlayerUpdate()`), so overlapping kills share one row, and an
 existing row is saved only while it still holds the read id and counters (`ScoresUpdater.saveScore()`): a row deleted
 by the reset or changed by another server after the read is read again and the update retried
-(`ScoresConst.SCORE_UPDATE_ATTEMPTS`), so no stale total is ever written back. The pending claim is read by
+(`ScoresConst.SCORE_UPDATE_ATTEMPTS`), so no stale total is ever written back. With the reset enabled, an updated row
+is kept only while no pending claim covers it and it still exists (checked by `ScoresUpdater.saveScore()`), so a row
+read before the claim and updated after it, or deleted by the reset right after the update, has the kill retried on a
+new row. Only a total not saved is retried: a kill detail row not created after the total was saved is logged and the
+kill counts once. The pending claim is read by
 `ScoresResetClaim` (`lib/scores/server/scores-reset-claim.js`). Every server keeps the last period key it observed:
 when it finds a new stored period key reset by another server it sends the stored top scores and the player scores to
 its own scene rooms (its first check after the start only remembers the key). A period is marked as observed only

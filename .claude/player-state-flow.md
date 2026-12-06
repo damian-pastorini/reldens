@@ -236,21 +236,23 @@ if(this.validateRoomData){
         Logger.warning('Missing user player state.', {userId: userModel.id, username: userModel.username});
         ErrorManager.error(GameConst.JOIN_GAME_ERROR_MESSAGE);
     }
-    if(!this.validateRoom(userModel.player.state.scene, isGuest)){
-        await this.events.emit('reldens.joinRoomInvalid', this, client, options, userModel, isGuest);
-        ErrorManager.error(GameConst.JOIN_GAME_ERROR_MESSAGE);
-    }
-    if(userModel.player.state.scene !== this.roomName){
+    let isValidScene = this.validateRoom(userModel.player.state.scene, isGuest);
+    if(isValidScene && userModel.player.state.scene !== this.roomName){
         Logger.warning(
             'Player scene "'+userModel.player.state.scene+'" does not match room "'+this.roomName+'".'
         );
+        isValidScene = false;
+    }
+    if(!isValidScene){
         await this.events.emit('reldens.joinRoomInvalid', this, client, options, userModel, isGuest);
         ErrorManager.error(GameConst.JOIN_GAME_ERROR_MESSAGE);
     }
 }
 ```
 
-After the validation `createPlayerOnScene` creates the player schema in the room.
+The rooms validation (`validateRoom()`) refusing the saved scene and the saved scene not being this room (logged as a
+warning) both reach the one `reldens.joinRoomInvalid` emit. After the validation `createPlayerOnScene` creates the
+player schema in the room.
 
 **FIX APPLIED:** Changed from `related_players_state.scene` (doesn't exist) to `state.scene` (exists).
 

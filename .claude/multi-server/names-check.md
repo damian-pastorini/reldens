@@ -29,7 +29,9 @@ The `LoginManager` creates one check per names route, each a signed messenger of
    the same hold ID for `GameConst.NAMES_CHECK.REMOTE_HOLD_MS`.
 3. A refused or failed check on any server (error status, unreachable, timeout of
    `GameConst.SERVERS_SYNC.REQUEST_TIMEOUT_MS`) releases the holds everywhere once every check answered (so no check
-   still on its way holds the values after the release) and refuses the registration or the player creation.
+   still on its way holds the values after the release) and refuses the registration (emitting
+   `reldens.registrationTakenOnAnotherServer`) or the player creation (emitting `reldens.playerNewNameUnavailable`, the
+   same event of a name taken on this server).
 4. After the row is stored (or the creation failed), `release(values, holdId)` removes the local hold and sends a
    `release` message to every server, which removes only the holds of that hold ID; it answers whether every server
    confirmed it.
