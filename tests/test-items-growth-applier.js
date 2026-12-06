@@ -35,7 +35,7 @@ class TestItemsGrowthApplier extends BaseTest
 
     async testStoredLevelIsLoadedAndSentOnJoin()
     {
-        await this.test('the stored level scales the growing item modifiers and the item update is sent', async () => {
+        await this.test('the stored level scales the growing item modifiers and the item growth is sent', async () => {
             let setup = this.builder.createSetup([this.builder.storedRows.levelTwo]);
             let sword = this.builder.createGrowingSword(setup.inventoryManager);
             await setup.inventoryManager.setItems({[sword.getInventoryId()]: sword});
@@ -92,6 +92,22 @@ class TestItemsGrowthApplier extends BaseTest
             this.assert.strictEqual(sc.hasOwn(unsavedSword, 'growthLevel'), false);
             this.assert.strictEqual(sc.hasOwn(potion, 'growthLevel'), false);
             this.assert.deepStrictEqual(setup.updatedItems.map(updatedItem => updatedItem.key), ['growing_sword']);
+        });
+    }
+
+    async testEveryLoadedGrowingItemSendsItsOwnItemGrowth()
+    {
+        await this.test('every growing item loaded with its stored row sends its own item growth with its display data (ISSUE #602)', async () => {
+            let secondRow = {id: 13, customData: sc.toJsonString({growth: {level: 1, experience: 0}})};
+            let setup = this.builder.createSetup([this.builder.storedRows.levelTwo, secondRow]);
+            let sword = this.builder.createGrowingSword(setup.inventoryManager);
+            let secondSword = this.builder.createGrowingSword(setup.inventoryManager, {id: 13, uid: 'second_sword'});
+            await setup.inventoryManager.setItems({sword, secondSword});
+            this.assert.strictEqual(await setup.itemsGrowthApplier.onCreatePlayerInventoryAfter(setup.event), true);
+            this.assert.deepStrictEqual(setup.updatedItems.map(updatedItem => updatedItem.customData), [
+                {modifiersDisplay: this.builder.secondLevelModifiers, growthLevel: 2},
+                {modifiersDisplay: this.builder.firstLevelModifiers, growthLevel: 1}
+            ]);
         });
     }
 
