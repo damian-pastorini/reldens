@@ -38,7 +38,6 @@ let expect = BaseE2eTest.expect;
 class TestDeathOtherClients
 {
 
-    static TELEPORT_OFF = {[ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false};
     static WALK_MS = 600;
 
     static async fetchSessionId(page)
@@ -89,7 +88,7 @@ class TestDeathOtherClients
 
     static async runDeathBroadcastTest(context)
     {
-        let sessionId = await TestDeathOtherClients.loginPlayers(context, TestDeathOtherClients.TELEPORT_OFF, true);
+        let sessionId = await TestDeathOtherClients.loginPlayers(context, DeathReviveSteps.TELEPORT_OFF, true);
         await CombatSkillCasting.targetPlayer(context.secondPage, sessionId);
         await TestDeathOtherClients.killFirstPlayer(context);
         let deadSprite = await SceneSpritesRecorder.fetchPlayerSprite(context.secondPage, sessionId);
@@ -110,7 +109,7 @@ class TestDeathOtherClients
 
     static async runReviveInPlaceAnimationTest(context)
     {
-        let sessionId = await TestDeathOtherClients.loginPlayers(context, TestDeathOtherClients.TELEPORT_OFF, true);
+        let sessionId = await TestDeathOtherClients.loginPlayers(context, DeathReviveSteps.TELEPORT_OFF, true);
         await SceneSpritesRecorder.start(context.secondPage);
         await TestDeathOtherClients.killFirstPlayer(context);
         expect(
@@ -222,7 +221,7 @@ class TestDeathOtherClients
 
     static async runClosedTabTest(context)
     {
-        let sessionId = await TestDeathOtherClients.loginPlayers(context, TestDeathOtherClients.TELEPORT_OFF, true);
+        let sessionId = await TestDeathOtherClients.loginPlayers(context, DeathReviveSteps.TELEPORT_OFF, true);
         await SceneSpritesRecorder.start(context.secondPage);
         await TestDeathOtherClients.killFirstPlayer(context);
         await context.page.goto('about:blank');
@@ -242,7 +241,7 @@ class TestDeathOtherClients
     {
         await DeathReviveSteps.prepareDeath(
             context,
-            Object.assign({}, TestDeathOtherClients.TELEPORT_OFF, DeathReviveSteps.MANUAL_REVIVE_CONFIG)
+            Object.assign({}, DeathReviveSteps.TELEPORT_OFF, DeathReviveSteps.MANUAL_REVIVE_CONFIG)
         );
         await Login.loginAndEnterForest(context.page, context.gameConfig, context.longRun);
         let sessionId = await TestDeathOtherClients.fetchSessionId(context.page);
