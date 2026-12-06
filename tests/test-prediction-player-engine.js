@@ -241,7 +241,10 @@ class TestPredictionPlayerEngine extends WallsWorldBaseTest
                 let scene = this.createPredictionScene([], sceneCase.currentPlayer, sceneCase.mapKeyParam);
                 let scheduledTimeouts = new ScheduledTimeouts();
                 await scheduledTimeouts.capture(() => creator.createSceneWorld(scene));
-                let sceneIntervals = [scene.worldPrediction.worldDateTimeInterval, scene.worldPredictionTimer?.worldTimer];
+                let sceneIntervals = [
+                    scene.worldPrediction.worldDateTimeInterval,
+                    scene.worldPredictionTimer?.worldTimer
+                ].map(intervalHandle => intervalHandle?.intervalId);
                 let wallsTiles = scene.worldPrediction.bodies.filter(body => body.isWall && !body.isWorldWall).map(
                     body => body.tileIndexes
                 );
