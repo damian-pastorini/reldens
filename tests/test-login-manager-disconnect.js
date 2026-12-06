@@ -7,7 +7,9 @@
  * of this same server instance is answered with no disconnection, and a failed disconnection answers a failed result
  * (an error a failed route answer). The periodic stale sessions check ends the sessions of an account whose stored
  * login count is higher than the newest one of its sessions here (it logged in again on another server), only with
- * the disconnection on and other servers, and a storage error ends nothing; a login keeps the stored login count in
+ * the disconnection on and other servers, and a storage error ends nothing; the interval set before the server listens
+ * runs it every STALE_SESSIONS_CHECK_MS, logs a failed check once and checks again on the next tick (captured with
+ * ScheduledTimeouts, never a real wait); a login keeps the stored login count in
  * its session user. The messages sent to the other servers are tested in TestUserDisconnectionBroadcast.
  *
  */
@@ -15,8 +17,11 @@
 const { BaseTest } = require('./base-test');
 const { UserDisconnectionBuilder } = require('./fixtures/user-disconnection-builder');
 const { JsonResponseRecorder } = require('./fixtures/json-response-recorder');
+const { ScheduledTimeouts } = require('./fixtures/scheduled-timeouts');
+const { LoggerOutputCapture } = require('./fixtures/logger-output-capture');
 const { ActivePlayers } = require('../lib/game/server/memory/active-players');
 const { GameConst } = require('../lib/game/constants');
+const { Logger } = require('@reldens/utils');
 
 class TestLoginManagerDisconnect extends BaseTest
 {
@@ -258,8 +263,9 @@ class TestLoginManagerDisconnect extends BaseTest
         userDisconnection.usersManager = {usersRepository: {load: async () => [{id: 7, login_count: 3}, {id: 8, login_count: 3}]}};
         userDisconnection.disconnectUserFromEveryRoom = async (userModel) => {
             endedUsers.push(userModel.username);
-            let endResult = endResults[userModel.username];
-            return 'throw' === endResult ? Promise.reject(new Error('Room.')) : endResult;
+            return 'throw' === endResults[userModel.username]
+                ? Promise.reject(new Error('Room.'))
+                : endResults[userModel.username];
         };
         return userDisconnection;
     }
@@ -278,6 +284,40 @@ class TestLoginManagerDisconnect extends BaseTest
                 [['other'], ['victim', 'other']],
                 [['victim'], ['victim', 'other']]
             ]);
+        });
+    }
+
+    async testAFailedStaleSessionsCheckIsLoggedAndTheNextOneRuns()
+    {
+        await this.test('the stale sessions interval logs a failed check once and its next tick checks again (ISSUE #566)', async () => {
+            let listeners = {};
+            let loginManager = UserDisconnectionBuilder.createLoginManager(listeners);
+            let app = {post: () => true, get: () => true, use: () => true};
+            let appServerFactory = {rateLimitConfigurer: {createHomeLimiter: () => () => true, createLimiter: () => () => true}};
+            let scheduledTimeouts = new ScheduledTimeouts();
+            await scheduledTimeouts.capture(
+                async () => await listeners['reldens.serverBeforeListen']({serverManager: {app, appServerFactory}})
+            );
+            let runChecks = 0;
+            loginManager.userDisconnection.closeStaleSessions = async () => {
+                runChecks++;
+                return 1 === runChecks ? Promise.reject(new Error('Stale check storage.')) : ['victim'];
+            };
+            let [staleSessionsInterval] = scheduledTimeouts.scheduledIntervals;
+            let loggedErrors = await LoggerOutputCapture.capture(Logger.logLevels.error, async () => {
+                await staleSessionsInterval.intervalCallback();
+                await staleSessionsInterval.intervalCallback();
+            });
+            this.assert.deepStrictEqual(
+                [
+                    scheduledTimeouts.scheduledIntervals.length,
+                    staleSessionsInterval.delayMs,
+                    runChecks,
+                    loggedErrors.split('Stale sessions check error.').length - 1,
+                    loggedErrors.includes('Stale check storage.')
+                ],
+                [1, GameConst.DISCONNECTION.STALE_SESSIONS_CHECK_MS, 2, 1, true]
+            );
         });
     }
 
