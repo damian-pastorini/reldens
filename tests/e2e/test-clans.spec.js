@@ -17,6 +17,7 @@ const { Login } = require('./helpers/login');
 const { TimeConstants } = require('./helpers/time-constants');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { ClanSeed } = require('./helpers/clan-seed');
+const { ClanSteps } = require('./helpers/clan-steps');
 const { Selectors } = require('./selectors');
 let test = BaseE2eTest.test;
 let expect = BaseE2eTest.expect;
@@ -44,12 +45,6 @@ class TestClans
     {
         await Login.loginRootPlayer(page, gameConfig, longRun, '2');
         return await TestClans.openClanPanel(page, longRun);
-    }
-
-    static async preserveClanRows(gameConfig, e2eGroup, ownerId)
-    {
-        await E2eSeedAndRestoreApi.preserveRows(gameConfig, e2eGroup, 'clanMembers', {player_id: ownerId});
-        await E2eSeedAndRestoreApi.preserveRows(gameConfig, e2eGroup, 'clan', {owner_id: ownerId});
     }
 
     static async createClan(page, screenshots, longRun)
@@ -116,7 +111,7 @@ class TestClans
     static async runClanLevelModifiersTest(page, screenshots, gameConfig, e2eGroup, longRun)
     {
         let ownerId = await E2eSeedAndRestoreApi.fetchRowId(gameConfig, 'players', {name: gameConfig.e2ePlayerName3});
-        await TestClans.preserveClanRows(gameConfig, e2eGroup, ownerId);
+        await ClanSteps.preserveClanRows(gameConfig, e2eGroup, [{playerId: ownerId}]);
         await TestClans.seedClanLevelModifier(gameConfig, e2eGroup);
         let statValueLocator = await TestClans.loginAndFindStat(page, gameConfig, longRun);
         let statBefore = await TestClans.createClanAndExpectModifier(page, screenshots, longRun);
@@ -133,7 +128,7 @@ class TestClans
     static async runModifiersAfterNewLoginTest(page, screenshots, gameConfig, e2eGroup, longRun)
     {
         let ownerId = await E2eSeedAndRestoreApi.fetchRowId(gameConfig, 'players', {name: gameConfig.e2ePlayerName3});
-        await TestClans.preserveClanRows(gameConfig, e2eGroup, ownerId);
+        await ClanSteps.preserveClanRows(gameConfig, e2eGroup, [{playerId: ownerId}]);
         await TestClans.seedClanLevelModifier(gameConfig, e2eGroup);
         await TestClans.loginAndFindStat(page, gameConfig, longRun);
         let statBefore = await TestClans.createClanAndExpectModifier(page, screenshots, longRun);
@@ -229,7 +224,7 @@ class TestClans
             });
             test('player can create a new clan', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
                 let ownerId = await E2eSeedAndRestoreApi.fetchRowId(gameConfig, 'players', {name: gameConfig.e2ePlayerName2});
-                await TestClans.preserveClanRows(gameConfig, e2eGroup, ownerId);
+                await ClanSteps.preserveClanRows(gameConfig, e2eGroup, [{playerId: ownerId}]);
                 let setup = await TestClans.loginAndOpenClanPanel(page, gameConfig, longRun);
                 let disbandButton = page.locator(Selectors.clans.disbandAction);
                 let alreadyInClan = await disbandButton.isVisible().catch(() => false);
