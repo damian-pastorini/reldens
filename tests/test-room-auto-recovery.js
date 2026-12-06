@@ -10,9 +10,18 @@ const { RoomAutoRecovery } = require('../lib/actions/server/room-auto-recovery')
 const { ActionsConst } = require('../lib/actions/constants');
 const { ObjectsConst } = require('../lib/objects/constants');
 const { GameConst } = require('../lib/game/constants');
+const { LoggerOutputCapture } = require('./fixtures/logger-output-capture');
+const { Logger } = require('@reldens/utils');
 
 class TestRoomAutoRecovery extends BaseTest
 {
+
+    constructor(config)
+    {
+        super(config);
+        this.recoveryConfig = false;
+        this.emittedEvents = [];
+    }
 
     createRoom(roomId)
     {
@@ -49,7 +58,13 @@ class TestRoomAutoRecovery extends BaseTest
             [ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.OBJECTS]: {enabled: true, properties: {hp: 5}},
             [ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.PLAYERS]: {enabled: true, properties: {hp: 5}}
         });
-        return new RoomAutoRecovery({events: {emit: async () => true}, config: this.recoveryConfig});
+        this.emittedEvents = [];
+        return new RoomAutoRecovery({
+            config: this.recoveryConfig,
+            events: {
+                emit: async (eventName, client, playerSchema, room) => this.emittedEvents.push([eventName, room.roomId])
+            }
+        });
     }
 
     async testConfigIsReadWhenCreated()
@@ -83,7 +98,7 @@ class TestRoomAutoRecovery extends BaseTest
 
     async testTickRecoversTheRoomEnemiesAndPlayers()
     {
-        await this.test('a tick recovers the room enemies and players with the configured amounts', async () => {
+        await this.test('a tick recovers the room enemies and players with the configured amounts and the player recovery emits on the given events', async () => {
             let roomAutoRecovery = this.createRoomAutoRecovery();
             let room = this.createRoom('room-a');
             let tickResult = await roomAutoRecovery.runRoomTick(room);
@@ -91,6 +106,7 @@ class TestRoomAutoRecovery extends BaseTest
             this.assert.strictEqual(room.enemy.stats.hp, 15);
             this.assert.strictEqual(room.playerSchema.stats.hp, 55);
             this.assert.deepStrictEqual(Object.keys(roomAutoRecovery.runningRooms), []);
+            this.assert.deepStrictEqual(this.emittedEvents, [['reldens.autoRecoveryPlayerStatsUpdateClient', 'room-a']]);
         });
     }
 
@@ -122,14 +138,26 @@ class TestRoomAutoRecovery extends BaseTest
 
     async testFailedTickReleasesTheRoom()
     {
-        await this.test('a failed tick returns false and releases the room for the next tick', async () => {
+        await this.test('a failed tick is logged, returns false and releases the room for the next tick that recovers it', async () => {
             let roomAutoRecovery = this.createRoomAutoRecovery();
             let room = this.createRoom('room-a');
+            let playersKeys = room.playersKeysFromState;
             room.playersKeysFromState = () => {
+                room.playersKeysFromState = playersKeys;
                 throw new TypeError('Room state not available.');
             };
-            this.assert.strictEqual(await roomAutoRecovery.runRoomTick(room), false);
+            let tick = {};
+            let loggedText = await LoggerOutputCapture.capture(Logger.logLevels.error, async () => {
+                tick.result = await roomAutoRecovery.runRoomTick(room);
+            });
+            this.assert.strictEqual(tick.result, false);
+            this.assert.ok(loggedText.includes('Auto recovery error on room \\"room-room-a\\".'), loggedText);
+            this.assert.ok(loggedText.includes('Room state not available.'), loggedText);
             this.assert.deepStrictEqual(Object.keys(roomAutoRecovery.runningRooms), []);
+            this.assert.deepStrictEqual(
+                await roomAutoRecovery.runRoomTick(room),
+                {recoveredObjects: 1, recoveredPlayers: 1}
+            );
         });
     }
 
