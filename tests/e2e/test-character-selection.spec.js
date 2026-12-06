@@ -4,7 +4,10 @@
  *
  * Tests the players selection: the new character listed and seen by others, the selection of another character, the
  * forged player and scene joins, the player without state, the user without players, the single player modes and the
- * multiple players off for a user that already has several players (the selector is shown, the creation is not).
+ * multiple players off for a user that already has several players (the selector is shown, the creation is not). The
+ * forged join of the forest with the town saved is refused with one "reldens.joinRoomInvalid" for the user (not a
+ * guest): with the sample rooms selection on (the saved scene check) and with the rooms selection on login and on
+ * registration off (the sample rooms validation refuses it first, the forest is not a valid room), ISSUE #589.
  *
  */
 
@@ -13,6 +16,8 @@ const { CharacterCreation } = require('./helpers/character-creation');
 const { DirectFormSubmit } = require('./helpers/direct-form-submit');
 const { Login } = require('./helpers/login');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
+const { GameRoomJoin } = require('./helpers/game-room-join');
+const { ServerEventsApi } = require('./helpers/server-events-api');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
 const { GameConst } = require('../../lib/game/constants');
@@ -26,6 +31,10 @@ class TestCharacterSelection
     static PLAYER_SELECT = 'select#player-select-element';
     static PLAYER_SELECT_BOX = '.player-select-box';
     static SELECTOR_FORM = '#player-selector-form';
+    static ROOMS_SELECTION_PATHS = [
+        'client/rooms/selection/allowOnLogin',
+        'client/rooms/selection/allowOnRegistration'
+    ];
 
     static async joinRoomWithPlayer(page, roomName, selectedPlayer)
     {
@@ -148,14 +157,24 @@ class TestCharacterSelection
         expect(await page.evaluate(() => window.reldens.playerData.name)).toBe(gameConfig.e2ePlayerName);
     }
 
-    static async runSceneMismatchTest(page, gameConfig, longRun)
+    static async runSceneMismatchTest(context, isRoomsSelectionOn)
     {
-        await CharacterCreation.loginToCreation(page, gameConfig, longRun);
+        let gameConfig = context.gameConfig;
+        expect(
+            Number(await E2eSeedAndRestoreApi.fetchConfigValue(gameConfig, 'server/rooms/validation/enabled')),
+            'The sample rooms validation is on'
+        ).toBe(1);
+        await CharacterCreation.loginToCreation(context.page, gameConfig, context.longRun);
+        for(let selectionPath of TestCharacterSelection.ROOMS_SELECTION_PATHS){
+            await E2eSeedAndRestoreApi.overrideConfig(gameConfig, context.e2eGroup, selectionPath, isRoomsSelectionOn);
+        }
+        await ServerEventsApi.record(context, [GameRoomJoin.JOIN_INVALID_EVENT]);
         let playerId = await E2eSeedAndRestoreApi.fetchRowId(gameConfig, 'players', {name: gameConfig.e2ePlayerName});
-        expect(await TestCharacterSelection.joinRoomWithPlayer(page, Login.FOREST_ROOM_NAME, playerId)).toEqual({
-            joined: false,
-            error: GameConst.JOIN_GAME_ERROR_MESSAGE
-        });
+        expect(
+            await TestCharacterSelection.joinRoomWithPlayer(context.page, Login.FOREST_ROOM_NAME, playerId),
+            'The forest join with the town saved is refused'
+        ).toEqual({joined: false, error: GameConst.JOIN_GAME_ERROR_MESSAGE});
+        await GameRoomJoin.expectInvalidJoin(context, Login.FOREST_ROOM_NAME, gameConfig.e2eUsername, false);
     }
 
     static run()
@@ -182,8 +201,11 @@ class TestCharacterSelection
             test('multiple players off with several players shows the selector and starts the selected one', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestCharacterSelection.runMultiplePlayersOffSelectorTest(page, screenshots, gameConfig, e2eGroup, longRun);
             });
-            test('scene join for another scene than the state is rejected', async ({ page, gameConfig, longRun }) => {
-                await TestCharacterSelection.runSceneMismatchTest(page, gameConfig, longRun);
+            test('scene join for another scene than the state is rejected', async ({ page, gameConfig, e2eGroup, longRun }) => {
+                await TestCharacterSelection.runSceneMismatchTest({page, gameConfig, e2eGroup, longRun}, true);
+            });
+            test('scene join for another scene than the state is rejected by the rooms validation with the rooms selection off', async ({ page, gameConfig, e2eGroup, longRun }) => {
+                await TestCharacterSelection.runSceneMismatchTest({page, gameConfig, e2eGroup, longRun}, false);
             });
         });
     }
