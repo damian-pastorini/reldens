@@ -6,7 +6,8 @@
  * nor battle and the player path recalculated, the player stopped on an object contact end unless a listener keeps it
  * moving, an object with no collision response (a dead enemy waiting its respawn) running its hit but never re-pathing
  * or stopping a pointer walk while a responding object re-paths and stops it, a pointer path on its last step keeping
- * its target on an object hit, and both players stopped on their contact end.
+ * its target on an object hit, both players stopped on their contact end, and every player and object contact begin
+ * and end running its hit with the player or the object body first whatever the bodies order (ISSUE #648).
  *
  */
 
@@ -31,10 +32,14 @@ class TestCollisionsPlayersAndObjects extends CollisionsBaseTest
             playerBody.autoMoving.splice(1, 1);
             let npcBody = this.bodyBuilder.buildWithShape(WorldConst.COLLISIONS.OBJECT);
             npcBody.isRoomObject = true;
-            npcBody.roomObject = Object.assign(Object.create(AnimationObject.prototype), {
-                key: 'people_town_1',
-                runOnHit: false,
-                playerVisible: true
+            npcBody.roomObject = new AnimationObject({
+                events: {},
+                config: {},
+                dataServer: {},
+                id: 1,
+                layer_name: 'ground',
+                client_key: 'people_town_1',
+                private_params: '{"playerVisible":true}'
             });
             setup.collisionsManager.onCollisionsBegin({bodyA: npcBody, bodyB: playerBody});
             this.assert.deepStrictEqual(
@@ -96,6 +101,65 @@ class TestCollisionsPlayersAndObjects extends CollisionsBaseTest
             playerBody.autoMoving = [targetTile];
             setup.collisionsManager.onCollisionsBegin({bodyA: this.createRoomObjectBody(setup, 'npc'), bodyB: playerBody});
             this.assert.deepStrictEqual([playerBody.autoMoving, setup.hits], [[targetTile], ['npc']]);
+        });
+    }
+
+    async testEveryContactPairRunsItsHitWithTheBodiesInEitherOrder()
+    {
+        await this.test('every contact begin and end runs its player or object hit with the matched body first in either bodies order (ISSUE #648)', async () => {
+            let setup = this.createCollisionsSetup({});
+            let calls = [];
+            let hitMethods = [
+                'playerHitObjectBegin',
+                'playerHitChangePointBegin',
+                'playerHitWallBegin',
+                'objectHitWallBegin',
+                'playerHitObjectEnd',
+                'playerHitWallEnd',
+                'objectHitWallEnd'
+            ];
+            for(let hitMethod of hitMethods){
+                setup.collisionsManager[hitMethod] = (matchedBody, otherBody) => calls.push(
+                    [hitMethod, matchedBody.key, otherBody.key]
+                );
+            }
+            let bodies = {
+                player: {key: 'player', playerId: 'session-a'},
+                object: {key: 'object', isRoomObject: true},
+                changePoint: {key: 'changePoint', changeScenePoint: 'reldens-house-1'},
+                wall: {key: 'wall', isWall: true},
+                other: {key: 'other'}
+            };
+            let contacts = [
+                [bodies.player, bodies.object],
+                [bodies.object, bodies.player],
+                [bodies.player, bodies.changePoint],
+                [bodies.changePoint, bodies.player],
+                [bodies.player, bodies.wall],
+                [bodies.wall, bodies.player],
+                [bodies.object, bodies.wall],
+                [bodies.wall, bodies.object],
+                [bodies.wall, bodies.other],
+                [bodies.other, bodies.wall]
+            ];
+            for(let [bodyA, bodyB] of contacts){
+                setup.collisionsManager.onCollisionsBegin({bodyA, bodyB});
+                setup.collisionsManager.onCollisionsEnd({bodyA, bodyB});
+            }
+            let objectHit = [['playerHitObjectBegin', 'player', 'object'], ['playerHitObjectEnd', 'player', 'object']];
+            let changePointHit = [['playerHitChangePointBegin', 'player', 'changePoint']];
+            let wallHit = [['playerHitWallBegin', 'player', 'wall'], ['playerHitWallEnd', 'player', 'wall']];
+            let objectWallHit = [['objectHitWallBegin', 'object', 'wall'], ['objectHitWallEnd', 'object', 'wall']];
+            this.assert.deepStrictEqual(calls, [
+                ...objectHit,
+                ...objectHit,
+                ...changePointHit,
+                ...changePointHit,
+                ...wallHit,
+                ...wallHit,
+                ...objectWallHit,
+                ...objectWallHit
+            ]);
         });
     }
 
