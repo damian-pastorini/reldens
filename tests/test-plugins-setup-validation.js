@@ -12,6 +12,7 @@ const { AdsPlugin } = require('../lib/ads/server/plugin');
 const { AdsMessageActions } = require('../lib/ads/server/message-actions');
 const { InventoryPlugin } = require('../lib/inventory/server/plugin');
 const { ActionsConst } = require('../lib/actions/constants');
+const { ItemsEvents } = require('@reldens/items-system');
 const { sc } = require('@reldens/utils');
 
 class TestPluginsSetupValidation extends BaseTest
@@ -31,18 +32,22 @@ class TestPluginsSetupValidation extends BaseTest
             'reldens.playerDeathRestored',
             'reldens.playerReviveReady',
             'reldens.deathReviveNotify',
-            'reldens.beforeSceneExecuteMessages'
+            'reldens.resurrectionAdClosedReviveNotify',
+            'reldens.beforeSceneExecuteMessages',
+            ItemsEvents.EXCHANGE.BEFORE_CANCEL,
+            ItemsEvents.EXCHANGE.FINALIZED
         ];
         this.actionsEvents = ['reldens.roomsMessageActionsByRoom'];
     }
 
     createProps()
     {
-        let props = {listenedEvents: {}};
+        let props = {listenedEvents: {}, prependedEvents: []};
         props.events = {
             on: (eventKey, callback) => {
                 props.listenedEvents[eventKey] = (props.listenedEvents[eventKey] || []).concat([callback]);
-            }
+            },
+            prepend: (eventKey, callback) => props.prependedEvents.push(eventKey) && props.events.on(eventKey, callback)
         };
         props.dataServer = {getEntity: (entityKey) => 'adsPlayed' === entityKey ? this.adsPlayedRepository : false};
         props.config = GameplayPlayerBuilder.createConfigManager({});
@@ -83,6 +88,7 @@ class TestPluginsSetupValidation extends BaseTest
             this.assertListened(props.listenedEvents, ['reldens.serverReady'], 1);
             this.assert.strictEqual(plugin.listenConfigRequiredEvents(), false);
             this.assertListened(props.listenedEvents, this.configRequiredEvents, 0);
+            this.assert.deepStrictEqual(props.prependedEvents, []);
         });
     }
 
@@ -108,8 +114,10 @@ class TestPluginsSetupValidation extends BaseTest
             this.assertListened(props.listenedEvents, this.configRequiredEvents, 1);
             this.assertListened(props.listenedEvents, this.actionsEvents, 1);
             this.assertListened(props.listenedEvents, ['reldens.serverReady'], 2);
+            this.assert.deepStrictEqual(props.prependedEvents, [ItemsEvents.EXCHANGE.BEFORE_CANCEL]);
             this.assert.strictEqual(plugin.playerDeathRelocator.config, props.config);
             this.assert.strictEqual(plugin.roomAutoRecovery.config, props.config);
+            this.assert.strictEqual(plugin.roomAutoRecovery.playersAutoRecovery.events, props.events);
             this.assert.strictEqual(sc.hasOwn(plugin, 'resurrectionAdGate'), false);
             this.assert.strictEqual(plugin.playerDeathRelocator.autoReviveEnabled, false);
             let serverManager = {
