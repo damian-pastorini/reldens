@@ -3,12 +3,15 @@
  * Reldens - Test Cross Server Names
  *
  * Tests the usernames, emails and player names kept unique between servers with their own database: the signed check
- * routes rejecting a request without a valid token, and with a run where server-2 has its own database and every server
- * lists the others (crossServerNamesCheck in the run config, see the e2e testing guide) a username, an email and a player
- * name taken on server-1 are rejected on server-2, a guest on server-2 can not take a registered player name of
- * server-1, and the same username or player name sent to both servers at the same time is stored only once (the server-1
- * users or players create held, so the server-2 request always comes while server-1 holds the name), also the name
- * "__proto__" the names holds must keep like any other name (ISSUE #546, PR #385 review comment 4744113050).
+ * routes rejecting a request without a valid token, and with a run where server-2 has its own database and every
+ * server lists the others (crossServerNamesCheck in the run config, see the e2e testing guide) a username, an email and
+ * a player name taken on server-1 are rejected on server-2 (each taken username or email emits one server-2
+ * "reldens.registrationTakenOnAnotherServer" and no other rejected registration event, ISSUE #587), a guest on server-2
+ * can not take a registered
+ * player name of server-1, and the same username or player name sent to both servers at the same time is stored only
+ * once (the server-1 users or players create held, so the server-2 request always comes while server-1 holds the
+ * name), also the name "__proto__" the names holds must keep like any other name (ISSUE #546, PR #385 review comment
+ * 4744113050).
  *
  */
 
@@ -19,6 +22,7 @@ const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { E2eServerInstances } = require('./helpers/e2e-server-instances');
 const { Login } = require('./helpers/login');
 const { SecurityApi } = require('./helpers/security-api');
+const { ServerEventsApi } = require('./helpers/server-events-api');
 const { Selectors } = require('./selectors');
 const { GameConst } = require('../../lib/game/constants');
 const { sc } = require('@reldens/utils');
@@ -97,11 +101,13 @@ class TestCrossServerNames
         }
     }
 
-    static async runTakenUserValuesTest(page, gameConfig, longRun)
+    static async runTakenUserValuesTest(page, gameConfig, longRun, e2eGroup)
     {
         let username = TestCrossServerNames.createUniqueValue('e2eu');
         let email = username+'@yourgame.com';
         await TestCrossServerNames.registerOnPage(page, username, email, longRun);
+        let secondServerContext = {gameConfig: E2eServerInstances.forServer(gameConfig, 'server-2'), e2eGroup};
+        await ServerEventsApi.record(secondServerContext, DirectFormSubmit.REJECTED_REGISTRATION_EVENTS);
         let secondServerPage = await TestCrossServerNames.openSecondServerPage(page, gameConfig);
         let takenCases = [
             {label: 'Username taken on server-1', username, email: TestCrossServerNames.createUniqueValue('e2ee')+'@yourgame.com'},
@@ -123,6 +129,13 @@ class TestCrossServerNames
                 await TestCrossServerNames.countRowsOnBothServers(gameConfig, 'users', {username: takenCase.username}),
                 takenCase.label
             ).toBe(takenCase.username === username ? 1 : 0);
+            await DirectFormSubmit.expectRejectedRegistrationEvents(
+                secondServerContext,
+                takenCase.username,
+                DirectFormSubmit.TAKEN_ON_ANOTHER_SERVER_EVENT,
+                1,
+                false
+            );
         }
     }
 
@@ -225,9 +238,9 @@ class TestCrossServerNames
             test('the names check routes reject the requests without a valid signed token', async ({ gameConfig }) => {
                 await TestCrossServerNames.runCheckRoutesTokenTest(gameConfig);
             });
-            test('username and email taken on server-1 are rejected on server-2', async ({ page, gameConfig, longRun }) => {
+            test('username and email taken on server-1 are rejected on server-2', async ({ page, gameConfig, longRun, e2eGroup }) => {
                 test.skip(!TestCrossServerNames.isOwnDatabasesRun(gameConfig), TestCrossServerNames.SKIP_REASON);
-                await TestCrossServerNames.runTakenUserValuesTest(page, gameConfig, longRun);
+                await TestCrossServerNames.runTakenUserValuesTest(page, gameConfig, longRun, e2eGroup);
             });
             test('player name taken on server-1 is rejected for a user and a guest on server-2', async ({ page, gameConfig, longRun }) => {
                 test.skip(!TestCrossServerNames.isOwnDatabasesRun(gameConfig), TestCrossServerNames.SKIP_REASON);
