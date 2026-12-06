@@ -48,7 +48,7 @@ class AdMessagesPlayer
             [providerPath+'/enabled']: 1,
             [providerPath+'/sdkUrl']: E2eAssetsEndpoints.ASSETS_PATH+E2eAssetsEndpoints.SDK_MOCK_FILE
         };
-        await AdMessagesPlayer.overrideConfigs(gameConfig, e2eGroup, configOverrides);
+        await E2eSeedAndRestoreApi.overrideConfigs(gameConfig, e2eGroup, configOverrides);
         return {
             id: adRow.id,
             minimumDurationMs: Number(await E2eSeedAndRestoreApi.fetchConfigValue(
@@ -71,7 +71,7 @@ class AdMessagesPlayer
     {
         await page.waitForFunction(
             (providerKey) => Boolean(
-                window.reldens.getFeature('ads')?.activeProviders?.[providerKey]?.service?.videosHandler?.sdk
+                window.reldens.getFeature('ads')?.activeProviders?.[providerKey]?.service?.sdk
             ),
             AdMessagesPlayer.MOCKED_PROVIDER_KEY,
             {timeout}
@@ -84,13 +84,6 @@ class AdMessagesPlayer
         await page.evaluate(() => {
             window.CrazyGames.SDK.failNextAd = true;
         });
-    }
-
-    static async overrideConfigs(gameConfig, e2eGroup, configOverrides)
-    {
-        for(let configPath of Object.keys(configOverrides)){
-            await E2eSeedAndRestoreApi.overrideConfig(gameConfig, e2eGroup, configPath, configOverrides[configPath]);
-        }
     }
 
     static async waitForPlayedAd(page, enabledAd, timeout)
