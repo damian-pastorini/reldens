@@ -113,7 +113,7 @@ class TestAdsEventVideos
     {
         test.setTimeout(TimeConstants.forLongRun(TimeConstants.GAME_START + 2 * TimeConstants.NAVIGATION, context.longRun));
         let roomAd = await TestAdsEventVideos.loadRoomAd(context);
-        await AdMessagesPlayer.overrideConfigs(context.gameConfig, context.e2eGroup, {
+        await E2eSeedAndRestoreApi.overrideConfigs(context.gameConfig, context.e2eGroup, {
             [AdsConst.CONFIG_PATHS.COLLECTION+'/'+roomAd.id+'/replay']: 0,
             [AdMessagesPlayer.CLIENT_COLLECTION_PATH+'/'+roomAd.id+'/replay']: 0
         });
