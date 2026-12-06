@@ -126,6 +126,18 @@ class TestObjectAnimationFactory extends BaseTest
         });
     }
 
+    async testTheMovedObjectNotifiesItsBodyChangeOnce()
+    {
+        await this.test('a moved object animation emits its body change once with its body and key (ISSUE #592)', async () => {
+            let emitted = [];
+            let factory = new ObjectAnimationFactory({emit: (eventKey, eventData) => emitted.push([eventKey, eventData])});
+            let animationsScene = this.createAnimationsScene([this.npcKey], this.createMovingNpcAnimation(false, []));
+            factory.updateObjectsAnimations(this.npcKey, this.stoppedNpcBody, animationsScene);
+            factory.updateObjectsAnimations('missing_object_1', this.stoppedNpcBody, animationsScene);
+            this.assert.deepStrictEqual(emitted, [['reldens.objectBodyChanged', {body: this.stoppedNpcBody, key: this.npcKey}]]);
+        });
+    }
+
     async testJoiningClientHidesTheDeadOrDisabledObjects()
     {
         await this.test('a joining client creates the sprite of a dead or disabled object hidden on its current body', async () => {
