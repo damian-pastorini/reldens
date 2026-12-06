@@ -7,6 +7,8 @@
 const { BaseTest } = require('./base-test');
 const { RewardsAcceptBuilder } = require('./fixtures/rewards-accept-builder');
 const { RewardsConst } = require('../lib/rewards/constants');
+const { LoggerOutputCapture } = require('./fixtures/logger-output-capture');
+const { Logger } = require('@reldens/utils');
 
 class TestRewardsEventsMessageActions extends BaseTest
 {
@@ -218,12 +220,30 @@ class TestRewardsEventsMessageActions extends BaseTest
     async testRejectedStateLoadKeepsTheNextAcceptWorking()
     {
         await this.test('a rejected state load gives nothing and the next accept of the player still runs', async () => {
-            let setup = this.rewardsBuilder.build({[this.playerId]: this.readyState}, {loadRejects: true});
+            let setup = this.rewardsBuilder.build({[this.playerId]: this.readyState}, {loadRejects: 1});
             this.assert.strictEqual(await this.rewardsBuilder.accept(setup, this.playerId), false);
             this.assertNothingGiven(setup);
-            setup.options.loadRejects = false;
             this.assert.strictEqual(await this.rewardsBuilder.accept(setup, this.playerId), true);
             this.assert.deepStrictEqual(setup.givenItems, [this.expectedGivenItem(this.playerId)]);
+        });
+    }
+
+    async testRejectedStateLoadIsLoggedAndTheQueuedAcceptGivesTheReward()
+    {
+        await this.test('a rejected state load is logged and answers false, the accept queued after it gives the reward once', async () => {
+            let setup = this.rewardsBuilder.build({[this.playerId]: this.readyState}, {loadRejects: 1});
+            let accepted = {};
+            let loggedText = await LoggerOutputCapture.capture(Logger.logLevels.error, async () => {
+                accepted.results = await Promise.all([
+                    this.rewardsBuilder.accept(setup, this.playerId),
+                    this.rewardsBuilder.accept(setup, this.playerId)
+                ]);
+            });
+            this.assert.deepStrictEqual(accepted.results, [false, true]);
+            this.assert.ok(loggedText.includes('Accept reward error.'), loggedText);
+            this.assert.ok(loggedText.includes('Storage.'), loggedText);
+            this.assert.deepStrictEqual(setup.givenItems, [this.expectedGivenItem(this.playerId)]);
+            this.assert.deepStrictEqual(setup.savedStates, this.expectedSavedStates(this.playerId));
         });
     }
 
