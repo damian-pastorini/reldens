@@ -185,8 +185,13 @@ class TestRewardsPanel
         await RewardsSteps.dropCachedEvents(context);
         let player = await TestRewardsPanel.enter(context);
         expect(await RewardsSteps.requestUpdateIds(player), 'Listed before it ends').toContain(straight.id);
-        await player.page.waitForTimeout(Math.max(0, endsAt + TradeSteps.SETTLE_MS - Date.now()));
-        expect(await RewardsSteps.requestUpdateIds(player), 'Not listed once it ended').not.toContain(straight.id);
+        await expect.poll(
+            async () => await RewardsSteps.requestUpdateIds(player),
+            {
+                message: 'Not listed once it ended',
+                timeout: Math.max(0, endsAt - Date.now())+TimeConstants.SERVER_RESPONSE
+            }
+        ).not.toContain(straight.id);
     }
 
     static async runClosePanelTest(context)
