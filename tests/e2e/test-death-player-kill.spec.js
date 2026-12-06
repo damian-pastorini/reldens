@@ -25,15 +25,12 @@ const { TeleportNpcData } = require('./helpers/teleport-npc-data');
 const { Login } = require('./helpers/login');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
-const { ActionsConst } = require('../../lib/actions/constants');
 const { GameConst } = require('../../lib/game/constants');
 let test = BaseE2eTest.test;
 let expect = BaseE2eTest.expect;
 
 class TestDeathPlayerKill
 {
-
-    static TELEPORT_OFF = {[ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false};
 
     static extendTimeout(context)
     {
@@ -88,7 +85,7 @@ class TestDeathPlayerKill
     static async runTeleportChoiceWhileDeadTest(context)
     {
         let teleportData = await TeleportNpcData.load(context.gameConfig);
-        await DeathReviveSteps.prepareDeath(context, TestDeathPlayerKill.TELEPORT_OFF);
+        await DeathReviveSteps.prepareDeath(context, DeathReviveSteps.TELEPORT_OFF);
         TestDeathPlayerKill.extendTimeout(context);
         await Login.startConfigPlayer(context.page, context.gameConfig, context.longRun, Login.TOWN_ROOM_NAME);
         await Login.loginRootPlayer(context.secondPage, context.gameConfig, context.longRun, '2');
