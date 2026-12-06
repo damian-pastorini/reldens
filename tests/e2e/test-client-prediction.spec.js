@@ -2,18 +2,26 @@
  *
  * Reldens - Test Client Prediction
  *
- * Tests the experimental client prediction feature (exclusive group, the prediction feature added to the features sent
- * to the client and client/general/engine/experimentalClientPrediction turned on, both restored by the group reset):
- * the prediction plugin creates the prediction world and the player prediction body on the first scene and again on
- * the scene entered through a change point, and the world of the left scene is cleared; with two clients, a server
- * placement of the player is followed by the other client right away while the own client keeps its predicted position
- * until the stop reconciles it with the server position.
+ * Tests the experimental client prediction feature (exclusive group, ClientPredictionSteps adds the prediction feature
+ * to the features sent to the client and turns client/general/engine/experimentalClientPrediction on, both restored by
+ * the group reset): the prediction plugin creates the prediction world and the player prediction body on the first
+ * scene and again on the scene entered through a change point, and the world of the left scene is cleared; each join
+ * (recorded by ClientEventsRecorder from before the login) emits reldens.playersQueueBefore,
+ * reldens.createCurrentPlayer and its room events set once each, the login join on reldens.createdRoomsEventsInstance
+ * and the change point join on reldens.createdSceneChangeRoomsEventsInstance (ISSUES #590, #591 and #593), with the
+ * active room events of the joined room already set, and the created current player starts from its
+ * server position (positionFromServer, set on reldens.createCurrentPlayer by the prediction plugin); with two clients,
+ * a server placement of the player is followed by the other client right away while the own client keeps its predicted
+ * position (read once its stored server position is the placed one) until the stop moves it to the server position.
+ * The joins to a scene the client already loaded and the scene prediction off are in
+ * test-client-prediction-joins.spec.js.
  *
  */
 
 const { BaseE2eTest } = require('./base-e2e-test');
 const { ChangePointsSteps } = require('./helpers/change-points-steps');
-const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
+const { ClientEventsRecorder } = require('./helpers/client-events-recorder');
+const { ClientPredictionSteps } = require('./helpers/client-prediction-steps');
 const { MovementScenario } = require('./helpers/movement-scenario');
 const { RoomMovementApi } = require('./helpers/room-movement-api');
 const { SceneSpritesRecorder } = require('./helpers/scene-sprites-recorder');
@@ -26,80 +34,37 @@ let expect = BaseE2eTest.expect;
 class TestClientPrediction
 {
 
-    static FEATURE_CODE = 'prediction';
     static FIRST_HOUSE = 'reldens-house-1';
     static OBSERVER_SUFFIX = '2';
     static WALK_DISTANCES = [3, 2];
-    static QUIET_MS = 500;
-    static READ_PREDICTION = () => [window.reldens.getActiveScene()].map((scene) => ({
-        sceneKey: scene.sys.settings.key,
-        hasPlugin: 'prediction' in window.reldens.features.featuresList,
-        isEnabled: Boolean(scene.experimentalClientPrediction),
-        hasWorld: Boolean(scene.worldPrediction),
-        hasBody: Boolean(window.reldens.getCurrentPlayer().predictionBody)
-    })).pop();
-
-    static async enablePrediction(context)
-    {
-        let enabledCodes = (await E2eSeedAndRestoreApi.loadRows(context.gameConfig, 'features', {is_enabled: 1}))
-            .map(featureRow => featureRow.code);
-        expect(enabledCodes, 'The prediction feature is disabled in the sample data').not.toContain(
-            TestClientPrediction.FEATURE_CODE
-        );
-        await E2eSeedAndRestoreApi.overrideConfig(
-            context.gameConfig,
-            context.e2eGroup,
-            'availableFeaturesList',
-            [...enabledCodes, TestClientPrediction.FEATURE_CODE]
-        );
-        await E2eSeedAndRestoreApi.overrideConfig(
-            context.gameConfig,
-            context.e2eGroup,
-            'client/general/engine/experimentalClientPrediction',
-            true
-        );
-    }
-
-    static recordBrowserErrors(page)
-    {
-        let browserErrors = [];
-        page.on('console', (consoleMessage) => {
-            if('error' === consoleMessage.type()){
-                browserErrors.push(consoleMessage.text());
-            }
-        });
-        page.on('pageerror', (pageError) => browserErrors.push(pageError.message));
-        return browserErrors;
-    }
-
-    static async expectPrediction(page, sceneKey, message, browserErrors)
-    {
-        await expect.poll(
-            async () => page.evaluate(TestClientPrediction.READ_PREDICTION),
-            {message: message+', browser errors: '+browserErrors.join(' | '), timeout: TimeConstants.SERVER_RESPONSE}
-        ).toEqual({sceneKey, hasPlugin: true, isEnabled: true, hasWorld: true, hasBody: true});
-    }
 
     static async fetchShownPosition(page, sessionId)
     {
-        let sprite = await SceneSpritesRecorder.fetchPlayerSprite(page, sessionId);
-        let offsets = await page.evaluate(() => [window.reldens.getCurrentPlayer()].map(
-            playerEngine => [playerEngine.leftOff, playerEngine.topOff]
-        ).pop());
-        return [Math.round(sprite.x + offsets[0]), Math.round(sprite.y + offsets[1])];
+        return await page.evaluate((sprite) => [window.reldens.getCurrentPlayer()].map(
+            playerEngine => [Math.round(sprite.x + playerEngine.leftOff), Math.round(sprite.y + playerEngine.topOff)]
+        ).pop(), await SceneSpritesRecorder.fetchPlayerSprite(page, sessionId));
     }
 
     static async runSceneWorldsTest(context)
     {
-        let {page, gameConfig} = context;
-        await TestClientPrediction.enablePrediction(context);
-        let browserErrors = TestClientPrediction.recordBrowserErrors(page);
+        let page = context.page;
+        let gameConfig = context.gameConfig;
+        await ClientPredictionSteps.enablePrediction(context, true);
+        let browserErrors = ClientPredictionSteps.recordBrowserErrors(page);
+        await ClientEventsRecorder.startBeforeLogin(page, ClientPredictionSteps.JOIN_EVENTS);
         await Login.loginRootPlayer(page, gameConfig, context.longRun);
-        await TestClientPrediction.expectPrediction(
+        await ClientPredictionSteps.expectPrediction(
             page,
             Login.TOWN_ROOM_NAME,
             'The town scene has its prediction world',
             browserErrors
+        );
+        let townJoin = await ClientPredictionSteps.fetchJoin(page, false);
+        await ClientPredictionSteps.expectJoinEvents(
+            page,
+            [townJoin],
+            'The first join queues the players, creates the current player started from the server position and sets'
+                +' the room events once each (ISSUES #590, #591 and #593)'
         );
         await page.evaluate(() => {
             window.e2ePredictionLeftScene = window.reldens.getActiveScene();
@@ -108,13 +73,19 @@ class TestClientPrediction
         await ChangePointsSteps.enterNextRoom(
             context,
             {page, playerName: gameConfig.e2ePlayerName},
-            ChangePointsSteps.buildWalk(topology, [Login.TOWN_ROOM_NAME, TestClientPrediction.FIRST_HOUSE])[0]
+            [...ChangePointsSteps.buildWalk(topology, [Login.TOWN_ROOM_NAME, TestClientPrediction.FIRST_HOUSE])].shift()
         );
-        await TestClientPrediction.expectPrediction(
+        await ClientPredictionSteps.expectPrediction(
             page,
             TestClientPrediction.FIRST_HOUSE,
             'The scene entered through the change point has its own prediction world',
             browserErrors
+        );
+        await ClientPredictionSteps.expectJoinEvents(
+            page,
+            [townJoin, await ClientPredictionSteps.fetchJoin(page, Login.TOWN_ROOM_NAME)],
+            'The scene change queues the players, creates the current player started from the server position and sets'
+                +' the room events once more each (ISSUES #590, #591 and #593)'
         );
         expect(
             await page.evaluate(() => window.e2ePredictionLeftScene.worldPrediction),
@@ -124,20 +95,22 @@ class TestClientPrediction
 
     static async runTwoClientsTest(context)
     {
-        let {page, secondPage, gameConfig, longRun} = context;
+        let page = context.page;
+        let secondPage = context.secondPage;
+        let gameConfig = context.gameConfig;
         let playerName = gameConfig.e2ePlayerName;
-        await TestClientPrediction.enablePrediction(context);
-        let browserErrors = TestClientPrediction.recordBrowserErrors(page);
-        await Login.loginRootPlayer(page, gameConfig, longRun);
+        await ClientPredictionSteps.enablePrediction(context, true);
+        let browserErrors = ClientPredictionSteps.recordBrowserErrors(page);
+        await Login.loginRootPlayer(page, gameConfig, context.longRun);
         await MovementScenario.pauseMovingObjects(gameConfig, Login.TOWN_ROOM_NAME);
-        await TestClientPrediction.expectPrediction(
+        await ClientPredictionSteps.expectPrediction(
             page,
             Login.TOWN_ROOM_NAME,
             'The player client predicts its movement',
             browserErrors
         );
         let sessionId = await page.evaluate(() => window.reldens.activeRoomEvents.room.sessionId);
-        await Login.loginRootPlayer(secondPage, gameConfig, longRun, TestClientPrediction.OBSERVER_SUFFIX);
+        await Login.loginRootPlayer(secondPage, gameConfig, context.longRun, TestClientPrediction.OBSERVER_SUFFIX);
         await SceneSpritesRecorder.waitForShownPlayer(secondPage, sessionId, TimeConstants.SERVER_RESPONSE);
         let joined = await RoomMovementApi.fetchPlayer(gameConfig, Login.TOWN_ROOM_NAME, playerName);
         let walkTile = await RoomMovementApi.fetchClearLineTile(
@@ -157,25 +130,26 @@ class TestClientPrediction
         expect(placement.position, 'The player is placed on the server: '+placement.error).toBeTruthy();
         let placed = await RoomMovementApi.fetchPlayer(gameConfig, Login.TOWN_ROOM_NAME, playerName);
         let serverPosition = [placed.x, placed.y];
-        expect(serverPosition, 'The server moved the player away from its join position').not.toEqual([joined.x, joined.y]);
+        expect(serverPosition, 'The server moved the player away from its join position')
+            .not.toEqual([joined.x, joined.y]);
         await expect.poll(
             async () => TestClientPrediction.fetchShownPosition(secondPage, sessionId),
             {message: 'The other client follows the server state', timeout: TimeConstants.SERVER_RESPONSE}
         ).toEqual(serverPosition);
-        await page.waitForTimeout(TestClientPrediction.QUIET_MS);
+        await expect.poll(
+            async () => await page.evaluate(() => [window.reldens.getCurrentPlayer().positionFromServer.state].map(
+                state => [state.x, state.y]
+            ).pop()),
+            {message: 'The own client stores the server position', timeout: TimeConstants.SERVER_RESPONSE}
+        ).toEqual(serverPosition);
         expect(
-            [
-                await TestClientPrediction.fetchShownPosition(page, sessionId),
-                await page.evaluate(() => [window.reldens.getCurrentPlayer().positionFromServer.state].map(
-                    state => [state.x, state.y]
-                ).pop())
-            ],
-            'The own client keeps the predicted position and only stores the server one'
-        ).toEqual([predictedPosition, serverPosition]);
+            await TestClientPrediction.fetchShownPosition(page, sessionId),
+            'The own client keeps the predicted position'
+        ).toEqual(predictedPosition);
         await page.evaluate(() => window.reldens.getActiveScene().player.stop());
         await expect.poll(
             async () => TestClientPrediction.fetchShownPosition(page, sessionId),
-            {message: 'The stop reconciles the own client with the server position', timeout: TimeConstants.SERVER_RESPONSE}
+            {message: 'The stop moves the own client to the server position', timeout: TimeConstants.SERVER_RESPONSE}
         ).toEqual(serverPosition);
         expect(
             await page.evaluate(() => [window.reldens.getCurrentPlayer().predictionBody.position].map(
