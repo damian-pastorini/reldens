@@ -24,6 +24,7 @@ const { BaseE2eTest } = require('./base-e2e-test');
 const { RewardsSteps } = require('./helpers/rewards-steps');
 const { TradeSteps } = require('./helpers/trade-steps');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
+const { ServerEventsApi } = require('./helpers/server-events-api');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { TimingObjectSession } = require('./helpers/timing-object-session');
 const { ParallelSpecGroups } = require('./helpers/parallel-spec-groups');
@@ -57,10 +58,13 @@ class TestRewardsClaims
         };
     }
 
-    static async expectNoAccepted(player, message)
+    static async claimNotAccepted(context, player, rewardsIds, message)
     {
-        await player.page.waitForTimeout(TradeSteps.SETTLE_MS);
-        expect(await RoomMessagesRecorder.fetchMessages(player.page, RewardsConst.ACTIONS.ACCEPTED_REWARD), message).toEqual([]);
+        await RewardsSteps.claimHandled(context, player, rewardsIds);
+        expect(
+            await RoomMessagesRecorder.fetchReceived(player.page, RewardsConst.ACTIONS.ACCEPTED_REWARD),
+            message
+        ).toEqual([]);
     }
 
     static async runClaimTest(context)
@@ -91,9 +95,10 @@ class TestRewardsClaims
             complete: false,
             date: sc.formatDate(new Date(), 'Y-m-d')
         });
+        await ServerEventsApi.record(context, [ServerEventsApi.JOIN_ROOM_END_EVENT]);
         await player.page.reload();
         await Login.loginRootPlayer(player.page, context.gameConfig, context.longRun);
-        await player.page.waitForTimeout(TradeSteps.SETTLE_MS);
+        await ServerEventsApi.expectJoinListenersRan(context, player.page, 'The login rewards handlers ran');
         await RewardsSteps.expectStoredState(context.gameConfig, player.playerId, dailyReward.id, {complete: true}, 'Still claimed');
         expect(await TradeSteps.fetchQuantity(context, player, TestRewardsClaims.COINS), 'Not given again').toBe(coins + dailyCoins);
         await expect(player.page.locator('.reward-'+dailyReward.id+'.reward-inactive'), 'Shown claimed').toHaveCount(1);
@@ -109,8 +114,12 @@ class TestRewardsClaims
         await E2eSeedAndRestoreApi.updateWithPreserve(context.gameConfig, context.e2eGroup, 'rewardsEventsState', stateFilters, {
             state: sc.toJsonString({ready: false, complete: false})
         });
-        await RewardsSteps.claim(player, [dailyReward.id, RewardsSteps.UNKNOWN_REWARD_ID]);
-        await TestRewardsClaims.expectNoAccepted(player, 'No reward accepted');
+        await TestRewardsClaims.claimNotAccepted(
+            context,
+            player,
+            [dailyReward.id, RewardsSteps.UNKNOWN_REWARD_ID],
+            'No reward accepted'
+        );
         expect(await TradeSteps.fetchQuantity(context, player, TestRewardsClaims.COINS), 'Nothing given').toBe(coins);
         await RewardsSteps.expectStoredState(context.gameConfig, player.playerId, dailyReward.id, {complete: false}, 'Not ready');
     }
@@ -119,23 +128,25 @@ class TestRewardsClaims
     {
         let {players: [player], dailyReward, dailyCoins} = await TestRewardsClaims.enter(context);
         let coins = await TradeSteps.fetchQuantity(context, player, TestRewardsClaims.COINS);
-        await RewardsSteps.claim(player, [dailyReward.id, dailyReward.id]);
-        await TradeSteps.expectQuantity(context, player, TestRewardsClaims.COINS, coins + dailyCoins, 'Given');
-        await player.page.waitForTimeout(TradeSteps.SETTLE_MS);
+        await RewardsSteps.claimHandled(context, player, [dailyReward.id, dailyReward.id]);
         expect(await TradeSteps.fetchQuantity(context, player, TestRewardsClaims.COINS), 'Given once').toBe(coins + dailyCoins);
-        expect(await RoomMessagesRecorder.fetchMessages(player.page, RewardsConst.ACTIONS.ACCEPTED_REWARD), 'Accepted once')
-            .toHaveLength(1);
+        expect(
+            await RoomMessagesRecorder.fetchReceived(player.page, RewardsConst.ACTIONS.ACCEPTED_REWARD),
+            'Accepted once'
+        ).toHaveLength(1);
     }
 
     static async runTwoPlayersTest(context)
     {
         let {players: [first, second], dailyReward, dailyCoins} = await TestRewardsClaims.enter(context, 2);
         let coins = await TradeSteps.fetchQuantity(context, second, TestRewardsClaims.COINS);
-        await RewardsSteps.claim(first, [dailyReward.id]);
+        await RewardsSteps.claimHandled(context, first, [dailyReward.id]);
         await TradeSteps.waitForMessages(first, RewardsConst.ACTIONS.ACCEPTED_REWARD, 1);
-        await second.page.waitForTimeout(TradeSteps.SETTLE_MS);
         for(let act of [RewardsConst.ACTIONS.UPDATE, RewardsConst.ACTIONS.ACCEPTED_REWARD]){
-            expect(await RoomMessagesRecorder.fetchMessages(second.page, act), 'The other player gets nothing').toEqual([]);
+            expect(
+                await RoomMessagesRecorder.fetchReceived(second.page, act),
+                'The other player gets nothing'
+            ).toEqual([]);
         }
         await RewardsSteps.expectStoredState(context.gameConfig, second.playerId, dailyReward.id, {complete: false}, 'Apart');
         await RewardsSteps.claim(second, [dailyReward.id]);
@@ -148,8 +159,7 @@ class TestRewardsClaims
         let dailyReward = await RewardsSteps.fetchRewardEvent(context.gameConfig, RewardsSteps.DAILY_LOGIN);
         await RewardsSteps.changeRewardEvent(context, dailyReward.id, {}, {items: {[TestRewardsClaims.UNKNOWN_ITEM_KEY]: 1}});
         let {players: [player]} = await TestRewardsClaims.enter(context);
-        await RewardsSteps.claim(player, [dailyReward.id]);
-        await TestRewardsClaims.expectNoAccepted(player, 'No accepted reward');
+        await TestRewardsClaims.claimNotAccepted(context, player, [dailyReward.id], 'No accepted reward');
         await RewardsSteps.expectStoredState(context.gameConfig, player.playerId, dailyReward.id, {
             ready: true,
             complete: false
@@ -183,7 +193,7 @@ class TestRewardsClaims
             }));
         }
         let branches = await TradeSteps.fetchQuantity(context, player, TestRewardsClaims.BRANCH);
-        await RewardsSteps.claim(player, [dailyReward.id]);
+        await RewardsSteps.claimHandled(context, player, [dailyReward.id]);
         await RewardsSteps.expectStoredState(context.gameConfig, player.playerId, dailyReward.id, {complete: true}, 'Completed');
         return {player, branches};
     }
@@ -214,8 +224,12 @@ class TestRewardsClaims
             complete: false,
             givenItems: {[TestRewardsClaims.COINS]: true}
         }, 'The given item is stored and the reward stays claimable');
-        await RewardsSteps.claim(player, [dailyReward.id]);
-        await TestRewardsClaims.expectNoAccepted(player, 'The retry still fails on the unknown item');
+        await TestRewardsClaims.claimNotAccepted(
+            context,
+            player,
+            [dailyReward.id],
+            'The retry still fails on the unknown item'
+        );
         expect(await TradeSteps.fetchQuantity(context, player, TestRewardsClaims.COINS), 'The retry does not give it again')
             .toBe(coins + 1);
     }
@@ -229,17 +243,9 @@ class TestRewardsClaims
         );
         let expectedBranches = branches + TestRewardsClaims.PART_GIVEN_REWARD_QUANTITY
             - TestRewardsClaims.KEPT_BRANCHES_QUANTITY;
-        await TradeSteps.expectQuantity(
-            context,
-            player,
-            TestRewardsClaims.BRANCH,
-            expectedBranches,
-            'The claim gives only the units missing from the stored given quantity'
-        );
-        await player.page.waitForTimeout(TradeSteps.SETTLE_MS);
         expect(
             await TradeSteps.fetchQuantity(context, player, TestRewardsClaims.BRANCH),
-            'No unit of the stored given quantity is given again'
+            'The handled claim gives only the units missing from the stored given quantity, none of them again'
         ).toBe(expectedBranches);
     }
 
@@ -254,12 +260,16 @@ class TestRewardsClaims
         let startRoomName = ParallelSpecGroups.fetchGroup(e2eGroup).startRoomName;
         await TimingObjectSession.overrideInventoryMethod(gameConfig, e2eGroup, 'addItem', {passesCount: 1, failuresCount: 1}, startRoomName);
         await TimingObjectSession.overrideInventoryMethod(gameConfig, e2eGroup, 'removeItem', {failuresCount: 1}, startRoomName);
-        await RewardsSteps.claim(player, [dailyReward.id]);
+        await TestRewardsClaims.claimNotAccepted(
+            context,
+            player,
+            [dailyReward.id],
+            'The claim with a failed unit is not accepted'
+        );
         await RewardsSteps.expectStoredState(gameConfig, player.playerId, dailyReward.id, {
             complete: false,
             givenItems: {[TestRewardsClaims.BRANCH]: TestRewardsClaims.KEPT_BRANCHES_QUANTITY}
         }, 'Only the unit that could not be removed is stored as given and the reward stays claimable');
-        await TestRewardsClaims.expectNoAccepted(player, 'The claim with a failed unit is not accepted');
         expect(await TradeSteps.fetchQuantity(context, player, TestRewardsClaims.BRANCH), 'The kept unit stays in the inventory')
             .toBe(branches + TestRewardsClaims.KEPT_BRANCHES_QUANTITY);
         await RewardsSteps.claim(player, [dailyReward.id]);
