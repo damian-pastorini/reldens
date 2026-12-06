@@ -22,14 +22,12 @@ const { ObserverSteps } = require('./helpers/observer-steps');
 const { Login } = require('./helpers/login');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
-const { ActionsConst } = require('../../lib/actions/constants');
 let test = BaseE2eTest.test;
 let expect = BaseE2eTest.expect;
 
 class TestDeathTeamPanels
 {
 
-    static TELEPORT_OFF = {[ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false};
     static LIFE_PROPERTY_KEY = 'hp';
 
     static async fetchPlayersIds(gameConfig)
@@ -42,7 +40,7 @@ class TestDeathTeamPanels
 
     static async enterForest(context)
     {
-        await DeathReviveSteps.prepareDeath(context, TestDeathTeamPanels.TELEPORT_OFF);
+        await DeathReviveSteps.prepareDeath(context, DeathReviveSteps.TELEPORT_OFF);
         await DeathObserverSteps.loginBothInForest(context);
         await RoomObjectsApi.disableEnemies(context.gameConfig, Login.FOREST_ROOM_NAME, true);
     }
