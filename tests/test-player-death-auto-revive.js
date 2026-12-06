@@ -38,7 +38,7 @@ class TestPlayerDeathAutoRevive extends BaseTest
 
     async testDisabledAutoReviveReplacesTheBattleReviveTimer()
     {
-        await this.test('the disabled auto revive replaces the battle timer with or without teleport', async () => {
+        await this.test('the relocator replaces the battle timer with or without teleport and auto revive (ISSUE #584)', async () => {
             for(let teleportEnabled of [false, true]){
                 let setup = await this.deathBuilder.createRelocatorSetup(
                     Object.assign({}, this.manualRevive, {[this.paths.TELEPORT_ENABLED]: teleportEnabled})
@@ -67,7 +67,7 @@ class TestPlayerDeathAutoRevive extends BaseTest
             }
             let battleReviveSetup = await this.deathBuilder.createRelocatorSetup({[this.paths.TELEPORT_ENABLED]: false});
             let battleDeathTime = Date.now();
-            this.assert.strictEqual(this.deathBuilder.startDeath(battleReviveSetup), false);
+            this.assert.strictEqual(this.deathBuilder.startDeath(battleReviveSetup), true);
             let battleReviveAt = battleReviveSetup.playerSchema.getPrivate(this.privateData.REVIVE_AT);
             this.assert.strictEqual(battleDeathTime + 60000 <= battleReviveAt && battleReviveAt <= Date.now() + 60000, true);
             battleReviveSetup.event.reviveDelayMs = 5000;
@@ -231,7 +231,10 @@ class TestPlayerDeathAutoRevive extends BaseTest
             await townRevive;
             this.assert.deepStrictEqual(setup.sceneChanges, this.townChange);
             this.assert.deepStrictEqual(setup.client.sentMessages, [this.revivedMessage]);
-            this.assert.strictEqual(setup.emittedEvents.length, 1);
+            this.assert.deepStrictEqual(
+                setup.emittedEvents.map(emitted => emitted.eventKey),
+                ['reldens.playerReviveReady', 'reldens.playerReviveBefore']
+            );
         });
     }
 
