@@ -108,6 +108,7 @@ class Selectors
     {
         this.hud = {
             chatOpen: '#chat-open',
+            chatClose: '#chat-close',
             logout: '#logout',
             playerBoxName: '.ui-box-player .player-name',
             up: '#up',
@@ -132,6 +133,7 @@ class Selectors
             minimapClose: '#minimap-close',
             rewardsOpen: '.rewards-open',
             scoresOpen: '.scores-open',
+            scoresClose: '#box-close-scores',
             teamsOpen: '.teams-open',
             clanOpen: '.clan-open',
             localeSelector: '.snippets-setting',
