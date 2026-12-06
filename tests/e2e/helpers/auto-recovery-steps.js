@@ -10,11 +10,15 @@
  * (AutoRecoveryShowcase). The fast cases override the tick time (1 second) and the start delays (3 seconds) for the
  * group, enter the forest, restart the forest recovery interval with that tick time and disable every enemy, or keep
  * the given number of active passive enemies (of a passive respawn area of the stored room data) and disable the rest.
+ * The auto recovery specs share the players and objects recovery config paths, the low life they set, the poll interval,
+ * the recovery wait, the quiet ticks they wait without a recovery, the fast start delay plus those ticks
+ * (RECOVERY_WINDOW_MS), the long run start delay and the change of a forest enemy checked on its changed properties.
  *
  */
 
 const { expect, test } = require('@playwright/test');
 const { AutoRecoveryShowcase } = require('./auto-recovery-showcase');
+const { DeathObserverSteps } = require('./death-observer-steps');
 const { E2eSeedAndRestoreApi } = require('./e2e-seed-and-restore-api');
 const { ForestEnemyKill } = require('./forest-enemy-kill');
 const { Login } = require('./login');
@@ -36,8 +40,18 @@ class AutoRecoverySteps
     static FAST_TICK_MS = 1000;
     static FAST_START_DELAY_MS = 3000;
     static FAST_CASE_TIME_OUT_MS = 60000;
+    static PLAYERS_PATH = ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.PLAYERS;
+    static OBJECTS_PATH = ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.OBJECTS;
+    static LOW_LIFE = 1;
+    static POLL_MS = 100;
+    static RECOVERY_WAIT_MS = 8000;
+    static QUIET_TICKS = 3;
+    static LONG_START_DELAY_MS = 5000;
+    static PLAYERS_HP_PATH = AutoRecoverySteps.PLAYERS_PATH+'/properties/hp';
+    static RECOVERY_WINDOW_MS = AutoRecoverySteps.FAST_START_DELAY_MS
+        + AutoRecoverySteps.QUIET_TICKS * AutoRecoverySteps.FAST_TICK_MS;
 
-    static async prepareFastRecovery(context, configValues)
+    static async prepareFastRecovery(context, configValues, enabledRecoveryPath = false)
     {
         test.setTimeout(
             TimeConstants.forLongRun(TimeConstants.GAME_START + TimeConstants.NAVIGATION, context.longRun)
@@ -45,16 +59,10 @@ class AutoRecoverySteps
         );
         let overrides = Object.assign(
             {[ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.TICK_MS]: AutoRecoverySteps.FAST_TICK_MS},
+            enabledRecoveryPath ? AutoRecoverySteps.fastRecoveryConfig(enabledRecoveryPath) : {},
             configValues
         );
-        for(let configPath of Object.keys(overrides)){
-            await E2eSeedAndRestoreApi.overrideConfig(
-                context.gameConfig,
-                context.e2eGroup,
-                configPath,
-                overrides[configPath]
-            );
-        }
+        await E2eSeedAndRestoreApi.overrideConfigs(context.gameConfig, context.e2eGroup, overrides);
         return overrides;
     }
 
@@ -70,6 +78,14 @@ class AutoRecoverySteps
     {
         await Login.loginAndEnterForest(context.page, context.gameConfig, context.longRun);
         await AutoRecoverySteps.restartFastTicks(context);
+    }
+
+    static async startPlayersRecoveryForBoth(context, configValues = {})
+    {
+        await AutoRecoverySteps.prepareFastRecovery(context, configValues, AutoRecoverySteps.PLAYERS_PATH);
+        let secondContext = await DeathObserverSteps.loginBothInForest(context);
+        await AutoRecoverySteps.restartFastTicks(context);
+        return secondContext;
     }
 
     static async restartFastTicks(context)
@@ -176,6 +192,34 @@ class AutoRecoverySteps
         );
         expect(lowered.value, 'The player life must be lowered: '+sc.get(lowered, 'error', '')).toBe(life);
         return Date.now();
+    }
+
+    static async lowerLifeWithFullRecoveryAmount(context, player)
+    {
+        await E2eSeedAndRestoreApi.overrideConfig(
+            context.gameConfig,
+            context.e2eGroup,
+            AutoRecoverySteps.PLAYERS_HP_PATH,
+            player.totalLife
+        );
+        return await AutoRecoverySteps.lowerPlayerLife(
+            context.gameConfig,
+            context.gameConfig.e2ePlayerName,
+            AutoRecoverySteps.LOW_LIFE
+        );
+    }
+
+    static async changeForestEnemy(context, bodyKey, properties, isBattle)
+    {
+        let changed = await GameplayE2eStateApi.changeEnemyBattle(
+            context.gameConfig,
+            context.e2eGroup,
+            Login.FOREST_ROOM_NAME,
+            bodyKey,
+            properties,
+            isBattle
+        );
+        expect(changed.changed, 'The enemy properties must change: '+changed.error).toEqual(Object.keys(properties));
     }
 
     static async findEnemyKey(page, gameConfig, longRun)
