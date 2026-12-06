@@ -5,7 +5,8 @@
  * Tests that a listener stopping the local part of a leave never stops the other servers sync: a clan member
  * disconnecting with reldens.clanDisconnectAfterSendUpdate stopped is still dropped from the other server clan
  * (ISSUE #531), and a team disband or member leave with reldens.beforeTeamDisband stopped still sends the disband or
- * the leave, with its session, to the servers of the members removed here (ISSUE #532).
+ * the leave, with its session, to the servers of the members removed here (ISSUE #532); each path emits
+ * reldens.beforeTeamDisband once, the disband with continueDisband and the leave with continueLeave (ISSUE #595).
  *
  */
 
@@ -47,7 +48,7 @@ class TestTeamsCancelledLeaveSyncs extends BaseTest
         });
     }
 
-    createStoppedDisbandTeam(sentRequests)
+    createStoppedDisbandTeam(sentRequests, stoppedEvents)
     {
         let team = ClanFixturesBuilder.createTeamOnThreeServers(this.serversUrls, []);
         team.owner.currentTeam = 1;
@@ -56,33 +57,50 @@ class TestTeamsCancelledLeaveSyncs extends BaseTest
             return {response: {isSuccess: true}, isServerDown: false};
         };
         team.serversSync.teamsPlugin.events = {emit: async (eventName, event) => 'reldens.beforeTeamDisband' === eventName
+            && stoppedEvents.push([eventName, Object.keys(event)])
             && Object.assign(event, {continueDisband: false, continueLeave: false})};
         return team;
     }
 
     async testAStoppedTeamDisbandOrLeaveStillTellsTheOtherServers()
     {
-        await this.test('a team disband or member leave with its local part stopped still sends the disband or leave to the other servers (ISSUE #532)', async () => {
+        let testTitle = 'a team disband or member leave with its local part stopped still sends the disband or leave to'
+            +' the other servers (ISSUE #532), each path emitting reldens.beforeTeamDisband once (ISSUE #595)';
+        await this.test(testTitle, async () => {
             let disbandRequests = [];
-            let disbandTeam = this.createStoppedDisbandTeam(disbandRequests);
+            let disbandEvents = [];
+            let disbandTeam = this.createStoppedDisbandTeam(disbandRequests, disbandEvents);
             delete disbandTeam.remotePlayers[3];
             let disbandPlugin = disbandTeam.serversSync.teamsPlugin;
             let disbandResult = await TeamLeave.execute({}, disbandTeam.owner, disbandPlugin, false);
             let leaveRequests = [];
-            let leaveTeam = this.createStoppedDisbandTeam(leaveRequests);
+            let leaveEvents = [];
+            let leaveTeam = this.createStoppedDisbandTeam(leaveRequests, leaveEvents);
             let leaveResult = await TeamLeave.execute({}, leaveTeam.owner, leaveTeam.serversSync.teamsPlugin, '2');
+            let eventKeys = ['singleRemoveId', 'room', 'playerSchema', 'teamsPlugin'];
             this.assert.deepStrictEqual(
-                [disbandResult, disbandRequests, Object.keys(disbandPlugin.teams), leaveResult, leaveRequests, Object.keys(leaveTeam.remotePlayers)],
+                [
+                    disbandResult,
+                    disbandRequests,
+                    Object.keys(disbandPlugin.teams),
+                    disbandEvents,
+                    leaveResult,
+                    leaveRequests,
+                    Object.keys(leaveTeam.remotePlayers),
+                    leaveEvents
+                ],
                 [
                     false,
                     [[this.serversUrls.b, TeamsConst.SYNC.LEAVE, 1, {playerId: '', loginCount: 5, membershipId: ''}]],
                     ['1'],
+                    [['reldens.beforeTeamDisband', [...eventKeys, 'continueDisband']]],
                     false,
                     [
                         [this.serversUrls.b, TeamsConst.SYNC.LEAVE, 1, {playerId: '2', loginCount: 5, membershipId: ''}],
                         [this.serversUrls.c, TeamsConst.SYNC.LEAVE, 1, {playerId: '2', loginCount: 5, membershipId: ''}]
                     ],
-                    ['3']
+                    ['3'],
+                    [['reldens.beforeTeamDisband', [...eventKeys, 'continueLeave']]]
                 ]
             );
         });
