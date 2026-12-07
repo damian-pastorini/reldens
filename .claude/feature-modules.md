@@ -290,9 +290,12 @@ Advertisement integration system
   the page): it looks up the provider SDK object (retried every `sdkRetryTime` up to `sdkMaxRetries`), creates the
   provider with its enabled ads and that SDK object and activates it
 - The event video ads of every provider are played by `client/event-video-ads-player.js`: it listens each ad event key,
-  refuses a new ad while another one plays, waits for the played ads list of the joined room, skips a non replay ad
-  already played, mutes the game audio on the ad start and restores it on the end, and sends `AD_STARTED`, `AD_ENDED`
-  and `AD_FAILED` to the active room; each provider only requests the video from its SDK (`requestVideoAd`)
+  refuses a new ad while another one is requested or plays (a request reserves the player until its end, failure or a
+  refused or rejected request), waits for the played ads list of the joined room, skips a non replay ad already played,
+  mutes the game audio on the ad start and restores it on the end, and sends `AD_STARTED`, `AD_ENDED` and `AD_FAILED`
+  to the active room; each provider only requests the video from its SDK (`requestVideoAd`, given its own copy of the
+  ad per request), and the CrazyGames SDK callbacks report their request, so a callback of an ended request changes
+  nothing
 - The CrazyGames provider (`client/providers/crazy-games.js`) activates its banners and video ads only when its SDK
   environment is not `disabled` and no adblock is detected, there is no ad queue
 - `client/ads/general/sdkRequired` (off by default): on, the login forms stay hidden until every enabled provider SDK
