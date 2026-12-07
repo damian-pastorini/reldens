@@ -9,7 +9,9 @@ const { DeathRelocationBuilder } = require('./fixtures/death-relocation-builder'
 const { ActionsConst } = require('../lib/actions/constants');
 const { AdsConst } = require('../lib/ads/constants');
 const { GameConst } = require('../lib/game/constants');
-const { sc } = require('@reldens/utils');
+const { ScheduledTimeouts } = require('./fixtures/scheduled-timeouts');
+const { LoggerOutputCapture } = require('./fixtures/logger-output-capture');
+const { Logger, sc } = require('@reldens/utils');
 const timersPromises = require('timers/promises');
 
 class TestPlayerDeathRelocatorFailures extends BaseTest
@@ -123,6 +125,27 @@ class TestPlayerDeathRelocatorFailures extends BaseTest
         });
     }
 
+    async testRestorationItemNotConsumedRevivesInTown()
+    {
+        await this.test('a restoration item the locked inventory does not consume, used automatically or chosen, revives the player in town and never where it died', async () => {
+            for(let configValues of [{}, this.deathBuilder.askedRestorationItemConfig]){
+                let setup = await this.deathBuilder.createRelocatorSetup(configValues, {restorationQty: 1});
+                this.deathBuilder.startDeath(setup);
+                setup.relocator.chooseRestorationItem(setup.playerSchema, setup.room, true);
+                setup.playerSchema.inventory.manager.decreaseItemQty = async () => false;
+                this.assert.deepStrictEqual(
+                    [
+                        setup.relocator.isRestorationItemUsed(setup.playerSchema),
+                        await setup.relocator.resolveDeath(setup.event),
+                        setup.relocator.findRestorationItem(setup.playerSchema).qty
+                    ],
+                    [true, true, 1]
+                );
+                this.assertRevivedInTown(setup);
+            }
+        });
+    }
+
     async testPlayerWithoutInventoryRevivesInTown()
     {
         await this.test('a player without inventory revives in town', async () => {
@@ -187,11 +210,36 @@ class TestPlayerDeathRelocatorFailures extends BaseTest
             setup.event.reviveDelayMs = this.deathTimeOutMs;
             setup.playerSchema.inventory.manager.decreaseItemQty = async () => Promise.reject({message: 'Storage.'});
             this.assert.strictEqual(setup.relocator.scheduleRevive(setup.event), true);
-            await timersPromises.setTimeout(this.deathTimeOutWaitMs);
+            let loggedText = await LoggerOutputCapture.capture(Logger.logLevels.error, async () => {
+                await timersPromises.setTimeout(this.deathTimeOutWaitMs);
+            });
+            this.assert.ok(loggedText.includes('Death resolution error, the revive can be resolved again.'), loggedText);
+            this.assert.ok(loggedText.includes('Storage.'), loggedText);
             this.assert.strictEqual(setup.revivedPlayers, 0);
             this.assert.deepStrictEqual(setup.sceneChanges, []);
             this.assert.strictEqual(setup.savedStats, 0);
             clearTimeout(setup.playerSchema.getPrivate(this.deathTimerKey));
+        });
+    }
+
+    async testARejectedDeathTimerActionIsLogged()
+    {
+        await this.test('a rejected death timer action is logged with its error', async () => {
+            let setup = await this.deathBuilder.createRelocatorSetup();
+            let scheduledTimeouts = new ScheduledTimeouts();
+            await scheduledTimeouts.capture(async () => setup.relocator.scheduleDeathTimer(
+                setup.event,
+                this.deathTimeOutMs,
+                async () => {
+                    throw {message: 'The death timer failed.'};
+                }
+            ));
+            let loggedText = await LoggerOutputCapture.capture(Logger.logLevels.error, async () => {
+                this.assert.deepStrictEqual(scheduledTimeouts.runAll(), [this.deathTimeOutMs]);
+                await timersPromises.setImmediate();
+            });
+            this.assert.ok(loggedText.includes('Death resolution error.'), loggedText);
+            this.assert.ok(loggedText.includes('The death timer failed.'), loggedText);
         });
     }
 

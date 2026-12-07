@@ -8,6 +8,9 @@ const { BaseTest } = require('./base-test');
 const { GuestsCleanup } = require('../lib/users/server/guests-cleanup');
 const { UsersManager } = require('../lib/users/server/manager');
 const { GameConst } = require('../lib/game/constants');
+const { ScheduledTimeouts } = require('./fixtures/scheduled-timeouts');
+const { LoggerOutputCapture } = require('./fixtures/logger-output-capture');
+const { Logger } = require('@reldens/utils');
 
 class TestGuestsCleanup extends BaseTest
 {
@@ -153,6 +156,48 @@ class TestGuestsCleanup extends BaseTest
             managerSetup.usersManager.questsProgressRepository = {delete: async () => Promise.reject({message: 'Storage.'})};
             await this.assert.rejects(managerSetup.usersManager.deletePlayer(3), {message: 'Storage.'});
             this.assert.deepStrictEqual(managerSetup.playerDeletions, []);
+        });
+    }
+
+    async startCapturedInterval(cleanupSetup)
+    {
+        let scheduledTimeouts = new ScheduledTimeouts();
+        cleanupSetup.guestsCleanup.enabled = true;
+        this.assert.strictEqual(await scheduledTimeouts.capture(async () => cleanupSetup.guestsCleanup.start()), true);
+        this.assert.deepStrictEqual(scheduledTimeouts.scheduledIntervals.map(interval => interval.delayMs), [1000]);
+        return async () => await LoggerOutputCapture.capture(
+            Logger.logLevels.error,
+            async () => await scheduledTimeouts.scheduledIntervals[0].intervalCallback()
+        );
+    }
+
+    async testTheStartedIntervalRunsTheCleanup()
+    {
+        await this.test('the started cleanup interval deletes the stale guests on each tick and logs no error', async () => {
+            let cleanupSetup = this.createGuestsCleanup({}, [{id: 1}]);
+            let runTick = await this.startCapturedInterval(cleanupSetup);
+            this.assert.strictEqual(await runTick(), '');
+            this.assert.deepStrictEqual(cleanupSetup.deletedUserIds, [1]);
+            this.assert.strictEqual(cleanupSetup.guestsCleanup.isRunning, false);
+        });
+    }
+
+    async testARejectedCleanupTickIsLoggedAndTheNextTickRuns()
+    {
+        await this.test('a rejected cleanup tick is logged, releases the running flag and the next tick cleans up', async () => {
+            let cleanupSetup = this.createGuestsCleanup({}, [{id: 1}]);
+            let loadGuests = cleanupSetup.guestsCleanup.usersManager.loadGuestsOlderThan;
+            cleanupSetup.guestsCleanup.usersManager.loadGuestsOlderThan = async () => {
+                cleanupSetup.guestsCleanup.usersManager.loadGuestsOlderThan = loadGuests;
+                throw {message: 'The guests could not be loaded.'};
+            };
+            let runTick = await this.startCapturedInterval(cleanupSetup);
+            let loggedText = await runTick();
+            this.assert.ok(loggedText.includes('Guests cleanup error: The guests could not be loaded.'), loggedText);
+            this.assert.strictEqual(cleanupSetup.guestsCleanup.isRunning, false);
+            this.assert.deepStrictEqual(cleanupSetup.deletedUserIds, []);
+            this.assert.strictEqual(await runTick(), '');
+            this.assert.deepStrictEqual(cleanupSetup.deletedUserIds, [1]);
         });
     }
 

@@ -109,14 +109,24 @@ class TestKillScoreSequences
         let scoreData = await KillScoreRulesSteps.prepare(context);
         let placement = await KillScoreSteps.placeEnemyWithKillScore(context.page, context.gameConfig, context.longRun);
         let totalBefore = await KillScoreSteps.fetchTotalScore(context.gameConfig, scoreData.playerId);
-        await KillScoreRulesSteps.overrideScores(context, {'npcKills/enabled': 0});
+        await E2eSeedAndRestoreApi.overrideConfigs(
+            context.gameConfig,
+            context.e2eGroup,
+            {'npcKills/enabled': 0},
+            KillScoreRulesSteps.SCORES_PATH+'/'
+        );
         await KillScoreSteps.attackUntilKill(context.page, context.gameConfig);
         await KillScoreSteps.waitForLateScore(context.page, context.longRun);
         expect(
             await KillScoreSteps.fetchTotalScore(context.gameConfig, scoreData.playerId),
             'The kill with the enemies kills off adds no score'
         ).toBe(totalBefore);
-        await KillScoreRulesSteps.overrideScores(context, {'npcKills/enabled': 1});
+        await E2eSeedAndRestoreApi.overrideConfigs(
+            context.gameConfig,
+            context.e2eGroup,
+            {'npcKills/enabled': 1},
+            KillScoreRulesSteps.SCORES_PATH+'/'
+        );
         await TestKillScoreSequences.killAgain(context);
         expect(
             await KillScoreSteps.fetchTotalScore(context.gameConfig, scoreData.playerId),

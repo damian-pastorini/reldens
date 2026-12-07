@@ -8,10 +8,10 @@
  * separate nodes and every client receives them; a pick up gives the item and removes the drop on every client, and the
  * second pick up of the same drop finds no object and sends the remove again; two players picking the same drop at the
  * same time get one item between them and a pick up sent twice in the same tick gives one item; a configured disappear
- * time removes the drops on
- * every client and a disappear time of zero keeps them; the auto pick up on hit gives the item when the player walks
- * over the drop and nothing with it off; a drop out of the configured drops or actions interaction distance is not
- * picked up; and a pick up with no drop id does nothing.
+ * time removes the drops on every client and a disappear time of zero keeps them (read once the server ran its timers
+ * of that time); the auto pick up on hit gives the item when the player walks over the drop and nothing with it off
+ * (read once the drop hit ran); a drop out of the configured drops or actions interaction distance is not picked up;
+ * and a pick up with no drop id does nothing. Every pick up result is read once the server handled the pick ups.
  *
  */
 
@@ -19,6 +19,8 @@ const { BaseE2eTest } = require('./base-e2e-test');
 const { KillRewardsSteps } = require('./helpers/kill-rewards-steps');
 const { DeathDropSteps } = require('./helpers/death-drop-steps');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
+const { ServerTimersSteps } = require('./helpers/server-timers-steps');
+const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { Navigation } = require('./helpers/navigation');
 const { RoomMovementApi } = require('./helpers/room-movement-api');
 const { Login } = require('./helpers/login');
@@ -96,41 +98,35 @@ class TestRewardsDrops
             .toEqual(pickedQuantities);
     }
 
-    static async expectPickedOnce(context, dropsKill, dropId, quantities, message)
+    static async expectPickedOnce(context, dropsKill, quantities, message)
     {
-        let expectedTotal = quantities[0] + quantities[1] + 1;
-        await expect.poll(async () => {
-            let pickedQuantities = await KillRewardsSteps.fetchQuantities(context, dropsKill);
-            return pickedQuantities[0] + pickedQuantities[1];
-        }, {message, timeout: TimeConstants.SERVER_RESPONSE}).toBe(expectedTotal);
-        await context.page.waitForTimeout(KillRewardsSteps.SETTLE_MS);
-        let settledQuantities = await KillRewardsSteps.fetchQuantities(context, dropsKill);
-        expect(settledQuantities[0] + settledQuantities[1], message+', no second item later').toBe(expectedTotal);
+        let pickedQuantities = await KillRewardsSteps.fetchQuantities(context, dropsKill);
+        expect(pickedQuantities[0] + pickedQuantities[1], message).toBe(quantities[0] + quantities[1] + 1);
         expect(
-            (await DeathDropSteps.fetchRoomDrops(context.gameConfig)).filter(drop => dropId === drop.id),
+            (await DeathDropSteps.fetchRoomDrops(context.gameConfig)).filter(drop => dropsKill.pickUp.id === drop.id),
             'The picked drop is removed'
         ).toHaveLength(0);
-        return settledQuantities;
+        return pickedQuantities;
     }
 
     static async runSimultaneousPickUpsTest(context)
     {
         let dropsKill = await KillRewardsSteps.enterBothWithDrops(context, 1, KillRewardsSteps.DROPS_IN_RANGE);
-        let dropId = [...dropsKill.drops].shift().id;
         let quantities = await KillRewardsSteps.fetchQuantities(context, dropsKill);
-        let pickUp = Object.assign({id: dropId}, KillRewardsSteps.PICK_UP);
-        await Promise.all(dropsKill.players.map(player => RoomMessagesRecorder.sendMessage(player.page, pickUp)));
-        await TestRewardsDrops.expectPickedOnce(context, dropsKill, dropId, quantities, 'The two players get one item');
+        await KillRewardsSteps.sendPickUpsHandled(context, dropsKill.players, [dropsKill.pickUp]);
+        await TestRewardsDrops.expectPickedOnce(context, dropsKill, quantities, 'The two players get one item');
     }
 
     static async runDoublePickUpTest(context)
     {
         let dropsKill = await KillRewardsSteps.enterBothWithDrops(context, 1, KillRewardsSteps.DROPS_IN_RANGE);
-        let dropId = [...dropsKill.drops].shift().id;
         let quantities = await KillRewardsSteps.fetchQuantities(context, dropsKill);
-        let pickUp = Object.assign({id: dropId}, KillRewardsSteps.PICK_UP);
-        await RoomMessagesRecorder.sendMessages(context.page, [pickUp, pickUp]);
-        let picked = await TestRewardsDrops.expectPickedOnce(context, dropsKill, dropId, quantities, 'One item for both');
+        await KillRewardsSteps.sendPickUpsHandled(
+            context,
+            [dropsKill.players[0]],
+            [dropsKill.pickUp, dropsKill.pickUp]
+        );
+        let picked = await TestRewardsDrops.expectPickedOnce(context, dropsKill, quantities, 'One item for both');
         expect(picked, 'The picker gets the single item').toEqual([quantities[0] + 1, quantities[1]]);
     }
 
@@ -140,14 +136,16 @@ class TestRewardsDrops
             [TestRewardsDrops.DROPS_PATH+'disappearTime']: disappearTime
         });
         let dropId = [...Object.keys(Object.assign({}, ...await DeathDropSteps.fetchDrops(context.page)))].shift();
-        await context.page.waitForTimeout(TestRewardsDrops.DISAPPEAR_MS + KillRewardsSteps.SETTLE_MS);
+        await ServerTimersSteps.waitServerTimers(context, TestRewardsDrops.DISAPPEAR_MS);
         expect(
             (await DeathDropSteps.fetchRoomDrops(context.gameConfig)).filter(drop => dropId === drop.id),
-            'The drops kept in the room'
+            'The drops kept in the room once the server ran its timers of the disappear time'
         ).toHaveLength(keptDrops);
         for(let player of dropsKill.players){
-            let removes = await TestRewardsDrops.fetchRemoves(player.page, dropId);
-            expect(removes, 'Removes on '+player.playerName).toBe(1 - keptDrops);
+            await expect.poll(
+                async () => await TestRewardsDrops.fetchRemoves(player.page, dropId),
+                {message: 'Removes on '+player.playerName, timeout: TimeConstants.SERVER_RESPONSE}
+            ).toBe(1 - keptDrops);
         }
     }
 
@@ -159,15 +157,21 @@ class TestRewardsDrops
         let dropId = [...dropsKill.drops].shift().id;
         let quantities = await KillRewardsSteps.fetchQuantities(context, dropsKill);
         let clientDrop = Object.assign({}, ...await DeathDropSteps.fetchDrops(context.page))[dropId];
+        await KillRewardsSteps.countDropHits(context, dropId);
         let sent = await Navigation.moveToWorldPoint(context.page, clientDrop.x, clientDrop.y);
         let expectedQuantities = [quantities[0] + givenItems, quantities[1]];
         let walk = await RoomMovementApi.collectTrail(
             async () => ({
                 quantities: await KillRewardsSteps.fetchQuantities(context, dropsKill),
+                dropHits: (await GameplayE2eStateApi.fetchRoomMethodFailures(
+                    context.gameConfig,
+                    Login.FOREST_ROOM_NAME,
+                    KillRewardsSteps.DROP_HIT_METHOD
+                )).finished,
                 player: await RoomMovementApi.fetchPlayer(context.gameConfig, Login.FOREST_ROOM_NAME, context.gameConfig.e2ePlayerName),
                 other: await RoomMovementApi.fetchPlayer(context.gameConfig, Login.FOREST_ROOM_NAME, dropsKill.players[1].playerName)
             }),
-            (snapshot) => expectedQuantities.join() === snapshot.quantities.join(),
+            (snapshot) => expectedQuantities.join() === snapshot.quantities.join() && 0 < snapshot.dropHits,
             TimeConstants.SERVER_RESPONSE
         );
         expect(
@@ -179,11 +183,13 @@ class TestRewardsDrops
                 ))))+' '
                 +sc.toJsonString(await DeathDropSteps.fetchRoomDrops(context.gameConfig))
         ).toEqual(expectedQuantities);
-        await context.page.waitForTimeout(KillRewardsSteps.SETTLE_MS);
-        expect(
-            (await DeathDropSteps.fetchRoomDrops(context.gameConfig)).filter(drop => dropId === drop.id),
-            'The drop kept in the room'
-        ).toHaveLength(1 - givenItems);
+        expect(walk.last.dropHits, 'The player walking over the drop hit it').toBeGreaterThan(0);
+        await expect.poll(
+            async () => (await DeathDropSteps.fetchRoomDrops(context.gameConfig)).filter(
+                drop => dropId === drop.id
+            ).length,
+            {message: 'The drop kept in the room once its hit was handled', timeout: TimeConstants.SERVER_RESPONSE}
+        ).toBe(1 - givenItems);
     }
 
     static async runOutOfRangeTest(context, distancePath)
@@ -192,10 +198,6 @@ class TestRewardsDrops
             [distancePath]: TestRewardsDrops.OUT_OF_RANGE_DISTANCE
         });
         let quantities = await KillRewardsSteps.fetchQuantities(context, dropsKill);
-        await RoomMessagesRecorder.sendMessage(
-            context.page,
-            Object.assign({id: [...dropsKill.drops].shift().id}, KillRewardsSteps.PICK_UP)
-        );
         await KillRewardsSteps.expectDropKept(context, dropsKill, quantities, 'No item out of the interaction distance');
     }
 
@@ -203,8 +205,13 @@ class TestRewardsDrops
     {
         let dropsKill = await KillRewardsSteps.enterBothWithDrops(context, 1, KillRewardsSteps.DROPS_IN_RANGE);
         let quantities = await KillRewardsSteps.fetchQuantities(context, dropsKill);
-        await RoomMessagesRecorder.sendMessage(context.page, KillRewardsSteps.PICK_UP);
-        await KillRewardsSteps.expectDropKept(context, dropsKill, quantities, 'No item without a drop id');
+        await KillRewardsSteps.expectDropKept(
+            context,
+            dropsKill,
+            quantities,
+            'No item without a drop id',
+            KillRewardsSteps.PICK_UP
+        );
     }
 
     static run()

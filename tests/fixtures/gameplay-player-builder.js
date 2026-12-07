@@ -6,7 +6,8 @@
  * path, as the config processor does), a real config manager loaded with
  * the given paths values, a player schema with its private data (read as the Player schema does, null for an empty
  * value), death and disabled states, an inventory manager over the given items (recording the decreased quantities and
- * the listened events), the client player engine props of the ImRoot player in the town with the given config and
+ * the listened events, a locked inventory refuses the decrease as the items-system Inventory does), the client player
+ * engine props of the ImRoot player in the town with the given config and
  * mapped avatars, and a client recording the sent messages.
  *
  */
@@ -85,6 +86,9 @@ class GameplayPlayerBuilder
             itemIndex => inventoryManager.items[itemIndex]
         ).find(item => itemKey === item.key) || false;
         inventoryManager.decreaseItemQty = async (inventoryId, qty) => {
+            if(inventoryManager.locked){
+                return false;
+            }
             inventoryManager.decreasedItems.push({inventoryId, qty});
             inventoryManager.items[inventoryId].qty -= qty;
             return true;

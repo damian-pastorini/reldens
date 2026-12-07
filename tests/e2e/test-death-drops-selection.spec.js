@@ -37,7 +37,6 @@ class TestDeathDropsSelection
     static SEEDED_BRANCHES = 8;
     static TICKET = 'skin_ad_ticket';
     static ROBE = 'skin_warlock_robe';
-    static QUIET_MS = 1500;
 
     static async expectDropsReceived(page)
     {
@@ -69,8 +68,7 @@ class TestDeathDropsSelection
         let itemKeys = [context.gameConfig.e2eEquipableItemId, context.gameConfig.e2eConsumableItemId];
         let rowsBefore = await DeathDropSteps.fetchInventoryRows(context, itemKeys);
         let placement = await DeathDropSteps.enterForDrops(context);
-        await DeathDropSteps.killOnPlayerTile(context, placement, 'The player dies with the drop percent at 0');
-        await context.page.waitForTimeout(TestDeathDropsSelection.QUIET_MS);
+        await DeathDropSteps.killWithDropsProcessed(context, placement, 'The player dies with the drop percent at 0');
         expect(await DeathDropSteps.fetchDrops(context.page), 'No drop').toEqual([]);
         expect(await DeathDropSteps.fetchInventoryRows(context, itemKeys), 'Every item is kept').toEqual(rowsBefore);
     }
@@ -117,8 +115,11 @@ class TestDeathDropsSelection
         await ItemsSteps.changeItemCustomData(context, gameConfig.e2eEquipableItemId, {dropPercent: 0});
         let placement = await DeathDropSteps.enterForDrops(context);
         let attackWithAxe = (await DeathReviveSteps.fetchPlayer(context, Login.FOREST_ROOM_NAME)).stats.atk;
-        await DeathDropSteps.killOnPlayerTile(context, placement, 'The player dies carrying an axe that never drops');
-        await context.page.waitForTimeout(TestDeathDropsSelection.QUIET_MS);
+        await DeathDropSteps.killWithDropsProcessed(
+            context,
+            placement,
+            'The player dies carrying an axe that never drops'
+        );
         expect(await DeathDropSteps.fetchDrops(context.page), 'No drop').toEqual([]);
         expect(
             (await E2eSeedAndRestoreApi.loadRows(gameConfig, 'itemsInventory', axeFilters)).map(row => Number(row.is_active)),

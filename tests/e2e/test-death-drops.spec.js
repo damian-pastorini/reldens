@@ -18,12 +18,13 @@
 const { BaseE2eTest } = require('./base-e2e-test');
 const { DeathReviveSteps } = require('./helpers/death-revive-steps');
 const { DeathDropSteps } = require('./helpers/death-drop-steps');
+const { DeathObserverSteps } = require('./helpers/death-observer-steps');
+const { MessageActionsSteps } = require('./helpers/message-actions-steps');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
 const { RoomMovementApi } = require('./helpers/room-movement-api');
 const { Navigation } = require('./helpers/navigation');
-const { Phaser } = require('./helpers/phaser');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Login } = require('./helpers/login');
 const { ObjectsConst } = require('../../lib/objects/constants');
@@ -34,7 +35,6 @@ class TestDeathDrops
 {
 
     static DROPPED_QUANTITY = 1;
-    static QUIET_MS = 1500;
     static AUTO_PICK_UP_PATH = 'server/objects/drops/autoPickUpOnHit';
     static DEATH_SUBSCRIBER_FEATURE_PATH = 'inventory/package/playerDeathSubscriber';
     static WALK_TILES = 4;
@@ -76,14 +76,15 @@ class TestDeathDrops
     {
         await DeathDropSteps.prepareDrops(context, deathConfig);
         let axeFilters = await DeathDropSteps.carryOnlyTheEquippedAxe(context);
-        await DeathDropSteps.killOnPlayerTile(context, await DeathDropSteps.enterForDrops(context), deathMessage);
+        await DeathDropSteps.killWithDropsProcessed(context, await DeathDropSteps.enterForDrops(context), deathMessage);
         return axeFilters;
     }
 
     static async runDeadPickUpTest(page, secondPage, screenshots, gameConfig, e2eGroup, longRun, dropsConfig = {})
     {
+        let context = {page, screenshots, gameConfig, e2eGroup, longRun};
         let axeFilters = await TestDeathDrops.killPlayerCarryingOnlyTheAxe(
-            {page, screenshots, gameConfig, e2eGroup, longRun},
+            context,
             Object.assign(
                 {[DeathDropSteps.DROP_QUANTITY_PATH]: TestDeathDrops.DROPPED_QUANTITY},
                 DeathReviveSteps.MANUAL_REVIVE_CONFIG,
@@ -99,12 +100,19 @@ class TestDeathDrops
             async () => (await DeathDropSteps.fetchDrops(page)).length,
             {message: 'The dead player client receives its drop', timeout: TimeConstants.SERVER_RESPONSE}
         ).toBeGreaterThan(0);
-        await RoomMessagesRecorder.sendMessage(page, {
-            act: ObjectsConst.OBJECT_INTERACTION,
-            type: ObjectsConst.DROPS.PICK_UP_ACT,
-            id: [...Object.keys([...await DeathDropSteps.fetchDrops(page)].shift())].shift()
-        });
-        await page.waitForTimeout(TestDeathDrops.QUIET_MS);
+        let dropId = [...Object.keys([...await DeathDropSteps.fetchDrops(page)].shift())].shift();
+        await MessageActionsSteps.sendRoomHandled(
+            context,
+            page,
+            [await DeathObserverSteps.fetchSessionId(page)],
+            [ObjectsConst.OBJECT_INTERACTION],
+            1,
+            async () => await RoomMessagesRecorder.sendMessage(page, {
+                act: ObjectsConst.OBJECT_INTERACTION,
+                type: ObjectsConst.DROPS.PICK_UP_ACT,
+                id: dropId
+            })
+        );
         expect(
             await E2eSeedAndRestoreApi.loadRows(gameConfig, 'itemsInventory', axeFilters),
             'The dead player does not pick up its drop'
@@ -118,7 +126,6 @@ class TestDeathDrops
             {[DeathDropSteps.DROP_QUANTITY_PATH]: 0},
             'The player dies with a drop quantity of 0'
         );
-        await page.waitForTimeout(TestDeathDrops.QUIET_MS);
         expect(await DeathDropSteps.fetchDrops(page), 'No drop').toEqual([]);
         expect(await E2eSeedAndRestoreApi.loadRows(gameConfig, 'itemsInventory', axeFilters), 'Axe kept').toHaveLength(1);
     }
@@ -131,10 +138,7 @@ class TestDeathDrops
     static async walkWithTheKeysAfterATapMove(context)
     {
         let gameConfig = context.gameConfig;
-        let position = await Phaser.getPlayerServerPosition(context.page);
-        await Navigation.moveToWorldPoint(context.page, position.x, position.y);
-        await context.page.waitForTimeout(DeathDropSteps.TILE_MOVE_MS);
-        let tapped = await TestDeathDrops.fetchForestPlayer(gameConfig);
+        let tapped = await DeathDropSteps.moveToOwnTile(context);
         let walkTile = await RoomMovementApi.fetchClearLineTile(
             gameConfig,
             Login.FOREST_ROOM_NAME,
@@ -225,7 +229,6 @@ class TestDeathDrops
             {[DeathDropSteps.DROP_QUANTITY_PATH]: TestDeathDrops.DROPPED_QUANTITY},
             'The player dies carrying only its equipped axe'
         );
-        await page.waitForTimeout(TestDeathDrops.QUIET_MS);
         expect(await DeathDropSteps.fetchDrops(page), 'No drop').toEqual([]);
         expect(
             (await E2eSeedAndRestoreApi.loadRows(gameConfig, 'itemsInventory', axeFilters)).map(row => Number(row.is_active)),

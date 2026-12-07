@@ -4,7 +4,8 @@
  *
  * Tests the growing items of more than one owner or instance (ItemGrowthSteps: the swords seeded for the group and
  * equipped in the forest): with both group players in the forest, each with its own sword, the experience of the first
- * player grows only its sword and only its stat, the level reached message and the item update reach only the owner,
+ * player grows only its sword and only its stat, the level reached message and one item growth message (ACTION_ITEM_GROWTH
+ * with the reached level and its display data) reach only the owner,
  * and in a team (ObserverSteps) an experience reward given through the rewards subscriber grows each sword with the
  * share of its owner, split in equal parts or by the members levels; two sword instances of one player keep their own
  * level and modifier; and growing items equipped in two groups (the sword and the warlock robe, given a growth for the
@@ -121,15 +122,18 @@ class TestItemGrowthPlayers
         let threshold = ItemGrowthChecks.levelThreshold(started.growth, TestItemGrowthPlayers.SECOND_LEVEL);
         await ItemGrowthSteps.gainExperience(context, threshold, {level: TestItemGrowthPlayers.SECOND_LEVEL, experience: threshold});
         await ItemGrowthChecks.expectLevelMessages(context.page, 1);
+        let level = TestItemGrowthPlayers.SECOND_LEVEL;
         expect(
-            (await RoomMessagesRecorder.fetchMessages(context.page, ItemsConst.ACTION_UPDATE)).length,
-            'The owner gets the sword update'
-        ).toBeGreaterThan(0);
+            (await RoomMessagesRecorder.fetchMessages(context.page, ItemsConst.ACTION_ITEM_GROWTH)).map(
+                message => [message.item.key, message.item.growthLevel, sc.get(message.item.customData, 'growthLevel', false)]
+            ),
+            'The owner gets one sword growth message with the reached level and its display data'
+        ).toEqual([[ItemGrowthSteps.ITEM_KEY, level, level]]);
         let secondPage = started.secondContext.page;
         expect(await ItemGrowthSteps.fetchLevelMessages(secondPage), 'The other player gets no level message').toEqual([]);
         expect(
-            await RoomMessagesRecorder.fetchMessages(secondPage, ItemsConst.ACTION_UPDATE),
-            'The other player gets no sword update'
+            await RoomMessagesRecorder.fetchMessages(secondPage, ItemsConst.ACTION_ITEM_GROWTH),
+            'The other player gets no sword growth message'
         ).toEqual([]);
     }
 
@@ -254,7 +258,7 @@ class TestItemGrowthPlayers
             test('each player sword grows alone and its stat goes to its owner only', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestItemGrowthPlayers.runOwnersTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
             });
-            test('level reached message and sword update reach only the owner', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
+            test('level reached message and one sword growth message reach only the owner (ISSUE #602)', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestItemGrowthPlayers.runOwnerMessagesTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
             });
             test('team experience split in equal parts grows each sword with its owner share', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {

@@ -4,6 +4,8 @@
  *
  * Tests chest, mining rock and fishing spot interactions. The player is placed from the server next to the first
  * instance of each object before the interaction, so the cases never depend on where the player or the objects were.
+ * The repeated fishing clears the rest an earlier use left on the spawn for the group, and every next use waits for the
+ * rest the last one started to end on the server.
  *
  */
 
@@ -11,6 +13,7 @@ const { BaseE2eTest } = require('./base-e2e-test');
 const { Phaser } = require('./helpers/phaser');
 const { PhaserRange } = require('./helpers/phaser-range');
 const { TimingObjectSession } = require('./helpers/timing-object-session');
+const { TimingMiningSteps } = require('./helpers/timing-mining-steps');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
 let test = BaseE2eTest.test;
@@ -57,8 +60,9 @@ class TestInteractiveObjects
 
     static async runTimingCycle(page, screenshots, objectKey, rewardItemId, forestData, label)
     {
-        await page.waitForTimeout(TimeConstants.ACTION + forestData.pauseMs);
+        await page.waitForTimeout(forestData.pauseMs);
         let qtyBefore = await TimingObjectSession.fetchInventoryItemQty(page, rewardItemId);
+        await TimingObjectSession.recordTimingActions(page);
         await TestInteractiveObjects.clickObjectByAssetKeyOrKey(page, objectKey);
         await screenshots.capture(page, 'fish-spawn-'+label+'-cycle-started');
         await expect
@@ -70,6 +74,7 @@ class TestInteractiveObjects
                 }
             )
             .toBeGreaterThan(qtyBefore);
+        await TimingObjectSession.waitForTimingAction(page, 'timingComplete', TimeConstants.SERVER_RESPONSE);
         await screenshots.capture(page, 'fish-spawn-'+label+'-cycle-rewarded');
         return TimingObjectSession.fetchInventoryItemQty(page, rewardItemId);
     }
@@ -147,7 +152,7 @@ class TestInteractiveObjects
                 );
                 await screenshots.capture(page, 'chest-player-in-range');
                 await TestInteractiveObjects.clickObjectByAssetKeyOrKey(page, chestKey);
-                await page.waitForTimeout(2000 + forestData.pauseMs);
+                await page.waitForTimeout(forestData.pauseMs);
                 await screenshots.capture(page, 'chest-interaction-complete');
                 let npcTimeout = TimeConstants.forLongRun(TimeConstants.SERVER_RESPONSE, longRun);
                 let dialogVisible = await TestInteractiveObjects.waitForNpcDialogue(
@@ -161,7 +166,7 @@ class TestInteractiveObjects
             test('player mines rock and receives items', async ({ page, screenshots, gameConfig, longRun }) => {
                 await TestInteractiveObjects.runMiningTest(page, screenshots, gameConfig, longRun);
             });
-            test('player fishes repeatedly at the same spawn without it moving or respawning', async ({ page, screenshots, gameConfig, longRun }) => {
+            test('player fishes repeatedly at the same spawn without it moving or respawning', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
                 test.setTimeout(TimeConstants.forLongRun(TestInteractiveObjects.FAR_OBJECT_TEST_TIMEOUT, longRun));
                 let objectKey = gameConfig.e2eFishSpawnKey || '';
                 expect(objectKey, 'e2eFishSpawnKey not configured').toBeTruthy();
@@ -180,11 +185,13 @@ class TestInteractiveObjects
                 );
                 let positionBefore = await PhaserRange.getObjectWorldPosByAssetKey(page, objectKey);
                 expect(positionBefore, 'Fish spawn must expose a world position').toBeTruthy();
+                await TimingMiningSteps.clearRest(gameConfig, e2eGroup, fishSpawnKey);
                 await TimingObjectSession.openInventory(page, forestData.pauseMs);
                 await screenshots.capture(page, 'fish-spawn-inventory-before');
                 let startingQty = await TimingObjectSession.fetchInventoryItemQty(page, rewardItemId);
                 let latestQty = startingQty;
                 for(let cycleLabel of TestInteractiveObjects.FISH_SPAWN_CYCLES){
+                    await TimingMiningSteps.waitForRestEnd(gameConfig, fishSpawnKey, 'Before the '+cycleLabel+' use');
                     latestQty = await TestInteractiveObjects
                         .runTimingCycle(page, screenshots, fishSpawnKey, rewardItemId, forestData, cycleLabel);
                     let currentPosition = await PhaserRange.getObjectWorldPosByAssetKey(page, objectKey);

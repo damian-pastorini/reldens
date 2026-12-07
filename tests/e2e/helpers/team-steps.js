@@ -19,8 +19,9 @@
  * wait for its held answers count, the wait for the name
  * of the member of C and their state (the requests they got, the unanswered servers, remote members, their names and
  * the outdated update ids of the group); two updates held by C with its member renamed between them, the late
- * answer of the first one checked against the newer data of the second one; and a town player life lowered so its
- * group update is queued.
+ * answer of the first one checked against the newer data of the second one once the teams or clans sync finished both
+ * updates (its sendUpdate calls counted, MessageActionsSteps); and a town player life lowered so its group update is
+ * queued.
  *
  */
 
@@ -32,6 +33,8 @@ const { E2eSeedAndRestoreApi } = require('./e2e-seed-and-restore-api');
 const { SecurityApi } = require('./security-api');
 const { GameplayE2eStateApi } = require('./gameplay-e2e-state-api');
 const { RoomObjectsApi } = require('./room-objects-api');
+const { MessageActionsSteps } = require('./message-actions-steps');
+const { TeamSyncMethodOverrides } = require('./team-sync-method-overrides');
 const { TimeConstants } = require('./time-constants');
 const { TeamsConst } = require('../../../lib/teams/constants');
 const { GameConst } = require('../../../lib/game/constants');
@@ -284,13 +287,23 @@ class TeamSteps
         ).toBe(name);
     }
 
-    static async expectNewerAnswerKept(gameConfig, owner, ownerLife, groupId)
+    static async expectNewerAnswerKept(context, owner, ownerLife, groupId, kind = 'teams')
     {
+        let gameConfig = context.gameConfig;
+        let syncPath = 'teams/package/'+TeamSyncMethodOverrides.SYNC_KEYS[kind];
+        await MessageActionsSteps.countHandled(context, MessageActionsSteps.FEATURE, syncPath, [], [], 'sendUpdate');
         let newerName = await TeamSteps.holdTwoUpdates(gameConfig, owner, ownerLife, groupId);
         await TeamSteps.releaseFakeServer(gameConfig, 'c', 'newest');
         await TeamSteps.expectRemoteName(gameConfig, groupId, newerName, 'The answer of the second update gives the newer member data');
         await TeamSteps.releaseFakeServer(gameConfig, 'c');
-        await owner.page.waitForTimeout(TeamSteps.SETTLE_MS);
+        await MessageActionsSteps.expectHandled(
+            context,
+            MessageActionsSteps.FEATURE,
+            syncPath,
+            2,
+            'Both updates finished with their answers, the late one included',
+            'sendUpdate'
+        );
         expect(
             (await TeamSteps.fetchFakeServersState(gameConfig, groupId)).remoteNames[TeamSteps.FAKE_MEMBERS[1].playerId],
             'The late answer of the first update does not replace the newer member data the second update got from C'

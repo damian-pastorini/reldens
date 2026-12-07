@@ -8,6 +8,9 @@ Complete reference for all 24 feature modules under `lib/`.
 Core game engine
 - ServerManager - Main server orchestrator (lib/game/server/manager.js)
 - GameManager - Main client orchestrator (lib/game/client/game-manager.js)
+- Client UI dialogs: a server UI message (`RoomEvents.initUi()`, `lib/game/client/room-events.js`) that shows a hidden
+  dialog emits `reldens.initUiShown` (`uiBox`, `dialogContainer`, `props`, `uiScene`); a content update of an open
+  dialog or a `keepCurrentDisplay` dialog kept hidden emits nothing
 - Data server configuration
 - Entities loader
 - Maps loader
@@ -175,6 +178,17 @@ Party/guild system
 - `ClanLeave.execute()` disbands the clan only when the owner leaves or removes its own id (compared as strings), and
   only a disband is sent as one to the leave listeners: the members get the disbanded line with the owner name, a
   member leaving by itself the left line and a member removed by the owner the removed line
+- Each member removed by `ClanLeave` (its stored row deleted) emits `reldens.clanRemoveMemberBeforeSendUpdate`
+  (`playerId`, `sendUpdate`, `currentClan`, `disbandClan`, `singleRemoveId`, `playerSchema`, `teamsPlugin`) before its
+  removed update is sent; a member removed here by the members change of another server emits
+  `reldens.clanLeaveBeforeSendUpdate` with the same payload (`ClanCrossServerStateSync`); the clan chat lines listen to
+  both
+- The member rows writes of a clan run one after the other on each server (`ClanCrossServerStateSync`
+  `membersRowsWritesLock`, by clan id): every `ClanLeave.execute()`, and a `ClanJoin` from its member row insert to
+  `Clan.join()` (the previous clan leave and `reldens.beforeClanJoin` run before it, so no write waits on another clan);
+  a disband removes every member that joined before it, and a join waiting on a disband finds the clan gone and is
+  refused; the members change to the other servers is sent after the lock is released, so a slow server never holds the
+  next writes of the clan
 - `ClanCreate` deletes the created clan row when the owner membership is not stored, and the membership and the clan
   row when the clan cannot be loaded, always answering the client; `ClanJoin` saves the joined player data (which sends
   the clan update through the stats save) only after the `reldens.beforeClanUpdatePlayers` listeners let it continue
@@ -197,6 +211,10 @@ Authentication, registration, player management
   `UserDisconnection` (disconnection from every room and from the other servers, see
   [login and server change](multi-server/login-and-server-change.md)); the usernames, emails and player names are
   checked on the servers with their own database (see [names check](multi-server/names-check.md))
+- Each rejected registration emits its own sync event from `UserRegistration.processRegistrationRequest()`:
+  `reldens.registrationInvalidUsernameOrEmail` (registration, userData, result), `reldens.registrationEmailInUse`
+  (registration, the stored user, userData, result), `reldens.registrationInvalidPassword` (registration, userData,
+  result) and `reldens.registrationTakenOnAnotherServer` (registration, userData, result)
 - Login protections: failed login lockout with stored address blocks, account bans, registration and guests limits per
   address, see `.claude/ip-lists-and-login-blocks.md`
 - The forgot password interval is kept per user in the `users.password_reset_sent_at` column, shared by every server
@@ -231,6 +249,9 @@ Sound and music system
 Client-side prediction system
 - Reduces perceived latency
 - Smooths player movement
+- The active `RoomEvents` methods are overridden on `reldens.createdRoomsEventsInstance` (the first scene join) and on
+  `reldens.createdSceneChangeRoomsEventsInstance` (each scene change join, emitted by
+  `GameManager.reconnectGameClient()` with the joined room and the game manager), with the same callback
 
 ## Integration/Support
 
@@ -264,10 +285,19 @@ Advertisement integration system
 - The client ads plugin is preloaded with the page (`FeaturesManager.preloadFeatures()` from
   `GameManager.clientStart()`), so the SDK scripts of the providers enabled in the initial client config (`config.js`)
   are appended before the login and loaded before the game starts; a provider enabled only in the login game config gets
-  its script appended on the provider activation (`client/sdk-handler.js`, every SDK URL is appended once)
-- The CrazyGames provider (`client/providers/crazy-games.js`) activates its banners and video ads once its SDK is found
-  (retried every `sdkRetryTime` up to `sdkMaxRetries`) and no adblock is detected, there is no ad queue; no ad is
-  requested while the SDK environment is `disabled`, another ad plays or a non replay ad is in the played ads list
+  its script appended when the game engine is created (`client/sdk-handler.js`, every SDK URL is appended once)
+- `client/sdk-handler.js` starts every provider once, as soon as its script loads (before the login for the scripts of
+  the page): it looks up the provider SDK object (retried every `sdkRetryTime` up to `sdkMaxRetries`), creates the
+  provider with its enabled ads and that SDK object and activates it
+- The event video ads of every provider are played by `client/event-video-ads-player.js`: it listens each ad event key,
+  refuses a new ad while another one is requested or plays (a request reserves the player until its end, failure or a
+  refused or rejected request), waits for the played ads list of the joined room, skips a non replay ad already played,
+  mutes the game audio on the ad start and restores it on the end, and sends `AD_STARTED`, `AD_ENDED` and `AD_FAILED`
+  to the active room; each provider only requests the video from its SDK (`requestVideoAd`, given its own copy of the
+  ad per request), and the CrazyGames SDK callbacks report their request, so a callback of an ended request changes
+  nothing
+- The CrazyGames provider (`client/providers/crazy-games.js`) activates its banners and video ads only when its SDK
+  environment is not `disabled` and no adblock is detected, there is no ad queue
 - `client/ads/general/sdkRequired` (off by default): on, the login forms stay hidden until every enabled provider SDK
   script loads and when one fails the page shows the `.ads-sdk-error` block (theme `index.html`) and the game can not
   start (`client/required-sdk-login-guard.js`); on the server start the SDK URLs of the enabled providers are requested
@@ -308,7 +338,10 @@ Game objects (NPCs, interactables, respawn areas)
   `timingDuration` and give the reward at the end; the `private_params` cancel rules are `"cancelOnMove":true` (the
   player position changed), `"cancelOnHit":true` (the player affected property, `client/actions/skills/affectedProperty`,
   installed as `hp`, decreased between two consecutive checks, a hit from an enemy or another player) and
-  `"cancelOnOutOfRange":true` (the player left the interaction area); `TimingObject.startTiming()` runs the checks every
+  `"cancelOnOutOfRange":true` (the player left the interaction area); `"timingCooldown"` (milliseconds, 0 by default,
+  the fishing spots use 3000) makes the object rest after every timing that reached its end (a reward or not), it starts
+  no timing and answers `timingBusy` until then, a cancelled or stopped timing starts no cooldown;
+  `TimingObject.startTiming()` runs the checks every
   100 ms and keeps the last affected value on each check, so a heal during the action does not hide a later hit:
   ```js
   let currentAffectedValue = sc.get(playerSchema.stats, affectedProperty, 0);

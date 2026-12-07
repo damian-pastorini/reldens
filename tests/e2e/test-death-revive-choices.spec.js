@@ -7,6 +7,8 @@
  * choice with the death teleport disabled, a choice with the restoration item consumed automatically and a choice from
  * a player carrying no item are ignored (no revive message answers them and the revive follows the previous mode); and
  * a double click on the use or keep button makes one choice: one revive message, one item consumed or the item kept.
+ * The answers are read once the scene listeners of the player session (where the choice is answered) ran for every
+ * sent choice (ServerEventsApi, the double click choices read from the page sent messages) and a room ping arrived.
  *
  */
 
@@ -14,6 +16,8 @@ const { BaseE2eTest } = require('./base-e2e-test');
 const { DeathReviveSteps } = require('./helpers/death-revive-steps');
 const { DeathReviveShowcase } = require('./helpers/death-revive-showcase');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
+const { ServerEventsApi } = require('./helpers/server-events-api');
+const { DeathObserverSteps } = require('./helpers/death-observer-steps');
 const { Selectors } = require('./selectors');
 const { ActionsConst } = require('../../lib/actions/constants');
 let test = BaseE2eTest.test;
@@ -22,30 +26,32 @@ let expect = BaseE2eTest.expect;
 class TestDeathReviveChoices
 {
 
-    static QUIET_MS = 1500;
-    static TELEPORT_OFF = {[ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false};
 
     static async sendChoiceIgnored(context, use, label)
     {
-        expect(await RoomMessagesRecorder.sendAndFetchAnswers(
-            context.page,
+        await ServerEventsApi.sendAndAwaitSceneListeners(
+            context,
+            await DeathObserverSteps.fetchSessionId(context.page),
             [{act: ActionsConst.DEATH.ACTIONS.RESTORATION_ITEM_CHOICE, use}],
-            [ActionsConst.DEATH.ACTIONS.REVIVE_MESSAGE],
-            TestDeathReviveChoices.QUIET_MS
-        ), label+': no revive message answers it').toEqual([]);
+            label
+        );
+        expect(
+            await RoomMessagesRecorder.fetchReceived(context.page, ActionsConst.DEATH.ACTIONS.REVIVE_MESSAGE),
+            label+': no revive message answers it'
+        ).toEqual([]);
     }
 
     static async doubleClickChoice(context, buttonSelector)
     {
-        await RoomMessagesRecorder.start(context.page);
-        await context.page.locator(buttonSelector).dblclick();
-    }
-
-    static async expectOneChoiceAnswer(context)
-    {
-        await context.page.waitForTimeout(TestDeathReviveChoices.QUIET_MS);
+        await ServerEventsApi.doubleClickAndAwaitSceneListeners(
+            context,
+            await DeathObserverSteps.fetchSessionId(context.page),
+            buttonSelector,
+            ActionsConst.DEATH.ACTIONS.RESTORATION_ITEM_CHOICE,
+            'The double click choices'
+        );
         expect(
-            await RoomMessagesRecorder.fetchMessages(context.page, ActionsConst.DEATH.ACTIONS.REVIVE_MESSAGE),
+            await RoomMessagesRecorder.fetchReceived(context.page, ActionsConst.DEATH.ACTIONS.REVIVE_MESSAGE),
             'One choice is answered'
         ).toHaveLength(1);
     }
@@ -74,12 +80,7 @@ class TestDeathReviveChoices
 
     static async runTeleportOffChoiceTest(context)
     {
-        let restorationItemKey = await DeathReviveSteps.killPlayerCarryingItems(
-            context,
-            Object.assign({}, TestDeathReviveChoices.TELEPORT_OFF, DeathReviveSteps.ASKED_ITEM_CONFIG),
-            1
-        );
-        await DeathReviveSteps.expectGameOverMessage(context, DeathReviveSteps.DEATH_SNIPPETS.reviveInPlace, 0);
+        let restorationItemKey = await DeathReviveSteps.killPlayerInPlaceUnasked(context);
         await TestDeathReviveChoices.sendChoiceIgnored(context, true, 'Choice with the teleport disabled');
         await DeathReviveSteps.expectAliveInForest(context);
         await DeathReviveSteps.expectRestorationItemQuantity(context, restorationItemKey, 1);
@@ -112,7 +113,6 @@ class TestDeathReviveChoices
         await DeathReviveSteps.expectRestorationItemQuestion(context, restorationItemKey);
         await TestDeathReviveChoices.doubleClickChoice(context, Selectors.gameOver.restorationItemUseButton);
         await DeathReviveSteps.expectItemReviveMessage(context, restorationItemKey);
-        await TestDeathReviveChoices.expectOneChoiceAnswer(context);
         await DeathReviveSteps.expectAliveInForest(context);
         await DeathReviveSteps.expectRestorationItemQuantity(context, restorationItemKey, 1);
     }
@@ -122,7 +122,6 @@ class TestDeathReviveChoices
         let restorationItemKey = await DeathReviveSteps.killPlayerAskedForTheItem(context, {});
         await TestDeathReviveChoices.doubleClickChoice(context, Selectors.gameOver.restorationItemKeepButton);
         let townRoomName = await DeathReviveSteps.expectTownGameOverMessage(context, 0);
-        await TestDeathReviveChoices.expectOneChoiceAnswer(context);
         await DeathReviveSteps.expectRevivedInTown(context, townRoomName);
         await DeathReviveSteps.expectRestorationItemQuantity(context, restorationItemKey, 1);
     }

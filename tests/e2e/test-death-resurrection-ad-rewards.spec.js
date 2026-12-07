@@ -5,12 +5,12 @@
  * Tests when the resurrection ad is offered and when its reward revives the dead player (DeathResurrectionAdSteps):
  * the ad is not offered with its provider disabled or with no resurrection ad key; with the auto revive off the box
  * shows the ad button and the seconds left, the reward shows the item message and the revive button consumes it in the
- * forest; the revive button clicked while the ad still plays keeps the player dead until the reward revives it in the
- * forest; a finished ad stores its played row with both dates; an ad without reward item and an ad ended before the
- * provider minimum duration give no item and the player revives in town (the early ended ad is no longer offered); a
- * failed ad is no longer offered (it can not be played again in that death) and the player revives in town; and a
- * different ad started by the dead player is not a resurrection ad: the player is not disabled and is revived in town
- * on time.
+ * forest; the revive request sent while the ad still plays (read once the scene listeners ran for it, ServerEventsApi)
+ * keeps the player dead until the reward revives it in the forest; a finished ad stores its played row with both dates;
+ * an ad without reward item and an ad ended before the provider minimum duration give no item and the player revives in
+ * town (the early ended ad is no longer offered); a failed ad is no longer offered (it can not be played again in that
+ * death) and the player revives in town; and a different ad started by the dead player (read once the room handled the
+ * start) is not a resurrection ad: the player is not disabled and is revived in town on time.
  *
  */
 
@@ -21,6 +21,8 @@ const { DeathReviveShowcase } = require('./helpers/death-revive-showcase');
 const { AdMessagesPlayer } = require('./helpers/ad-messages-player');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
+const { ServerEventsApi } = require('./helpers/server-events-api');
+const { DeathObserverSteps } = require('./helpers/death-observer-steps');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Login } = require('./helpers/login');
 const { Selectors } = require('./selectors');
@@ -33,8 +35,6 @@ let expect = BaseE2eTest.expect;
 class TestDeathResurrectionAdRewards
 {
 
-    static QUIET_MS = 1500;
-    static AD_EXTRA_MS = 6000;
     static OTHER_AD_KEY = 'crazy-games-sample-video';
 
     static async fetchAdConfigPath(context, propertyPath)
@@ -91,10 +91,8 @@ class TestDeathResurrectionAdRewards
 
     static async runReviveWhileAdPlaysTest(context)
     {
-        let adDuration = Number(await E2eSeedAndRestoreApi.fetchConfigValue(
-            context.gameConfig,
-            ActionsConst.DEATH.CONFIG_PATHS.GAME_OVER_TIME_OUT
-        )) + TestDeathResurrectionAdRewards.AD_EXTRA_MS;
+        let adDuration = await DeathResurrectionAdSteps.loadGameOverTimeOut(context)
+            + DeathResurrectionAdSteps.AD_EXTRA_MS;
         let adDeath = await DeathResurrectionAdSteps.killWithResurrectionAd(context, Object.assign(
             {[DeathResurrectionAdSteps.CLIENT_VIDEO_DURATION_PATH]: adDuration},
             DeathReviveSteps.MANUAL_REVIVE_CONFIG
@@ -107,8 +105,12 @@ class TestDeathResurrectionAdRewards
         await expect(context.page.locator(Selectors.gameOver.reviveButton)).toBeVisible(
             {timeout: TimeConstants.PLAYER_REVIVE}
         );
-        await RoomMessagesRecorder.sendMessage(context.page, {act: ActionsConst.DEATH.ACTIONS.REVIVE_REQUEST});
-        await context.page.waitForTimeout(TestDeathResurrectionAdRewards.QUIET_MS);
+        await ServerEventsApi.sendAndAwaitSceneListeners(
+            context,
+            await DeathObserverSteps.fetchSessionId(context.page),
+            [{act: ActionsConst.DEATH.ACTIONS.REVIVE_REQUEST}],
+            'The revive request while the ad plays'
+        );
         expect(
             (await DeathReviveSteps.fetchPlayer(context, Login.FOREST_ROOM_NAME)).inState,
             'The revive waits for the ad still playing'
@@ -173,8 +175,7 @@ class TestDeathResurrectionAdRewards
         );
         let adDeath = await DeathResurrectionAdSteps.killWithResurrectionAd(context, {}, 0);
         let townRoomName = await DeathReviveSteps.expectTownGameOverMessage(context, 1);
-        await RoomMessagesRecorder.sendMessage(context.page, {act: AdsConst.ACTIONS.AD_STARTED, ads_id: otherAd.id});
-        await context.page.waitForTimeout(TestDeathResurrectionAdRewards.QUIET_MS);
+        await DeathResurrectionAdSteps.sendAdHandled(context, AdsConst.ACTIONS.AD_STARTED, otherAd.id);
         expect(
             (await DeathReviveSteps.fetchPlayer(context, Login.FOREST_ROOM_NAME)).inState,
             'The dead player is not disabled by another ad'
@@ -187,31 +188,49 @@ class TestDeathResurrectionAdRewards
     {
         test.describe('Death Resurrection Ad Rewards', () => {
             test('resurrection ad with its provider disabled is not offered', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestDeathResurrectionAdRewards.runProviderDisabledTest({page, screenshots, gameConfig, e2eGroup, longRun});
+                await TestDeathResurrectionAdRewards.runProviderDisabledTest(
+                    {page, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
             test('empty resurrection ad key offers no ad', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestDeathResurrectionAdRewards.runEmptyAdsKeyTest({page, screenshots, gameConfig, e2eGroup, longRun});
+                await TestDeathResurrectionAdRewards.runEmptyAdsKeyTest(
+                    {page, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
             test('without auto revive the ad reward is consumed by the revive button in the forest', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestDeathResurrectionAdRewards.runManualReviveAdTest({page, screenshots, gameConfig, e2eGroup, longRun});
+                await TestDeathResurrectionAdRewards.runManualReviveAdTest(
+                    {page, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
             test('revive clicked while the ad plays waits for its reward', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestDeathResurrectionAdRewards.runReviveWhileAdPlaysTest({page, screenshots, gameConfig, e2eGroup, longRun});
+                await TestDeathResurrectionAdRewards.runReviveWhileAdPlaysTest(
+                    {page, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
             test('finished resurrection ad stores its played row with both dates', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestDeathResurrectionAdRewards.runPlayedRowTest({page, screenshots, gameConfig, e2eGroup, longRun});
+                await TestDeathResurrectionAdRewards.runPlayedRowTest(
+                    {page, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
             test('resurrection ad without reward item revives the player in town without item', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestDeathResurrectionAdRewards.runNoRewardItemTest({page, screenshots, gameConfig, e2eGroup, longRun});
+                await TestDeathResurrectionAdRewards.runNoRewardItemTest(
+                    {page, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
             test('ad ended before the provider minimum duration gives no reward', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestDeathResurrectionAdRewards.runEarlyAdEndTest({page, screenshots, gameConfig, e2eGroup, longRun});
+                await TestDeathResurrectionAdRewards.runEarlyAdEndTest(
+                    {page, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
             test('failed ad is not offered again and the player revives in town', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestDeathResurrectionAdRewards.runFailedAdNotOfferedAgainTest({page, screenshots, gameConfig, e2eGroup, longRun});
+                await TestDeathResurrectionAdRewards.runFailedAdNotOfferedAgainTest(
+                    {page, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
             test('another ad started by the dead player is not a resurrection ad', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestDeathResurrectionAdRewards.runOtherAdTest({page, screenshots, gameConfig, e2eGroup, longRun});
+                await TestDeathResurrectionAdRewards.runOtherAdTest(
+                    {page, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
         });
     }

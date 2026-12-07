@@ -236,15 +236,17 @@ class TestClanCrossServerStateSync extends BaseTest
                     [...servers.firstClan.players['1'].messages].pop(),
                     servers.firstClan.players['1'].playerSchema.privateData.clan,
                     servers.first.leaveEvents,
-                    Object.keys(firstSync.removedMembershipIds)
+                    Object.keys(firstSync.removedMembershipIds),
+                    servers.first.leaveEventsData
                 ],
                 [
                     [['1'], {}, [], ['502']],
                     {},
                     {act: TeamsConst.ACTIONS.CLAN_REMOVED, id: '1', listener: TeamsConst.CLAN_KEY},
                     false,
-                    [['1', true]],
-                    ['501', '502']
+                    [['reldens.clanLeaveBeforeSendUpdate', '1', true]],
+                    ['501', '502'],
+                    [[this.clanServers.leaveEventKeys, this.clanServers.ownerRemovedUpdate]]
                 ]
             );
         });

@@ -5,14 +5,17 @@
  * Tests the clan invites between the group players in their scene (TeamSteps players, ClanSteps with the clan rows of
  * the players preserved, the first player owning a clan created by the case): the owner invites from the target box and
  * the accepted invite stores the membership, updates both panels (no create form on the member; the owner and the member
- * get exactly two clan updates, one from the stats save of the joined player and one from the join, ISSUE #471) and sends the owner the
- * accepted line while an unrelated player gets nothing; a decline from the request box consumes the invite and sends
- * the rejected line; answers with no invite, a second accept and an accept after the disband
- * are rejected; an accept while in another clan leaves it first and an owner accepting another clan disbands its own;
+ * get exactly two clan updates, one from the stats save of the joined player and one from the join, ISSUE #471) and
+ * sends the owner the accepted line while an unrelated player gets nothing; a decline from the request box consumes the
+ * invite and sends the rejected line; answers with no invite, a second accept and an accept after the disband are
+ * rejected; an accept while in another clan leaves it first and an owner accepting another clan disbands its own;
  * invites from a player with no clan or to itself (the own id as a string or a number), to a member, or sent by a
  * member with the open invites off are rejected; open invites on shows the button to a member and off hides it, the
- * button is hidden for a member and for a
- * player with no clan; and a decline or an accept with the owner gone consume the invite.
+ * button is hidden for a member and for a player with no clan; and a decline or an accept with the owner gone (its clan
+ * unloaded from the server) consume the invite. A rejected invite or answer is read once the scene room finished the
+ * clan messages of the senders (MessageActionsSteps, the join with its stats save and clan updates runs whole in the
+ * room message actions), the exact join updates once the clan players rooms answered a ping too (ChatSteps.pingRooms),
+ * and a target box right after the target is set (the target box listeners run synchronously).
  *
  */
 
@@ -21,6 +24,7 @@ const { TeamSteps } = require('./helpers/team-steps');
 const { ClanSteps } = require('./helpers/clan-steps');
 const { ChatSteps } = require('./helpers/chat-steps');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
+const { MessageActionsSteps } = require('./helpers/message-actions-steps');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
@@ -33,16 +37,13 @@ class TestClansInvites
 {
 
     static OPEN_INVITES_PATH = 'client/clan/general/openInvites';
-    static SETTLE_MS = 1500;
     static JOIN_CLAN_UPDATES = 2;
     static CLAN_GROUP = 'clan';
 
     static async enter(context, playersCount = 2, configValues = {})
     {
         test.setTimeout(TimeConstants.forLongRun(TimeConstants.GAME_START * (playersCount + 3), context.longRun));
-        for(let configPath of Object.keys(configValues)){
-            await E2eSeedAndRestoreApi.overrideConfig(context.gameConfig, context.e2eGroup, configPath, configValues[configPath]);
-        }
+        await E2eSeedAndRestoreApi.overrideConfigs(context.gameConfig, context.e2eGroup, configValues);
         let players = await TeamSteps.enterPlayers(context, playersCount);
         await ClanSteps.preserveClanRows(context.gameConfig, context.e2eGroup, players);
         return {players, clanId: (await ClanSteps.createClan(players[0], 'E2eInvites'+Date.now())).id};
@@ -59,7 +60,18 @@ class TestClansInvites
             (targetSessionId) => window.reldens.getCurrentPlayer().setTargetPlayerById(targetSessionId),
             targetPlayer.sessionId
         );
-        await fromPlayer.page.waitForTimeout(TestClansInvites.SETTLE_MS);
+    }
+
+    static async sendClanMessagesHandled(context, senders, sentCount, sendMessages, act)
+    {
+        await MessageActionsSteps.sendRoomHandled(
+            context,
+            [...senders].shift().page,
+            senders.map(sender => sender.sessionId),
+            [act],
+            sentCount,
+            sendMessages
+        );
     }
 
     static clanInviteButton(targetPlayer)
@@ -76,14 +88,14 @@ class TestClansInvites
         for(let clanPlayer of players.slice(0, 2)){
             await RoomMessagesRecorder.start(clanPlayer.page);
         }
-        await players[1].page.locator('[id^="opt-accept-'+TeamsConst.CLAN_KEY+'"]').first().click({timeout: TimeConstants.SERVER_RESPONSE});
+        await TestClansInvites.sendClanMessagesHandled(context, [players[1]], 1, async () => {
+            await players[1].page.locator('[id^="opt-accept-'+TeamsConst.CLAN_KEY+'"]').first().click({
+                timeout: TimeConstants.SERVER_RESPONSE
+            });
+        }, TeamsConst.ACTIONS.CLAN_ACCEPTED);
         await ClanSteps.expectMembers(context.gameConfig, entered.clanId, [players[0].playerId, players[1].playerId], 'The invited player joins');
+        await ChatSteps.pingRooms(players.map(player => player.page));
         for(let clanPlayer of players.slice(0, 2)){
-            await expect.poll(
-                async () => (await RoomMessagesRecorder.fetchMessages(clanPlayer.page, TeamsConst.ACTIONS.CLAN_UPDATE)).length,
-                {message: clanPlayer.playerName+' gets the join clan updates', timeout: TimeConstants.SERVER_RESPONSE}
-            ).toBe(TestClansInvites.JOIN_CLAN_UPDATES);
-            await clanPlayer.page.waitForTimeout(TestClansInvites.SETTLE_MS);
             expect(
                 (await RoomMessagesRecorder.fetchMessages(clanPlayer.page, TeamsConst.ACTIONS.CLAN_UPDATE)).length,
                 clanPlayer.playerName+' gets each join clan update once (ISSUE #471)'
@@ -117,13 +129,15 @@ class TestClansInvites
     {
         let entered = await TestClansInvites.enter(context);
         let players = entered.players;
-        await ClanSteps.answer(players[1], entered.clanId, ClanSteps.DECLINE);
-        await ClanSteps.answer(players[1], entered.clanId, ClanSteps.ACCEPT);
-        await players[1].page.waitForTimeout(TestClansInvites.SETTLE_MS);
+        await TestClansInvites.sendClanMessagesHandled(context, [players[1]], 2, async () => {
+            await ClanSteps.answer(players[1], entered.clanId, ClanSteps.DECLINE);
+            await ClanSteps.answer(players[1], entered.clanId, ClanSteps.ACCEPT);
+        }, TeamsConst.ACTIONS.CLAN_ACCEPTED);
         await ClanSteps.expectMembers(context.gameConfig, entered.clanId, [players[0].playerId], 'No answer without invite');
         await ClanSteps.join(context.gameConfig, players[0], players[1], entered.clanId, [players[0].playerId, players[1].playerId]);
-        await ClanSteps.answer(players[1], entered.clanId, ClanSteps.ACCEPT);
-        await players[1].page.waitForTimeout(TestClansInvites.SETTLE_MS);
+        await TestClansInvites.sendClanMessagesHandled(context, [players[1]], 1, async () => {
+            await ClanSteps.answer(players[1], entered.clanId, ClanSteps.ACCEPT);
+        }, TeamsConst.ACTIONS.CLAN_ACCEPTED);
         expect((await ClanSteps.fetchStoredMemberships(context.gameConfig, players[1].playerId)).length, 'One membership').toBe(1);
     }
 
@@ -131,19 +145,22 @@ class TestClansInvites
     {
         let entered = await TestClansInvites.enter(context, 3);
         let players = entered.players;
-        await ClanSteps.invite(players[1], players[2]);
-        for(let ownPlayerId of [String(players[0].playerId), Number(players[0].playerId)]){
-            await ClanSteps.invite(players[0], {playerId: ownPlayerId});
-        }
-        await players[0].page.waitForTimeout(TestClansInvites.SETTLE_MS);
+        let inviters = players.slice(0, 2);
+        await TestClansInvites.sendClanMessagesHandled(context, inviters, 3, async () => {
+            await ClanSteps.invite(players[1], players[2]);
+            for(let ownPlayerId of [String(players[0].playerId), Number(players[0].playerId)]){
+                await ClanSteps.invite(players[0], {playerId: ownPlayerId});
+            }
+        }, TeamsConst.ACTIONS.CLAN_INVITE);
         expect(
             (await ClanSteps.fetchClans(context.gameConfig))[entered.clanId].pendingInvites,
             'No invite with no clan or to itself, with the own id as a string or a number'
         ).toEqual([]);
         await ClanSteps.join(context.gameConfig, players[0], players[1], entered.clanId, [players[0].playerId, players[1].playerId]);
-        await ClanSteps.invite(players[0], players[1]);
-        await ClanSteps.invite(players[1], players[2]);
-        await players[0].page.waitForTimeout(TestClansInvites.SETTLE_MS);
+        await TestClansInvites.sendClanMessagesHandled(context, inviters, 2, async () => {
+            await ClanSteps.invite(players[0], players[1]);
+            await ClanSteps.invite(players[1], players[2]);
+        }, TeamsConst.ACTIONS.CLAN_INVITE);
         expect(
             (await ClanSteps.fetchClans(context.gameConfig))[entered.clanId].pendingInvites,
             'No invite to a member, nor sent by a member with the open invites off'
@@ -189,13 +206,19 @@ class TestClansInvites
     {
         let entered = await TestClansInvites.enter(context, 3);
         let players = entered.players;
-        await ClanSteps.invite(players[0], players[1]);
-        await ClanSteps.invite(players[0], players[2]);
-        await players[0].page.waitForTimeout(TestClansInvites.SETTLE_MS);
+        await TestClansInvites.sendClanMessagesHandled(context, [players[0]], 2, async () => {
+            await ClanSteps.invite(players[0], players[1]);
+            await ClanSteps.invite(players[0], players[2]);
+        }, TeamsConst.ACTIONS.CLAN_INVITE);
         await players[0].page.reload();
-        await ClanSteps.answer(players[1], entered.clanId, ClanSteps.DECLINE);
-        await ClanSteps.answer(players[2], entered.clanId, ClanSteps.ACCEPT);
-        await players[1].page.waitForTimeout(TestClansInvites.SETTLE_MS);
+        await expect.poll(
+            async () => (await ClanSteps.fetchClans(context.gameConfig))[entered.clanId],
+            {message: 'The clan is unloaded with its owner gone', timeout: TimeConstants.SERVER_RESPONSE}
+        ).toBeUndefined();
+        await TestClansInvites.sendClanMessagesHandled(context, players.slice(1), 2, async () => {
+            await ClanSteps.answer(players[1], entered.clanId, ClanSteps.DECLINE);
+            await ClanSteps.answer(players[2], entered.clanId, ClanSteps.ACCEPT);
+        }, TeamsConst.ACTIONS.CLAN_ACCEPTED);
         expect(await ClanSteps.fetchStoredMemberships(context.gameConfig, players[2].playerId), 'No membership with the clan unloaded')
             .toEqual([]);
         let state = await TeamSteps.fetchState(context.gameConfig);

@@ -21,6 +21,7 @@ const { TradeSteps } = require('./helpers/trade-steps');
 const { ItemsSteps } = require('./helpers/items-steps');
 const { Login } = require('./helpers/login');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
+const { ServerEventsApi } = require('./helpers/server-events-api');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { ParallelSpecGroups } = require('./helpers/parallel-spec-groups');
@@ -65,9 +66,14 @@ class TestItemsRules
         let [player] = await TestItemsRules.enter(context);
         let potionQuantity = await TradeSteps.fetchQuantity(context, player, potionKey);
         await GameplayE2eStateApi.changeRoomCustomData(gameConfig, context.e2eGroup, roomName, {allActionsDisabled: true});
-        let potionId = await TradeSteps.sendItemAction(context, player, InventoryConst.ACTIONS.USE, potionKey);
-        let axeId = await TradeSteps.sendItemAction(context, player, InventoryConst.ACTIONS.EQUIP, gameConfig.e2eEquipableItemId);
-        await player.page.waitForTimeout(TradeSteps.SETTLE_MS);
+        let potionId = await TradeSteps.fetchItemId(context, player, potionKey);
+        let axeId = await TradeSteps.fetchItemId(context, player, gameConfig.e2eEquipableItemId);
+        await ServerEventsApi.sendAndAwaitSceneListeners(
+            context,
+            player.sessionId,
+            [{act: InventoryConst.ACTIONS.USE, 'idx': potionId}, {act: InventoryConst.ACTIONS.EQUIP, 'idx': axeId}],
+            'Every action disabled'
+        );
         expect(await TradeSteps.fetchQuantity(context, player, potionKey), 'No use with every action disabled').toBe(potionQuantity);
         await ItemsSteps.expectEquipped(context, player, axeId, false, 'No equip with every action disabled');
         await GameplayE2eStateApi.changeRoomCustomData(gameConfig, context.e2eGroup, roomName, {
@@ -107,8 +113,11 @@ class TestItemsRules
         let quantity = await TradeSteps.fetchQuantity(context, player, potionKey);
         await TradeSteps.sendItemAction(context, player, InventoryConst.ACTIONS.USE, potionKey);
         await TradeSteps.expectQuantity(context, player, potionKey, quantity - 1, 'The first use runs');
-        await TradeSteps.sendItemAction(context, player, InventoryConst.ACTIONS.USE, potionKey);
-        await player.page.waitForTimeout(TradeSteps.SETTLE_MS);
+        await TradeSteps.sendHandled(
+            context,
+            player,
+            async () => await TradeSteps.sendItemAction(context, player, InventoryConst.ACTIONS.USE, potionKey)
+        );
         expect(await TradeSteps.fetchQuantity(context, player, potionKey), 'A second use inside the use time out is refused')
             .toBe(quantity - 1);
     }
@@ -138,9 +147,13 @@ class TestItemsRules
         let [player] = await TestItemsRules.enter(context, 1, [{playerIndex: 0, itemKey: magicPotionKey, qty: 1}]);
         let baseMagic = await ItemsSteps.lowerStat(context, player, 'mp');
         let use = {act: InventoryConst.ACTIONS.USE, 'idx': await TradeSteps.fetchItemId(context, player, magicPotionKey)};
-        await RoomMessagesRecorder.sendMessages(player.page, [use, use]);
+        await TradeSteps.sendHandled(
+            context,
+            player,
+            async () => await RoomMessagesRecorder.sendMessages(player.page, [use, use]),
+            2
+        );
         await TradeSteps.expectQuantity(context, player, magicPotionKey, 0, 'The last unit is used');
-        await player.page.waitForTimeout(TradeSteps.SETTLE_MS);
         expect(
             (await ItemsSteps.fetchPlayer(context, player)).stats.mp,
             'Two uses of the last unit in the same tick add its value once'
@@ -162,7 +175,7 @@ class TestItemsRules
         await expect(actor.page.locator(Selectors.inventory.ui), 'The own panel closes on the use').toBeHidden({
             timeout: TimeConstants.SERVER_RESPONSE
         });
-        await observer.page.waitForTimeout(TradeSteps.SETTLE_MS);
+        await RoomMessagesRecorder.ping(observer.page);
         await expect(observer.page.locator(Selectors.inventory.ui), 'The other player panel stays open').toBeVisible();
         await expect.poll(
             async () => await observer.page.evaluate((animation) => {

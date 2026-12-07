@@ -27,7 +27,6 @@ const { TestCombatDeath } = require('./helpers/test-combat-death');
 const { Login } = require('./helpers/login');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
-const { ActionsConst } = require('../../lib/actions/constants');
 const { GameConst } = require('../../lib/game/constants');
 const { ObjectsConst } = require('../../lib/objects/constants');
 let test = BaseE2eTest.test;
@@ -36,28 +35,8 @@ let expect = BaseE2eTest.expect;
 class TestAutoRecoveryObservers
 {
 
-    static PLAYERS_PATH = ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.PLAYERS;
-    static OBJECTS_PATH = ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.OBJECTS;
     static LIFE_PROPERTY_KEY = 'hp';
-    static LOW_LIFE = 1;
     static OBSERVER_LIFE = 50;
-    static POLL_MS = 100;
-    static RECOVERY_WAIT_MS = 8000;
-    static MANUAL_IN_PLACE = Object.assign(
-        {[ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false},
-        DeathReviveSteps.MANUAL_REVIVE_CONFIG
-    );
-
-    static async startCase(context)
-    {
-        await AutoRecoverySteps.prepareFastRecovery(
-            context,
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryObservers.PLAYERS_PATH)
-        );
-        let secondContext = await DeathObserverSteps.loginBothInForest(context);
-        await AutoRecoverySteps.restartFastTicks(context);
-        return secondContext;
-    }
 
     static async fetchPlayer(gameConfig)
     {
@@ -75,8 +54,8 @@ class TestAutoRecoveryObservers
             async () => (await TestAutoRecoveryObservers.fetchPlayer(gameConfig)).life,
             {
                 message: 'The life must recover',
-                timeout: TestAutoRecoveryObservers.RECOVERY_WAIT_MS,
-                intervals: [TestAutoRecoveryObservers.POLL_MS]
+                timeout: AutoRecoverySteps.RECOVERY_WAIT_MS,
+                intervals: [AutoRecoverySteps.POLL_MS]
             }
         ).toBeGreaterThan(aboveLife);
         return (await TestAutoRecoveryObservers.fetchPlayer(gameConfig)).life;
@@ -89,17 +68,17 @@ class TestAutoRecoveryObservers
 
     static async runTeamPanelAndBarTest(context)
     {
-        await TestAutoRecoveryObservers.startCase(context);
+        await AutoRecoverySteps.startPlayersRecoveryForBoth(context);
         let firstSessionId = await DeathObserverSteps.fetchSessionId(context.page);
         await ObserverSteps.joinTeam(context, await DeathObserverSteps.fetchSessionId(context.secondPage));
         await context.secondPage.evaluate(
             (targetSessionId) => window.reldens.getCurrentPlayer().setTargetPlayerById(targetSessionId),
             firstSessionId
         );
-        await TestAutoRecoveryObservers.lowerLife(context.gameConfig, TestAutoRecoveryObservers.LOW_LIFE);
+        await TestAutoRecoveryObservers.lowerLife(context.gameConfig, AutoRecoverySteps.LOW_LIFE);
         let recoveredLife = await TestAutoRecoveryObservers.waitForRecovery(
             context.gameConfig,
-            TestAutoRecoveryObservers.LOW_LIFE
+            AutoRecoverySteps.LOW_LIFE
         );
         let firstPlayerId = await TestAutoRecoveryObservers.fetchPlayerId(
             context.gameConfig,
@@ -133,11 +112,11 @@ class TestAutoRecoveryObservers
             firstPlayerId,
             [firstPlayerId, secondPlayerId]
         );
-        await TestAutoRecoveryObservers.startCase(context);
-        await TestAutoRecoveryObservers.lowerLife(context.gameConfig, TestAutoRecoveryObservers.LOW_LIFE);
+        await AutoRecoverySteps.startPlayersRecoveryForBoth(context);
+        await TestAutoRecoveryObservers.lowerLife(context.gameConfig, AutoRecoverySteps.LOW_LIFE);
         let recoveredLife = await TestAutoRecoveryObservers.waitForRecovery(
             context.gameConfig,
-            TestAutoRecoveryObservers.LOW_LIFE
+            AutoRecoverySteps.LOW_LIFE
         );
         await expect.poll(
             async () => Number(await context.secondPage.locator(
@@ -149,10 +128,10 @@ class TestAutoRecoveryObservers
 
     static async runDialogKeptTest(context)
     {
-        let secondContext = await TestAutoRecoveryObservers.startCase(context);
+        let secondContext = await AutoRecoverySteps.startPlayersRecoveryForBoth(context);
         await ObserverSteps.openQuestNpcDialog(context.secondPage, secondContext.gameConfig);
-        await TestAutoRecoveryObservers.lowerLife(context.gameConfig, TestAutoRecoveryObservers.LOW_LIFE);
-        await TestAutoRecoveryObservers.waitForRecovery(context.gameConfig, TestAutoRecoveryObservers.LOW_LIFE);
+        await TestAutoRecoveryObservers.lowerLife(context.gameConfig, AutoRecoverySteps.LOW_LIFE);
+        await TestAutoRecoveryObservers.waitForRecovery(context.gameConfig, AutoRecoverySteps.LOW_LIFE);
         await context.secondPage.waitForTimeout(AutoRecoverySteps.FAST_TICK_MS);
         await expect(
             context.secondPage.locator(Selectors.npc.dialogue).filter({visible: true}),
@@ -162,7 +141,7 @@ class TestAutoRecoveryObservers
 
     static async runBattleKeptTest(context)
     {
-        let secondContext = await TestAutoRecoveryObservers.startCase(context);
+        let secondContext = await AutoRecoverySteps.startPlayersRecoveryForBoth(context);
         let bodyKey = (await RoomObjectsApi.fetchRoomObjects(context.gameConfig, Login.FOREST_ROOM_NAME)).find(
             roomObject => ObjectsConst.TYPE_ENEMY === roomObject.type
         ).bodyKey;
@@ -178,8 +157,8 @@ class TestAutoRecoveryObservers
             {inBattleWithPlayers: {[secondPlayerId]: true}}
         );
         await TestAutoRecoveryObservers.lowerLife(secondContext.gameConfig, TestAutoRecoveryObservers.OBSERVER_LIFE);
-        await TestAutoRecoveryObservers.lowerLife(context.gameConfig, TestAutoRecoveryObservers.LOW_LIFE);
-        await TestAutoRecoveryObservers.waitForRecovery(context.gameConfig, TestAutoRecoveryObservers.LOW_LIFE);
+        await TestAutoRecoveryObservers.lowerLife(context.gameConfig, AutoRecoverySteps.LOW_LIFE);
+        await TestAutoRecoveryObservers.waitForRecovery(context.gameConfig, AutoRecoverySteps.LOW_LIFE);
         await context.page.waitForTimeout(AutoRecoverySteps.FAST_TICK_MS);
         expect(
             (await TestAutoRecoveryObservers.fetchPlayer(secondContext.gameConfig)).life,
@@ -195,21 +174,21 @@ class TestAutoRecoveryObservers
 
     static async runDeadBoxKeptTest(context)
     {
-        await DeathReviveSteps.prepareDeath(context, TestAutoRecoveryObservers.MANUAL_IN_PLACE);
+        await DeathReviveSteps.prepareDeath(context, DeathReviveSteps.MANUAL_IN_PLACE_CONFIG);
         await AutoRecoverySteps.prepareFastRecovery(context, Object.assign(
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryObservers.PLAYERS_PATH),
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryObservers.OBJECTS_PATH)
+            AutoRecoverySteps.fastRecoveryConfig(AutoRecoverySteps.PLAYERS_PATH),
+            AutoRecoverySteps.fastRecoveryConfig(AutoRecoverySteps.OBJECTS_PATH)
         ));
         let secondContext = await DeathObserverSteps.loginBothInForest(context);
         await TestCombatDeath.killPlayerAgain(context.page, context.gameConfig, TimeConstants.ENEMY_KILL);
         let [bodyKey] = await AutoRecoverySteps.keepPassiveEnemies(context.gameConfig, 1);
-        await TestAutoRecoveryObservers.lowerLife(secondContext.gameConfig, TestAutoRecoveryObservers.LOW_LIFE);
+        await TestAutoRecoveryObservers.lowerLife(secondContext.gameConfig, AutoRecoverySteps.LOW_LIFE);
         let lowered = await GameplayE2eStateApi.setEnemyBodyLife(context.gameConfig, Login.FOREST_ROOM_NAME, bodyKey, 1);
         expect(lowered.life, 'The enemy life must be lowered: '+lowered.error).toBe(1);
-        await TestAutoRecoveryObservers.waitForRecovery(secondContext.gameConfig, TestAutoRecoveryObservers.LOW_LIFE);
+        await TestAutoRecoveryObservers.waitForRecovery(secondContext.gameConfig, AutoRecoverySteps.LOW_LIFE);
         await expect.poll(
             async () => (await GameplayE2eStateApi.fetchEnemyLife(context.gameConfig, Login.FOREST_ROOM_NAME, bodyKey)).life,
-            {message: 'The enemy recovers', timeout: TestAutoRecoveryObservers.RECOVERY_WAIT_MS}
+            {message: 'The enemy recovers', timeout: AutoRecoverySteps.RECOVERY_WAIT_MS}
         ).toBeGreaterThan(1);
         await expect(context.page.locator(Selectors.gameOver.box), 'The dead player box stays open').toBeVisible();
         let deadPlayer = await TestAutoRecoveryObservers.fetchPlayer(context.gameConfig);

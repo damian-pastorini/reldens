@@ -2,31 +2,35 @@
  *
  * Reldens - Test Death Leave And Return
  *
- * Tests a dead player that leaves the game before its revive (DeathReviveSteps kills it in the forest with a real enemy
- * hit): its death is kept by player ID, so once the game over time passed offline its stored life is revived to its base
- * value where it died with the death teleport off and in the town with it on (ISSUE #47), and a carried restoration item
- * is not consumed; a player that logs in again after leaving dead (a 20 seconds game over time with the manual revive,
- * so the login always lands inside it) joins the forest dead with one game over box telling only the seconds left, with
- * the players last state handler of the forest off and on (on, the player is still dead once the handler time passed);
- * a reload during the manual revive wait joins dead with the wait box and then shows the revive button once the time
- * left passed; a reload while the resurrection ad plays (with the 20 seconds game over time) gives no item, leaves its
- * played row open and the restored death offers the ad again, which revives the player in the forest; and the dead
- * player logged in from a second
- * browser ends the first session, whose tab shows the session ended modal, and the death restored in the new session
- * revives it once after the time left (the revived player logged in again from a second browser gets the same modal on
- * the first tab).
+ * Tests a dead player that leaves the game before its revive (DeathReviveSteps kills it in the forest with a real
+ * enemy hit): its death is kept by player ID, so once the game over time passed offline its stored life is revived to
+ * its base value where it died with the death teleport off and in the town with it on (ISSUE #47), and a carried
+ * restoration item is not consumed; a player that logs in again after leaving dead (a 20 seconds game over time with
+ * the manual revive, so the login always lands inside it, at least one second after the kill so a restarted wait would
+ * show more seconds than the time left) joins the forest dead with one game over box telling only the seconds left,
+ * with the players last state handler of the forest off and on (on, the player is still dead once a server wait of the
+ * handler time ran every earlier timer); a reload during the manual revive wait joins dead with the wait box and then
+ * shows the revive button once the time left passed; a reload while the resurrection ad plays (with the 20 seconds game
+ * over time, the ad start handled and the reloaded session removed from the forest) gives no item, leaves its played
+ * row open and the restored death offers the ad again, which revives the player in the forest once its game over time
+ * from the kill passed (a server wait up to that time ran the restored death timer); and the dead player
+ * logged in from a second browser ends the first session, whose tab shows the session ended modal, and the death
+ * restored in the new session revives it once after the time left (one death resolution, DeathResolutionSteps, once a
+ * server wait of the game over time ran its timer, the removed session timer is cleared) (the revived player logged in
+ * again from a second browser gets the same modal on the first tab).
  *
  */
 
 const { BaseE2eTest } = require('./base-e2e-test');
 const { DeathReviveSteps } = require('./helpers/death-revive-steps');
-const { DeathReviveShowcase } = require('./helpers/death-revive-showcase');
 const { DeathResurrectionAdSteps } = require('./helpers/death-resurrection-ad-steps');
 const { AdMessagesPlayer } = require('./helpers/ad-messages-player');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { ForestEnemyKill } = require('./helpers/forest-enemy-kill');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
+const { ServerTimersSteps } = require('./helpers/server-timers-steps');
+const { DeathResolutionSteps } = require('./helpers/death-resolution-steps');
 const { Navigation } = require('./helpers/navigation');
 const { LoginServerApi } = require('./helpers/login-server-api');
 const { Login } = require('./helpers/login');
@@ -41,17 +45,11 @@ let expect = BaseE2eTest.expect;
 class TestDeathLeaveAndReturn
 {
 
-    static QUIET_MS = 1500;
     static STATE_HANDLER_MS = 2000;
-    static TELEPORT_OFF = {[ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false};
-    static MANUAL_IN_PLACE = Object.assign(
-        {[ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false},
-        {[ActionsConst.DEATH.CONFIG_PATHS.AUTO_REVIVE]: false}
-    );
     static REJOIN_GAME_OVER_TIME_OUT = 20000;
     static REJOIN_DEATH = Object.assign(
         {[ActionsConst.DEATH.CONFIG_PATHS.GAME_OVER_TIME_OUT]: TestDeathLeaveAndReturn.REJOIN_GAME_OVER_TIME_OUT},
-        TestDeathLeaveAndReturn.MANUAL_IN_PLACE
+        DeathReviveSteps.MANUAL_IN_PLACE_CONFIG
     );
 
     static async expectRevivedOffline(context, roomName)
@@ -66,7 +64,7 @@ class TestDeathLeaveAndReturn
             async () => await ForestEnemyKill.fetchStoredLife(gameConfig, gameConfig.e2ePlayerName),
             {
                 message: 'The stored life is revived to its base value once the game over time passed offline',
-                timeout: context.gameOverTimeOut + TestDeathLeaveAndReturn.QUIET_MS + TimeConstants.SERVER_RESPONSE
+                timeout: context.gameOverTimeOut + TimeConstants.SERVER_RESPONSE
             }
         ).toBe(baseLife);
         expect(
@@ -133,7 +131,7 @@ class TestDeathLeaveAndReturn
         return closedRoomSends;
     }
 
-    static async expectFirstSessionRemoved(context, closedRoomSends)
+    static async expectForestSessions(context, sessionsCount, message)
     {
         await expect.poll(
             async () => await LoginServerApi.fetchPlayersInRoom(
@@ -141,8 +139,13 @@ class TestDeathLeaveAndReturn
                 Login.FOREST_ROOM_NAME,
                 context.gameConfig.e2ePlayerName
             ),
-            {message: 'The first session is removed from the forest', timeout: TimeConstants.SERVER_RESPONSE}
-        ).toBe(1);
+            {message, timeout: TimeConstants.SERVER_RESPONSE}
+        ).toBe(sessionsCount);
+    }
+
+    static async expectFirstSessionRemoved(context, closedRoomSends)
+    {
+        await TestDeathLeaveAndReturn.expectForestSessions(context, 1, 'The first session is removed from the forest');
         await expect.poll(
             async () => Object.assign(await context.page.evaluate((selectors) => ({
                 message: String(document.querySelector(selectors.message)?.textContent || '').trim(),
@@ -160,7 +163,7 @@ class TestDeathLeaveAndReturn
 
     static async runOfflineReviveInPlaceTest(context)
     {
-        await DeathReviveSteps.killPlayerCarryingItems(context, TestDeathLeaveAndReturn.TELEPORT_OFF, 0);
+        await DeathReviveSteps.killPlayerCarryingItems(context, DeathReviveSteps.TELEPORT_OFF, 0);
         await TestDeathLeaveAndReturn.expectRevivedOffline(context, Login.FOREST_ROOM_NAME);
     }
 
@@ -209,7 +212,7 @@ class TestDeathLeaveAndReturn
                 );
             }
         });
-        await context.page.waitForTimeout(TestDeathLeaveAndReturn.STATE_HANDLER_MS + TestDeathLeaveAndReturn.QUIET_MS);
+        await ServerTimersSteps.waitServerTimers(context, TestDeathLeaveAndReturn.STATE_HANDLER_MS);
         expect(
             (await DeathReviveSteps.fetchPlayer(context, Login.FOREST_ROOM_NAME)).inState,
             'The player stays dead once the state handler time passed'
@@ -219,8 +222,10 @@ class TestDeathLeaveAndReturn
     static async runReloadDuringWaitTest(context)
     {
         await TestDeathLeaveAndReturn.killAndRejoinDead(context, async () => await context.page.reload());
-        await expect(context.page.locator(Selectors.gameOver.reviveButton), 'The revive button once the time left passed')
-            .toHaveCount(1, {timeout: context.gameOverTimeOut + TimeConstants.SERVER_RESPONSE});
+        await expect(
+            context.page.locator(Selectors.gameOver.reviveButton),
+            'The revive button once the time left passed'
+        ).toHaveCount(1, {timeout: context.gameOverTimeOut + TimeConstants.SERVER_RESPONSE});
         await expect(context.page.locator(Selectors.gameOver.box), 'The same single game over box').toHaveCount(1);
     }
 
@@ -229,33 +234,42 @@ class TestDeathLeaveAndReturn
         let adDeath = await DeathResurrectionAdSteps.killWithResurrectionAd(context, {
             [ActionsConst.DEATH.CONFIG_PATHS.GAME_OVER_TIME_OUT]: TestDeathLeaveAndReturn.REJOIN_GAME_OVER_TIME_OUT
         }, 0);
+        let reviveDueAt = Date.now() + TestDeathLeaveAndReturn.REJOIN_GAME_OVER_TIME_OUT;
         test.setTimeout(test.info().timeout + TestDeathLeaveAndReturn.REJOIN_GAME_OVER_TIME_OUT);
         await DeathReviveSteps.expectTownGameOverMessage(context, 1);
-        await DeathReviveShowcase.clickButton(context, Selectors.gameOver.resurrectionAdButton);
-        await expect(context.page.locator(AdMessagesPlayer.AD_OVERLAY_SELECTOR), 'The ad plays').toBeVisible(
-            {timeout: adDeath.adTimeout}
-        );
+        await DeathResurrectionAdSteps.countForestAdMessages(context, adDeath);
+        await DeathResurrectionAdSteps.clickAd(context, adDeath);
+        await DeathResurrectionAdSteps.expectForestAdMessagesHandled(context, 1, 'The ad start before the reload');
         await context.page.reload();
-        await context.page.waitForTimeout(adDeath.resurrectionAd.minimumDurationMs + AdMessagesPlayer.PLAY_MARGIN_MS);
+        await TestDeathLeaveAndReturn.expectForestSessions(context, 0, 'The reload ended the session playing the ad');
         await DeathReviveSteps.expectRestorationItemQuantity(context, adDeath.restorationItemKey, 0);
         let playedAds = await DeathResurrectionAdSteps.fetchPlayedAds(context, adDeath.resurrectionAd.id);
-        expect(playedAds.map(playedAd => Boolean(playedAd.ended_at)), 'The played ad row is left open').toEqual([false]);
+        expect(
+            playedAds.map(playedAd => Boolean(playedAd.ended_at)),
+            'The played ad row is left open'
+        ).toEqual([false]);
         await TestDeathLeaveAndReturn.loginAgainInForest(context, context.page);
         await AdMessagesPlayer.waitForProviderReady(context.page, adDeath.adTimeout);
-        await DeathResurrectionAdSteps.playAdAndExpectRevivedInForest(context, adDeath);
+        await DeathResurrectionAdSteps.playAdAndExpectRevivedInForest(context, adDeath, reviveDueAt);
     }
 
     static async runSecondBrowserLoginTest(context)
     {
-        await DeathReviveSteps.killPlayerCarryingItems(context, TestDeathLeaveAndReturn.TELEPORT_OFF, 0);
+        await DeathReviveSteps.killPlayerCarryingItems(context, DeathReviveSteps.TELEPORT_OFF, 0);
+        await DeathResolutionSteps.countResolutions(context);
         let closedRoomSends = TestDeathLeaveAndReturn.recordClosedRoomSends(context.page);
         await TestDeathLeaveAndReturn.loginAgainInForest(context, context.secondPage);
         await TestDeathLeaveAndReturn.expectFirstSessionRemoved(context, closedRoomSends);
         await RoomMessagesRecorder.start(context.secondPage);
-        await context.secondPage.waitForTimeout(context.gameOverTimeOut + TestDeathLeaveAndReturn.QUIET_MS);
+        await DeathResolutionSteps.expectOneResolutionAfter(
+            context,
+            context.gameOverTimeOut,
+            'The death restored in the new session'
+        );
         expect(
             {
-                revivedMessages: (await RoomMessagesRecorder.fetchMessages(context.secondPage, GameConst.REVIVED)).length,
+                revivedMessages: (await RoomMessagesRecorder.fetchReceived(context.secondPage, GameConst.REVIVED))
+                    .length,
                 hasLife: 0 < (await DeathReviveSteps.fetchPlayer(context, Login.FOREST_ROOM_NAME)).life
             },
             'The death restored in the new session revives it once, the ended session timer never revives it again'
@@ -264,7 +278,7 @@ class TestDeathLeaveAndReturn
 
     static async runRevivedSecondBrowserLoginTest(context)
     {
-        await DeathReviveSteps.killPlayerCarryingItems(context, TestDeathLeaveAndReturn.TELEPORT_OFF, 0);
+        await DeathReviveSteps.killPlayerCarryingItems(context, DeathReviveSteps.TELEPORT_OFF, 0);
         await DeathReviveSteps.expectAliveInForest(context);
         let closedRoomSends = TestDeathLeaveAndReturn.recordClosedRoomSends(context.page);
         let rejoinedPlayer = await TestDeathLeaveAndReturn.loginAgainInForest(context, context.secondPage);
@@ -281,13 +295,19 @@ class TestDeathLeaveAndReturn
                 );
             });
             test('dead player that leaves with the teleport off is revived offline where it died after the game over time', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestDeathLeaveAndReturn.runOfflineReviveInPlaceTest({page, screenshots, gameConfig, e2eGroup, longRun});
+                await TestDeathLeaveAndReturn.runOfflineReviveInPlaceTest(
+                    {page, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
             test('dead player that leaves with the teleport on is revived offline in the town after the game over time', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestDeathLeaveAndReturn.runOfflineReviveInTownTest({page, screenshots, gameConfig, e2eGroup, longRun});
+                await TestDeathLeaveAndReturn.runOfflineReviveInTownTest(
+                    {page, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
             test('dead player that leaves is revived offline in the town and keeps its auto consumed restoration item', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestDeathLeaveAndReturn.runItemKeptAfterLeavingTest({page, screenshots, gameConfig, e2eGroup, longRun});
+                await TestDeathLeaveAndReturn.runItemKeptAfterLeavingTest(
+                    {page, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
             test('player that left dead logs in again to the forest dead with the game over time left and the state handler off', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestDeathLeaveAndReturn.runRejoinStateHandlerOffTest(
@@ -300,10 +320,14 @@ class TestDeathLeaveAndReturn
                 );
             });
             test('reload during the manual revive wait joins dead with the wait box and then the revive button', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestDeathLeaveAndReturn.runReloadDuringWaitTest({page, screenshots, gameConfig, e2eGroup, longRun});
+                await TestDeathLeaveAndReturn.runReloadDuringWaitTest(
+                    {page, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
             test('reload while the resurrection ad plays gives no item and the restored death offers the ad again', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestDeathLeaveAndReturn.runReloadWhileAdPlaysTest({page, screenshots, gameConfig, e2eGroup, longRun});
+                await TestDeathLeaveAndReturn.runReloadWhileAdPlaysTest(
+                    {page, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
             test('dead player logged in from a second browser ends the first session and its restored death revives it once', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestDeathLeaveAndReturn.runSecondBrowserLoginTest(

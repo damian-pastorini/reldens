@@ -7,7 +7,10 @@
  * recorded), the fetch route dispatcher wired to both servers, and the two servers with the member online on the
  * second one, sent as a login does it (the local clan update and the awaited servers update); it also maps the remote
  * memberships of a group and makes the first server receive an update of the second one listing the member with its
- * removed membership (502), then one listing a new membership (503).
+ * removed membership (502), then one listing a new membership (503). Each server records its member removed update
+ * events, "reldens.clanRemoveMemberBeforeSendUpdate" (ClanLeave) and "reldens.clanLeaveBeforeSendUpdate" (a members
+ * change applied from another server), with the event name, the player ID and disband flag, and the sorted event keys
+ * with the removed update.
  *
  */
 
@@ -37,6 +40,22 @@ class ClanServersBuilder
         ];
         /** @type {Object<string, string>} */
         this.roomsServers = {'reldens-town': this.firstServerUrl, 'reldens-house-2': this.secondServerUrl};
+        /** @type {Array<string>} */
+        this.leaveEventKeys = [
+            'currentClan',
+            'disbandClan',
+            'playerId',
+            'playerSchema',
+            'sendUpdate',
+            'singleRemoveId',
+            'teamsPlugin'
+        ];
+        /** @type {Object} */
+        this.ownerRemovedUpdate = {act: TeamsConst.ACTIONS.CLAN_REMOVED, id: '1', listener: TeamsConst.CLAN_KEY};
+        /** @type {string} */
+        this.removeMemberEvent = 'reldens.clanRemoveMemberBeforeSendUpdate';
+        /** @type {Array<string>} */
+        this.memberRemovedEvents = [this.removeMemberEvent, 'reldens.clanLeaveBeforeSendUpdate'];
     }
 
     /**
@@ -47,13 +66,16 @@ class ClanServersBuilder
     createServer(serverSelfUrl, roomsServers = this.roomsServers)
     {
         let leaveEvents = [];
+        let leaveEventsData = [];
         let teamsPlugin = ClanFixturesBuilder.createTeamsPlugin({
             events: {
-                emit: async (eventName, eventData) => 'reldens.clanLeaveBeforeSendUpdate' === eventName
-                    && leaveEvents.push([eventData.playerId, eventData.disbandClan])
+                emit: async (eventName, eventData) => this.memberRemovedEvents.includes(eventName)
+                    && leaveEvents.push([eventName, eventData.playerId, eventData.disbandClan])
+                    && leaveEventsData.push([Object.keys(eventData).sort(), eventData.sendUpdate])
             },
             storedClanModel: false,
-            leaveEvents
+            leaveEvents,
+            leaveEventsData
         });
         teamsPlugin.dataServer = {getEntity: () => ({
             loadByIdWithRelations: async () => teamsPlugin.storedClanModel,

@@ -12,7 +12,6 @@
  *
  */
 
-const timersPromises = require('node:timers/promises');
 const { BaseTest } = require('./base-test');
 const { TimingObjectBuilder } = require('./fixtures/timing-object-builder');
 const { GameplayPlayerBuilder } = require('./fixtures/gameplay-player-builder');
@@ -157,8 +156,8 @@ class TestTimingObjectLock extends BaseTest
                 this.timingBuilder.shortTimingDuration,
                 this.lockedConfig
             );
-            timingSetup.timingObject.startTiming(timingSetup.client, timingSetup.room, timingSetup.playerSchema);
-            await timersPromises.setTimeout(this.timingBuilder.checksWaitMs);
+            await this.timingBuilder.startCapturedTiming(timingSetup);
+            await this.timingBuilder.endTiming(timingSetup);
             this.timingBuilder.assertFreedTiming(this.assert, timingSetup, ['timingStart', 'timingComplete']);
             this.assert.deepStrictEqual(timingSetup.addedItems, ['ore']);
             this.assert.strictEqual(timingSetup.playerSchema.getPrivate(ObjectsConst.TIMING_MOVEMENT_LOCKED), null);

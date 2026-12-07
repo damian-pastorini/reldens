@@ -4,6 +4,9 @@
  *
  * Tests the redirect of a logged administrator asking a path of its role black list: the local referer of the panel is
  * followed, and a request with an invalid referer, an external one or a local one outside the panel goes to the login.
+ * The list is filled in place on the panel serverAdmin.blackList, where a project RELDENS_BLOCKED_ADMIN listener of
+ * "reldens.afterCreateAdminManager" writes it, and the server start emits that event once with its server manager
+ * after the panel setup (recorded by the startup group of ServerEventsRecorder, ISSUE #599 kept).
  *
  */
 
@@ -11,6 +14,8 @@ const { BaseE2eTest } = require('./base-e2e-test');
 const { AdminPanelSession } = require('./helpers/admin-panel-session');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { SecurityApi } = require('./helpers/security-api');
+const { ServerEventsApi } = require('./helpers/server-events-api');
+const { ServerEventsRecorder } = require('./helpers/server-events-recorder');
 let test = BaseE2eTest.test;
 let expect = BaseE2eTest.expect;
 
@@ -60,9 +65,23 @@ class TestAdminRoleBlackList
         await screenshots.capture(page, 'black-list-rejected-referers');
     }
 
+    static async runAdminCreatedEventTest(gameConfig)
+    {
+        let startupContext = {gameConfig, e2eGroup: ServerEventsRecorder.STARTUP_GROUP};
+        expect(
+            (await ServerEventsApi.fetchRecorded(startupContext, 'reldens.afterCreateAdminManager')).map(
+                eventArguments => [eventArguments.length, Object.keys(eventArguments[0])]
+            ),
+            'The server start tells the created admin panel once with its server manager'
+        ).toEqual([[1, ['serverManager']]]);
+    }
+
     static run()
     {
         test.describe('Admin Role Black List', () => {
+            test('the server start emits the created admin panel event once for its black list listeners (ISSUE #599 kept)', async ({ gameConfig }) => {
+                await TestAdminRoleBlackList.runAdminCreatedEventTest(gameConfig);
+            });
             test('black listed path follows a referer of the panel', async ({ page, screenshots, gameConfig, longRun }) => {
                 await TestAdminRoleBlackList.runLocalRefererTest(page, screenshots, gameConfig, longRun);
             });

@@ -2,8 +2,10 @@
  *
  * Reldens - Test Exchange Processor Equipped
  *
- * Tests Processor.add with the real items managers and the sword of the growth builder: an equipped item sent to the
- * exchange (a tampered trade add) is refused and stays out of the offer, and the same item unequipped is pushed.
+ * Tests Processor.init and Processor.add with the real items managers and the sword of the growth builder: an exchange
+ * without the server events manager is not created (the exchange given the inventory events manager otherwise); an
+ * equipped item sent to the exchange (a tampered trade add) is refused and stays out of the offer, and the same item
+ * unequipped is pushed.
  *
  */
 
@@ -35,11 +37,26 @@ class TestExchangeProcessorEquipped extends BaseTest
             from: setup.inventoryManager,
             to: this.builder.createSetup([]).inventoryManager,
             exchangeRequirementsA: new RequirementsCollection(),
-            exchangeRewardsB: new RewardsCollection()
+            exchangeRewardsB: new RewardsCollection(),
+            eventsManager: setup.inventoryManager.events
         });
         let pushResult = await Processor.add({data: {itemId: swordId, qty: 1}, transaction, inventoryKey: 'A'});
         this.lastExchangeError = transaction.lastError;
         return [setup.sword.equipped, pushResult, Object.keys(transaction.exchangeBetween.A)];
+    }
+
+    async testAnExchangeWithoutTheEventsManagerIsNotCreated()
+    {
+        await this.test('an exchange without the server events manager is not created', async () => {
+            this.assert.strictEqual(
+                await Processor.init({
+                    data: {},
+                    from: this.builder.createSetup([]).inventoryManager,
+                    to: this.builder.createSetup([]).inventoryManager
+                }),
+                false
+            );
+        });
     }
 
     async testAnEquippedItemIsNeverPushedForExchange()

@@ -634,7 +634,8 @@ The current player's lifebar visibility is controlled by `showCurrentPlayer` con
 - `reldens.playersOnRemove`: Removes player lifebar on disconnect
 - `reldens.playerEngineAddPlayer`: Processes queued lifebar messages
 - `reldens.createAnimationAfter`: Draws object lifebars
-- `reldens.objectBodyChanged`: Updates object lifebar
+- `reldens.objectBodyChanged`: Updates object lifebar (object animation position update)
+- `reldens.bulletBodyPositionChanged`: Updates object lifebar (bullet position update, same callback)
 - `reldens.gameEngineShowTarget`: Shows target lifebar on click
 - `reldens.gameEngineClearTarget`: Hides previous target lifebar
 

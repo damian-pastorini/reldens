@@ -8,13 +8,14 @@
  * scene and one in another scene and is also shown in the general tab; and after a scene change (the player placed on
  * the change point of its room) the player is announced to the new scene players, still gets each global and private
  * message once and no longer gets the old room messages (the chat cooldown is 0 for the group, so the server never
- * rejects the second message of the sender when the two arrive less than the cooldown apart on a loaded machine).
+ * rejects the second message of the sender when the two arrive less than the cooldown apart on a loaded machine). A
+ * message that must not arrive is checked once the server handled it and every earlier message reached the other client
+ * (ChatSteps.sendHandled, ChatSteps.pingRooms).
  *
  */
 
 const { BaseE2eTest } = require('./base-e2e-test');
 const { ChatSteps } = require('./helpers/chat-steps');
-const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { RoomObjectsApi } = require('./helpers/room-objects-api');
 const { Navigation } = require('./helpers/navigation');
 const { Login } = require('./helpers/login');
@@ -26,9 +27,6 @@ let expect = BaseE2eTest.expect;
 
 class TestChatScenes
 {
-
-    static COOLDOWN_PATH = 'server/chat/messages/cooldownMs';
-    static SETTLE_MS = 1500;
 
     static async enterTwoScenes(context)
     {
@@ -46,7 +44,7 @@ class TestChatScenes
         await ChatSteps.sendText(context.page, text);
         await expect.poll(async () => await ChatSteps.fetchTexts(context.page, ChatConst.TYPES.MESSAGE), {timeout: TimeConstants.SERVER_RESPONSE})
             .toEqual([text]);
-        await context.secondPage.waitForTimeout(TestChatScenes.SETTLE_MS);
+        await ChatSteps.pingRooms([context.secondPage]);
         expect(await ChatSteps.fetchTexts(context.secondPage, ChatConst.TYPES.MESSAGE), 'Another scene gets nothing').toEqual([]);
     }
 
@@ -82,7 +80,7 @@ class TestChatScenes
     static async runSceneChangeTest(context)
     {
         test.setTimeout(TimeConstants.forLongRun(TimeConstants.GAME_START * 4, context.longRun));
-        await E2eSeedAndRestoreApi.overrideConfig(context.gameConfig, context.e2eGroup, TestChatScenes.COOLDOWN_PATH, 0);
+        await ChatSteps.setPassedCooldown(context, 0);
         let secondGameConfig = Login.fetchSecondPlayerConfig(context.gameConfig);
         await Login.startConfigPlayer(context.page, context.gameConfig, context.longRun, Login.TOWN_ROOM_NAME);
         await Login.startConfigPlayer(context.secondPage, secondGameConfig, context.longRun, Login.FOREST_ROOM_NAME);
@@ -97,11 +95,18 @@ class TestChatScenes
         }).toEqual([ChatConst.SNIPPETS.JOINED_ROOM]);
         await ChatSteps.recordChat(context.secondPage);
         let text = 'e2e-after-change-'+Date.now();
-        await ChatSteps.sendText(thirdClient.clientPage, '#'+text);
-        await ChatSteps.sendText(thirdClient.clientPage, '@'+secondGameConfig.e2ePlayerName+' '+text);
+        await ChatSteps.sendHandled(context, thirdClient.clientPage, async () => {
+            await ChatSteps.sendText(thirdClient.clientPage, '#'+text);
+            await ChatSteps.sendText(thirdClient.clientPage, '@'+secondGameConfig.e2ePlayerName+' '+text);
+        }, 0, [context.secondPage]);
         await Login.startConfigPlayer(context.page, context.gameConfig, context.longRun, Login.FOREST_ROOM_NAME);
-        await ChatSteps.sendText(context.page, text+'-old-room');
-        await context.secondPage.waitForTimeout(TestChatScenes.SETTLE_MS);
+        await ChatSteps.sendHandled(
+            context,
+            context.page,
+            async () => await ChatSteps.sendText(context.page, text+'-old-room'),
+            1,
+            [context.secondPage]
+        );
         expect(await ChatSteps.fetchTexts(context.secondPage).then(texts => texts.filter(found => -1 !== found.indexOf(text))), 'Each message once and no old room message')
             .toEqual([text, text]);
         await thirdClient.clientContext.close();

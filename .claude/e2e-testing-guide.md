@@ -704,13 +704,13 @@ placements wait for the client sprite on the placed position, not only for the s
   `/api/e2e/live-objects/object-property`): the stored title and content, the close and the pause list, the
   interaction out of reach or disallowed, the real canvas click; the dialogs of several players and the scene change;
   and the healer, weapons master and quest NPC options with their answers and items
-- `test-trader-shop.spec.js` and `test-trader-rules.spec.js` (exclusive) - the town trader Gimly
-  (`helpers/trader-steps.js`, the player inventory preserved and the traded quantities set on the live inventory, the
-  prices and rewards read from the stored rows): the real Buy and Sell buttons, the cart, the confirmed texts, the
-  bought and sold items stored and kept after a new login; the refused items without coins or with invalid
-  quantities, the unknown actions and sub actions, a sub action with no transaction (the live trader transactions
-  cleared first, ISSUE #356), a confirm after the close, out of reach with and without the close, two players at once,
-  one player closing while the other confirms and the clean shop after a new login
+- `test-trader-shop.spec.js`, `test-trader-shop-sales.spec.js` and `test-trader-rules.spec.js` (exclusive) - the town
+  trader Gimly (`helpers/trader-steps.js`, the player inventory preserved and the traded quantities set on the live
+  inventory, the prices and rewards read from the stored rows): the real Buy and Sell buttons, the cart, the confirmed
+  texts, the bought items stored and kept after a new login, the sold items and the sell list; the refused items
+  without coins or with invalid quantities, the unknown actions and sub actions, a sub action with no transaction (the
+  live trader transactions cleared first, ISSUE #356), a confirm after the close, out of reach with and without the
+  close, two players at once, one player closing while the other confirms and the clean shop after a new login
 - `test-animation-objects.spec.js` (exclusive) - the town house door run on hit and visible to the room (both clients
   play it, the other client rewinds and pauses it after its stored restart time) or changed to be visible only to the
   player, and Alfred run on action visible only to the player or changed to the room (the animation messages recorded
@@ -745,9 +745,9 @@ placements wait for the client sprite on the placed position, not only for the s
   the member changes the scene (its join to the next room held by a `page.route()` on the matchmake request) and a team
   update received before the UI scene exists (`POST /api/e2e/teams/changing-room-record` seeds the scene change record
   of a logged out player); the cases that end with a team of three disband it before the pages close
-- `test-teams-cancelled-events.spec.js` (exclusive) - every cancellable team and clan event cancelled for the group
-  (`TeamSteps.cancelEvent()`, `POST /api/e2e/live-objects/cancel-event` with the flag of that event); the clan cases wait
-  for the cancelled run of the event (`TeamSteps.waitForCancelled()` reads the count of every cancelled event from
+- `test-teams-cancelled-events.spec.js` and `test-clans-cancelled-events.spec.js` (exclusive) - every cancellable team
+  and clan event cancelled for the group (`TeamSteps.cancelEvent()`, `POST /api/e2e/live-objects/cancel-event` with the
+  flag of that event); the clan cases wait for the cancelled run of the event (`TeamSteps.waitForCancelled()` reads the count of every cancelled event from
   `GET /api/e2e/live-objects/cancelled-events`) instead of a fixed pause
 - `test-clans-members.spec.js` and `test-clans-sessions.spec.js` (exclusive) - the clan leave, remove and disband
   flows, the members across reloads, scene changes and logins, and the clan lines. `ClanSteps.enterWithClan()` seeds a

@@ -235,9 +235,20 @@ class TestClanDroppedMemberMemberships extends BaseTest
                     removeResult,
                     Object.keys(servers.firstClan.clan.players),
                     Object.keys(servers.firstClan.clan.members),
+                    servers.first.leaveEvents,
+                    servers.first.leaveEventsData,
                     ...this.clanServers.receiveMemberUpdates(servers)
                 ],
-                [true, ['1'], ['1'], ['502'], {}, {2: '503'}]
+                [
+                    true,
+                    ['1'],
+                    ['1'],
+                    [[this.clanServers.removeMemberEvent, '2', false]],
+                    [[this.clanServers.leaveEventKeys, this.clanServers.ownerRemovedUpdate]],
+                    ['502'],
+                    {},
+                    {2: '503'}
+                ]
             );
         });
     }

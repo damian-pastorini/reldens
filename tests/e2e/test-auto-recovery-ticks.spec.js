@@ -19,36 +19,20 @@ const { DeathObserverSteps } = require('./helpers/death-observer-steps');
 const { CombatSkillCasting } = require('./helpers/combat-skill-casting');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
-const { RoomObjectsApi } = require('./helpers/room-objects-api');
+const { ObserverSteps } = require('./helpers/observer-steps');
 const { Login } = require('./helpers/login');
 const { TimeConstants } = require('./helpers/time-constants');
-const { ActionsConst } = require('../../lib/actions/constants');
 let test = BaseE2eTest.test;
 let expect = BaseE2eTest.expect;
 
 class TestAutoRecoveryTicks
 {
 
-    static PLAYERS_PATH = ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.PLAYERS;
     static PVP_BATTLE_TIME_OFF_PATH = 'server/actions/pvp/battleTimeOff';
-    static LOW_LIFE = 1;
-    static POLL_MS = 100;
-    static RECOVERY_WAIT_MS = 8000;
     static SAVE_DELAY_MS = 2500;
     static ATTACK_SHORT = 'attackShort';
     static DIRECT_ATTACK = {criticalChance: 0, range: 0};
     static PVP_TARGET_LIFE = 100;
-
-    static async startCase(context, configValues = {})
-    {
-        await AutoRecoverySteps.prepareFastRecovery(context, Object.assign(
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryTicks.PLAYERS_PATH),
-            configValues
-        ));
-        let secondContext = await DeathObserverSteps.loginBothInForest(context);
-        await AutoRecoverySteps.restartFastTicks(context);
-        return secondContext;
-    }
 
     static async fetchLife(gameConfig)
     {
@@ -68,7 +52,7 @@ class TestAutoRecoveryTicks
             if(fromLife !== life){
                 return {life, changedAt: Date.now()};
             }
-            await page.waitForTimeout(TestAutoRecoveryTicks.POLL_MS);
+            await page.waitForTimeout(AutoRecoverySteps.POLL_MS);
         }
         let lastLife = await TestAutoRecoveryTicks.fetchLife(gameConfig);
         expect(lastLife, message).not.toBe(fromLife);
@@ -77,9 +61,9 @@ class TestAutoRecoveryTicks
 
     static async runHiddenClientTest(context)
     {
-        let secondContext = await TestAutoRecoveryTicks.startCase(context);
-        await TestAutoRecoveryTicks.lowerLife(context.gameConfig, TestAutoRecoveryTicks.LOW_LIFE);
-        await TestAutoRecoveryTicks.lowerLife(secondContext.gameConfig, TestAutoRecoveryTicks.LOW_LIFE);
+        let secondContext = await AutoRecoverySteps.startPlayersRecoveryForBoth(context);
+        await TestAutoRecoveryTicks.lowerLife(context.gameConfig, AutoRecoverySteps.LOW_LIFE);
+        await TestAutoRecoveryTicks.lowerLife(secondContext.gameConfig, AutoRecoverySteps.LOW_LIFE);
         let hidden = await GameplayE2eStateApi.hideRoomClient(
             context.gameConfig,
             context.e2eGroup,
@@ -90,19 +74,19 @@ class TestAutoRecoveryTicks
         await TestAutoRecoveryTicks.waitForLifeChange(
             context.page,
             secondContext.gameConfig,
-            TestAutoRecoveryTicks.LOW_LIFE,
-            TestAutoRecoveryTicks.RECOVERY_WAIT_MS,
+            AutoRecoverySteps.LOW_LIFE,
+            AutoRecoverySteps.RECOVERY_WAIT_MS,
             'The other player keeps recovering'
         );
         expect(
             await TestAutoRecoveryTicks.fetchLife(context.gameConfig),
             'The player with no client is skipped'
-        ).toBe(TestAutoRecoveryTicks.LOW_LIFE);
+        ).toBe(AutoRecoverySteps.LOW_LIFE);
     }
 
     static async runOverlappingTickTest(context)
     {
-        await TestAutoRecoveryTicks.startCase(context, {[TestAutoRecoveryTicks.PLAYERS_PATH+'/persistEveryTicks']: 1});
+        await AutoRecoverySteps.startPlayersRecoveryForBoth(context, {[AutoRecoverySteps.PLAYERS_PATH+'/persistEveryTicks']: 1});
         let delayed = await GameplayE2eStateApi.delayRoomMethod(
             context.gameConfig,
             context.e2eGroup,
@@ -111,19 +95,19 @@ class TestAutoRecoveryTicks
             TestAutoRecoveryTicks.SAVE_DELAY_MS
         );
         expect(delayed.methodKey, 'The stats save must be delayed: '+delayed.error).toBe('savePlayerStats');
-        await TestAutoRecoveryTicks.lowerLife(context.gameConfig, TestAutoRecoveryTicks.LOW_LIFE);
+        await TestAutoRecoveryTicks.lowerLife(context.gameConfig, AutoRecoverySteps.LOW_LIFE);
         let first = await TestAutoRecoveryTicks.waitForLifeChange(
             context.page,
             context.gameConfig,
-            TestAutoRecoveryTicks.LOW_LIFE,
-            TestAutoRecoveryTicks.RECOVERY_WAIT_MS + TestAutoRecoveryTicks.SAVE_DELAY_MS,
+            AutoRecoverySteps.LOW_LIFE,
+            AutoRecoverySteps.RECOVERY_WAIT_MS + TestAutoRecoveryTicks.SAVE_DELAY_MS,
             'The first recovery'
         );
         let second = await TestAutoRecoveryTicks.waitForLifeChange(
             context.page,
             context.gameConfig,
             first.life,
-            TestAutoRecoveryTicks.RECOVERY_WAIT_MS + TestAutoRecoveryTicks.SAVE_DELAY_MS,
+            AutoRecoverySteps.RECOVERY_WAIT_MS + TestAutoRecoveryTicks.SAVE_DELAY_MS,
             'The second recovery'
         );
         expect(
@@ -134,12 +118,12 @@ class TestAutoRecoveryTicks
 
     static async runPvpBattleTest(context)
     {
-        let secondContext = await TestAutoRecoveryTicks.startCase(context);
+        let secondContext = await AutoRecoverySteps.startPlayersRecoveryForBoth(context);
         let battleTimeOff = Number(await E2eSeedAndRestoreApi.fetchConfigValue(
             context.gameConfig,
             TestAutoRecoveryTicks.PVP_BATTLE_TIME_OFF_PATH
         ));
-        test.setTimeout(test.info().timeout + battleTimeOff + TestAutoRecoveryTicks.RECOVERY_WAIT_MS);
+        test.setTimeout(test.info().timeout + battleTimeOff + AutoRecoverySteps.RECOVERY_WAIT_MS);
         let attacker = {
             gameConfig: context.gameConfig,
             roomName: Login.FOREST_ROOM_NAME,
@@ -153,15 +137,9 @@ class TestAutoRecoveryTicks
             TestAutoRecoveryTicks.ATTACK_SHORT,
             TestAutoRecoveryTicks.DIRECT_ATTACK
         );
-        let placed = await RoomObjectsApi.placePlayerNearPlayer(
-            context.gameConfig,
-            Login.FOREST_ROOM_NAME,
-            context.gameConfig.e2ePlayerName2,
-            context.gameConfig.e2ePlayerName
-        );
-        expect(placed.position, 'The second player must be placed next to the first one: '+placed.error).toBeTruthy();
+        await ObserverSteps.placeSecondNextToFirst(context.gameConfig);
         await TestAutoRecoveryTicks.lowerLife(secondContext.gameConfig, TestAutoRecoveryTicks.PVP_TARGET_LIFE);
-        await TestAutoRecoveryTicks.lowerLife(context.gameConfig, TestAutoRecoveryTicks.LOW_LIFE);
+        await TestAutoRecoveryTicks.lowerLife(context.gameConfig, AutoRecoverySteps.LOW_LIFE);
         await CombatSkillCasting.targetPlayer(context.page, await DeathObserverSteps.fetchSessionId(context.secondPage));
         let hit = await CombatSkillCasting.castSkill(context.page, attacker, TestAutoRecoveryTicks.ATTACK_SHORT, 1);
         let hitAt = Date.now();
@@ -172,14 +150,14 @@ class TestAutoRecoveryTicks
                 await TestAutoRecoveryTicks.fetchLife(secondContext.gameConfig)
             ],
             'The open PvP battle blocks the recovery of the attacker and the target'
-        ).toEqual([TestAutoRecoveryTicks.LOW_LIFE, hit.newValue]);
+        ).toEqual([AutoRecoverySteps.LOW_LIFE, hit.newValue]);
         await context.page.waitForTimeout(Math.max(0, hitAt + battleTimeOff - Date.now()));
         let closedAt = Date.now();
         let recovered = await TestAutoRecoveryTicks.waitForLifeChange(
             context.page,
             context.gameConfig,
-            TestAutoRecoveryTicks.LOW_LIFE,
-            TestAutoRecoveryTicks.RECOVERY_WAIT_MS,
+            AutoRecoverySteps.LOW_LIFE,
+            AutoRecoverySteps.RECOVERY_WAIT_MS,
             'The attacker recovers once the battle closed'
         );
         expect(
@@ -190,7 +168,7 @@ class TestAutoRecoveryTicks
             context.page,
             secondContext.gameConfig,
             hit.newValue,
-            TestAutoRecoveryTicks.RECOVERY_WAIT_MS,
+            AutoRecoverySteps.RECOVERY_WAIT_MS,
             'The target recovers once the battle closed'
         );
     }
@@ -199,7 +177,7 @@ class TestAutoRecoveryTicks
     {
         await AutoRecoverySteps.prepareFastRecovery(
             context,
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryTicks.PLAYERS_PATH)
+            AutoRecoverySteps.fastRecoveryConfig(AutoRecoverySteps.PLAYERS_PATH)
         );
         await AutoRecoverySteps.enterForestWithFastTicks(context);
         await GameplayE2eStateApi.changeRoomCustomData(
@@ -216,12 +194,12 @@ class TestAutoRecoveryTicks
                 .hasPvpAction,
             'The player that joins the room with pvpEnabled off gets no PvP action'
         ).toBe(false);
-        await TestAutoRecoveryTicks.lowerLife(secondConfig, TestAutoRecoveryTicks.LOW_LIFE);
+        await TestAutoRecoveryTicks.lowerLife(secondConfig, AutoRecoverySteps.LOW_LIFE);
         await TestAutoRecoveryTicks.waitForLifeChange(
             context.page,
             secondConfig,
-            TestAutoRecoveryTicks.LOW_LIFE,
-            TestAutoRecoveryTicks.RECOVERY_WAIT_MS,
+            AutoRecoverySteps.LOW_LIFE,
+            AutoRecoverySteps.RECOVERY_WAIT_MS,
             'The player with no PvP action recovers'
         );
     }

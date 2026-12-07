@@ -7,7 +7,8 @@
  * next to the first player with one hit point and its reward changed for the group): a non droppable item reward goes
  * to exactly one member; a modifier reward is applied to every member with splitModifier ALL and to exactly one member
  * with RANDOM (the value changed on the live rewards subscriber, read from the config once on start); and a drop picked
- * up with splitItems DROP_KEEPS goes to the picker while with RANDOM it goes to exactly one member.
+ * up with splitItems DROP_KEEPS goes to the picker while with RANDOM it goes to exactly one member. The given rewards
+ * are read once the kill battle end listeners ran, or once the server handled the pick up.
  *
  */
 
@@ -15,7 +16,6 @@ const { BaseE2eTest } = require('./base-e2e-test');
 const { KillRewardsSteps } = require('./helpers/kill-rewards-steps');
 const { DeathObserverSteps } = require('./helpers/death-observer-steps');
 const { ObserverSteps } = require('./helpers/observer-steps');
-const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { Login } = require('./helpers/login');
@@ -37,9 +37,7 @@ class TestRewardsKillsTeams
 
     static async enterTeam(context, rewardChanges, configValues = {})
     {
-        for(let configPath of Object.keys(configValues)){
-            await E2eSeedAndRestoreApi.overrideConfig(context.gameConfig, context.e2eGroup, configPath, configValues[configPath]);
-        }
+        await E2eSeedAndRestoreApi.overrideConfigs(context.gameConfig, context.e2eGroup, configValues);
         let secondContext = await DeathObserverSteps.loginBothInForest(context);
         await ObserverSteps.joinTeam(context, await DeathObserverSteps.fetchSessionId(context.secondPage));
         await ObserverSteps.waitForTeam(context.gameConfig);
@@ -65,9 +63,9 @@ class TestRewardsKillsTeams
         return membersRewards;
     }
 
-    static async fetchGiven(context, team, rewardKey)
+    static async fetchGiven(context, team, rewardKey, giveRewards)
     {
-        await context.page.waitForTimeout(KillRewardsSteps.SETTLE_MS);
+        await giveRewards();
         return (await TestRewardsKillsTeams.fetchMembersRewards(context, team)).map(
             (memberRewards, index) => memberRewards[rewardKey] - team.before[index][rewardKey]
         );
@@ -76,8 +74,12 @@ class TestRewardsKillsTeams
     static async runItemToOneMemberTest(context)
     {
         let team = await TestRewardsKillsTeams.enterTeam(context, {hasDropBody: false, dropQuantity: 1});
-        await KillRewardsSteps.killPlacedEnemy(context, team.placement);
-        let given = await TestRewardsKillsTeams.fetchGiven(context, team, 'quantity');
+        let given = await TestRewardsKillsTeams.fetchGiven(
+            context,
+            team,
+            'quantity',
+            async () => await KillRewardsSteps.killPlacedEnemy(context, team.placement)
+        );
         expect(given.filter(quantity => 0 !== quantity), 'One member gets the item').toEqual([1]);
     }
 
@@ -92,8 +94,12 @@ class TestRewardsKillsTeams
         );
         expect(changed.value, 'The modifier split changes: '+changed.error).toBe(splitModifier);
         let team = await TestRewardsKillsTeams.enterTeam(context, TestRewardsKillsTeams.MODIFIER_REWARD);
-        await KillRewardsSteps.killPlacedEnemy(context, team.placement);
-        let given = await TestRewardsKillsTeams.fetchGiven(context, team, 'atk');
+        let given = await TestRewardsKillsTeams.fetchGiven(
+            context,
+            team,
+            'atk',
+            async () => await KillRewardsSteps.killPlacedEnemy(context, team.placement)
+        );
         expect(given.filter(atk => 0 !== atk), 'The rewarded members').toEqual(
             Array(rewardedMembers).fill(TestRewardsKillsTeams.MODIFIER_VALUE)
         );
@@ -108,8 +114,16 @@ class TestRewardsKillsTeams
         );
         let drop = [...await KillRewardsSteps.killForDrops(context, team.placement)].shift();
         expect(drop, 'The enemy drops its reward').toBeTruthy();
-        await RoomMessagesRecorder.sendMessage(context.page, Object.assign({id: drop.id}, KillRewardsSteps.PICK_UP));
-        return await TestRewardsKillsTeams.fetchGiven(context, team, 'quantity');
+        return await TestRewardsKillsTeams.fetchGiven(
+            context,
+            team,
+            'quantity',
+            async () => await KillRewardsSteps.sendPickUpsHandled(
+                context,
+                [{page: context.page, sessionId: await DeathObserverSteps.fetchSessionId(context.page)}],
+                [Object.assign({id: drop.id}, KillRewardsSteps.PICK_UP)]
+            )
+        );
     }
 
     static run()

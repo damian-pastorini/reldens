@@ -92,12 +92,7 @@ class MovementScenario
 
     static async expectStillWithMessages(walkContext, expectedMessages, message)
     {
-        await RoomMovementApi.waitForPlayerStill(
-            walkContext.gameConfig,
-            walkContext.roomName,
-            walkContext.playerName,
-            TimeConstants.SERVER_RESPONSE
-        );
+        await walkContext.waitForStill();
         expect(
             await GameplayE2eStateApi.fetchMovementMessages(walkContext.gameConfig, walkContext.playerName),
             message
@@ -121,6 +116,12 @@ class MovementScenario
             lastSent: false,
             navTimeout: TimeConstants.forLongRun(TimeConstants.NAVIGATION, longRun),
             fetchPlayer: async () => RoomMovementApi.fetchPlayer(gameConfig, roomName, playerName),
+            waitForStill: async () => RoomMovementApi.waitForPlayerStill(
+                gameConfig,
+                roomName,
+                playerName,
+                TimeConstants.SERVER_RESPONSE
+            ),
             isStill: (snapshot) => 0 === snapshot.pathSteps && 0 === snapshot.velocityX && 0 === snapshot.velocityY
         };
     }

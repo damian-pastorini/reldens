@@ -3,7 +3,9 @@
  * Reldens - Death Revive Steps
  *
  * The death and revive steps of the death specs, over a context with the page, the screenshots, the game config, the
- * e2e group and the long run flag: override the death config for the group (the death teleport enabled unless overridden),
+ * e2e group and the long run flag: override the death config for the group (the death teleport enabled unless overridden,
+ * TELEPORT_OFF is the shared override that keeps the revive in place and MANUAL_IN_PLACE_CONFIG adds the manual revive
+ * to it),
  * stop the moving objects of the town room on their original tiles (the random walk of an NPC near the town return
  * point pushes the player revived there; a town room the revive creates starts them on their original tiles; a town
  * room out of the collected game data, like the server-2 room of the cross server deaths, has none to stop),
@@ -50,6 +52,11 @@ class DeathReviveSteps
     static DEATH_SNIPPETS = ActionsTranslations.actions.death;
     static ASKED_ITEM_CONFIG = {[ActionsConst.DEATH.CONFIG_PATHS.AUTO_CONSUME_RESTORATION_ITEM]: false};
     static MANUAL_REVIVE_CONFIG = {[ActionsConst.DEATH.CONFIG_PATHS.AUTO_REVIVE]: false};
+    static TELEPORT_OFF = {[ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false};
+    static MANUAL_IN_PLACE_CONFIG = {
+        [ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false,
+        [ActionsConst.DEATH.CONFIG_PATHS.AUTO_REVIVE]: false
+    };
 
     static async prepareDeath(context, configValues = {}, longRunTimeOut = DeathReviveSteps.LONG_RUN_GAME_OVER_TIME_OUT)
     {
@@ -70,14 +77,7 @@ class DeathReviveSteps
             [ActionsConst.DEATH.CONFIG_PATHS.GAME_OVER_TIME_OUT]: context.gameOverTimeOut,
             [DeathReviveSteps.DROP_PERCENT_PATH]: DeathReviveSteps.NO_DROP_PERCENT
         }, configValues);
-        for(let configPath of Object.keys(deathConfig)){
-            await E2eSeedAndRestoreApi.overrideConfig(
-                context.gameConfig,
-                context.e2eGroup,
-                configPath,
-                deathConfig[configPath]
-            );
-        }
+        await E2eSeedAndRestoreApi.overrideConfigs(context.gameConfig, context.e2eGroup, deathConfig);
         let restorationItemKey = await E2eSeedAndRestoreApi.fetchConfigValue(
             context.gameConfig,
             ActionsConst.DEATH.CONFIG_PATHS.RESTORATION_ITEM_KEY
@@ -155,6 +155,17 @@ class DeathReviveSteps
             await DeathReviveSteps.enterForest(context, 0 < restorationItemsCount),
             'The player died carrying '+restorationItemsCount+' restoration items'
         );
+        return restorationItemKey;
+    }
+
+    static async killPlayerInPlaceUnasked(context)
+    {
+        let restorationItemKey = await DeathReviveSteps.killPlayerCarryingItems(
+            context,
+            Object.assign({}, DeathReviveSteps.TELEPORT_OFF, DeathReviveSteps.ASKED_ITEM_CONFIG),
+            1
+        );
+        await DeathReviveSteps.expectGameOverMessage(context, DeathReviveSteps.DEATH_SNIPPETS.reviveInPlace, 0);
         return restorationItemKey;
     }
 

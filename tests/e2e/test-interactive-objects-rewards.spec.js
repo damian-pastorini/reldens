@@ -3,12 +3,14 @@
  * Reldens - Test Interactive Objects Rewards
  *
  * Tests the rewards of the forest timing objects, checked on the recorded timingComplete message and the stored reward
- * quantity, with the fishing spot duration shortened for the group on the live spot (its client params): the mining
- * and the fishing complete with the rewarded flag and their item; a second player fishes right after the first one
- * finished; a reward rate that never wins, no rewards and an empty rewards list complete with no reward; of several
- * weighted rewards the rolled one is added; a reward key of no item cancels and the spot is used again; a duration of 0
- * or a missing duration completes at once and leaves no progress bar on the client; and every other fishing spot of
- * the forest starts its own timing and gives its own fish.
+ * quantity, with the fishing spot duration shortened and the rest of an earlier use cleared for the group on the live
+ * spot: the mining and the fishing complete with the rewarded flag and their item, and the fishing rests the spot its
+ * stored "timingCooldown" from the end of the timing; during a rest held for the group the player that just fished and
+ * a second player both get the busy answer, and once the rest ended the second player fishes; a reward rate that never
+ * wins, no rewards and an empty rewards list complete with no reward and still rest the spot; of several weighted
+ * rewards the rolled one is added; a reward key of no item cancels, still rests the spot, and the spot is used again
+ * once the rest ended; a duration of 0 or a missing duration completes at once and leaves no progress bar on the
+ * client; and every other fishing spot of the forest starts its own timing and gives its own fish.
  *
  */
 
@@ -31,6 +33,7 @@ class TestInteractiveObjectsRewards
     static ORE_KEY = 'ore';
     static MISSING_ITEM_KEY = 'e2eMissingItem';
     static SHORT_DURATION_MS = 1000;
+    static HELD_REST_MS = 600000;
 
     static async fetchStored(gameConfig, itemKey)
     {
@@ -48,6 +51,7 @@ class TestInteractiveObjectsRewards
         );
         expect(placement.reached, 'The fisher must be placed next to '+spotKey+': '+placement.error).toBe(true);
         let spot = await TimingObjectSession.fetchTimingState(context.gameConfig, placement.bodyKey);
+        await TimingMiningSteps.clearRest(context.gameConfig, context.e2eGroup, placement.bodyKey);
         let spotChanges = Object.assign({
             clientParams: Object.assign({}, spot.clientParams, {timingDuration: TestInteractiveObjectsRewards.SHORT_DURATION_MS})
         }, changes);
@@ -63,8 +67,20 @@ class TestInteractiveObjectsRewards
         return {
             spotKey: placement.bodyKey,
             serverTimeout: TimeConstants.SERVER_RESPONSE,
-            fishBefore: await TestInteractiveObjectsRewards.fetchStored(context.gameConfig, TestInteractiveObjectsRewards.FISH_KEY)
+            fishBefore: await TestInteractiveObjectsRewards.fetchStored(context.gameConfig, TestInteractiveObjectsRewards.FISH_KEY),
+            storedCooldown: await TimingMiningSteps.fetchStoredCooldown(context.gameConfig, placement.bodyKey)
         };
+    }
+
+    static async expectStoredRest(context, fishing, message)
+    {
+        await TimingMiningSteps.expectRestStarted(
+            context.gameConfig,
+            fishing.spotKey,
+            fishing.startedAt + TestInteractiveObjectsRewards.SHORT_DURATION_MS,
+            fishing.storedCooldown,
+            message
+        );
     }
 
     static async enterForest(context)
@@ -90,6 +106,7 @@ class TestInteractiveObjectsRewards
     static async fishOnce(context, spotKey, changes = {})
     {
         let fishing = await TestInteractiveObjectsRewards.prepareSpot(context, spotKey, changes);
+        fishing.startedAt = Date.now();
         await TimingObjectSession.startTiming(context.page, fishing.spotKey, fishing.serverTimeout);
         fishing.terminal = await TestInteractiveObjectsRewards.fetchTerminalMessage(context.page, fishing.serverTimeout);
         return fishing;
@@ -119,6 +136,7 @@ class TestInteractiveObjectsRewards
         expect([fishing.terminal.act, fishing.terminal.rewarded, fishing.terminal.itemKey], 'The fishing completes with a fish')
             .toEqual([TimingMiningSteps.COMPLETE, true, TestInteractiveObjectsRewards.FISH_KEY]);
         await TestInteractiveObjectsRewards.expectFish(context, fishing, 1, 'One fish is stored');
+        await TestInteractiveObjectsRewards.expectStoredRest(context, fishing, 'A rewarded fishing');
     }
 
     static async runSecondFisherTest(context)
@@ -127,8 +145,18 @@ class TestInteractiveObjectsRewards
         let secondGameConfig = Login.fetchSecondPlayerConfig(context.gameConfig);
         await Login.loginAndEnterForest(context.secondPage, secondGameConfig, context.longRun);
         await TestInteractiveObjectsRewards.enterForest(context);
-        let fishing = await TestInteractiveObjectsRewards.fishOnce(context, TestInteractiveObjectsRewards.FIRST_SPOT_KEY);
+        let fishing = await TestInteractiveObjectsRewards.fishOnce(context, TestInteractiveObjectsRewards.FIRST_SPOT_KEY, {
+            timingCooldown: TestInteractiveObjectsRewards.HELD_REST_MS
+        });
         expect(fishing.terminal.act, 'The first fisher completes').toBe(TimingMiningSteps.COMPLETE);
+        await TimingMiningSteps.expectRestStarted(
+            context.gameConfig,
+            fishing.spotKey,
+            fishing.startedAt + TestInteractiveObjectsRewards.SHORT_DURATION_MS,
+            TestInteractiveObjectsRewards.HELD_REST_MS,
+            'The held rest'
+        );
+        await TimingMiningSteps.expectBusyClick(context.page, fishing.spotKey, 'The first fisher during the rest');
         let placement = await RoomObjectsApi.placePlayerNextToObject(
             context.secondPage,
             secondGameConfig,
@@ -138,6 +166,8 @@ class TestInteractiveObjectsRewards
         );
         expect(placement.reached, 'The second fisher must be placed next to the spot').toBe(true);
         let secondFishBefore = await TestInteractiveObjectsRewards.fetchStored(secondGameConfig, TestInteractiveObjectsRewards.FISH_KEY);
+        await TimingMiningSteps.expectBusyClick(context.secondPage, fishing.spotKey, 'The second fisher during the rest');
+        await TimingMiningSteps.clearRest(context.gameConfig, context.e2eGroup, fishing.spotKey);
         await TimingObjectSession.startTiming(context.secondPage, fishing.spotKey, fishing.serverTimeout);
         let secondTerminal = await TestInteractiveObjectsRewards.fetchTerminalMessage(context.secondPage, fishing.serverTimeout);
         expect([secondTerminal.act, secondTerminal.rewarded], 'The second fisher completes').toEqual([TimingMiningSteps.COMPLETE, true]);
@@ -152,6 +182,7 @@ class TestInteractiveObjectsRewards
         expect([fishing.terminal.act, fishing.terminal.rewarded], message).toEqual([TimingMiningSteps.COMPLETE, false]);
         await context.page.waitForTimeout(TimeConstants.ACTION);
         await TestInteractiveObjectsRewards.expectFish(context, fishing, 0, message+': no fish');
+        await TestInteractiveObjectsRewards.expectStoredRest(context, fishing, message);
     }
 
     static async runWeightedRewardsTest(context)
@@ -178,6 +209,8 @@ class TestInteractiveObjectsRewards
         expect(fishing.terminal.act, 'A reward of no item cancels').toBe(TimingMiningSteps.CANCEL);
         expect((await TimingObjectSession.fetchTimingState(context.gameConfig, fishing.spotKey)).isActive, 'The spot is free')
             .toBe(false);
+        await TestInteractiveObjectsRewards.expectStoredRest(context, fishing, 'A reward of no item');
+        await TimingMiningSteps.waitForRestEnd(context.gameConfig, fishing.spotKey, 'A reward of no item');
         await TimingObjectSession.startTiming(context.page, fishing.spotKey, fishing.serverTimeout);
     }
 
@@ -221,7 +254,7 @@ class TestInteractiveObjectsRewards
             test('fishing completes rewarded with a fish', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestInteractiveObjectsRewards.runFishingCompleteTest({page, screenshots, gameConfig, e2eGroup, longRun});
             });
-            test('second player fishes right after the first one finished', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
+            test('both players get the busy answer during the spot rest and the second one fishes once it ended', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestInteractiveObjectsRewards.runSecondFisherTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
             });
             test('reward rate that never wins completes with no reward', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
@@ -240,7 +273,7 @@ class TestInteractiveObjectsRewards
             test('weighted rewards add the rolled reward', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestInteractiveObjectsRewards.runWeightedRewardsTest({page, screenshots, gameConfig, e2eGroup, longRun});
             });
-            test('reward of no item cancels and the spot is used again', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
+            test('reward of no item cancels, rests the spot and the spot is used again once the rest ended', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestInteractiveObjectsRewards.runMissingItemTest({page, screenshots, gameConfig, e2eGroup, longRun});
             });
             test('duration 0 completes at once with no bar left', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {

@@ -3,10 +3,12 @@
  * Reldens - Test Timing Objects Fishing
  *
  * Tests the cancel rules on the first forest fishing spot (a timing object with a fish reward of rate 100), the player
- * placed from the server next to the spot with the forest enemies disabled and the stored fish quantity checked: a move,
- * an enemy hit and another player hit cancel the fishing with one timingCancel and no fish; and a leave in the last
- * checks interval before the timer ends (the timing stop held for the group, so the completion runs for the player
- * that left) gives no fish.
+ * placed from the server next to the spot with the forest enemies disabled, the rest of an earlier use cleared for the
+ * group and the stored fish quantity checked: a move, an enemy hit and another player hit cancel the fishing with one
+ * timingCancel, no fish and no rest on the spot; a leave in the last checks interval before the timer ends (the timing
+ * stop held for the group, so the completion runs for the player that left) gives no fish and still rests the spot its
+ * stored cooldown; and a completed fishing rests the spot its stored "timingCooldown" from the end of the timing, and
+ * once that rest ended the spot starts a new fishing.
  *
  */
 
@@ -55,14 +57,23 @@ class TestTimingObjectsFishing
         let spotKey = placement.bodyKey;
         let spot = await TimingObjectSession.fetchTimingState(context.gameConfig, spotKey);
         expect(spot.key, 'The fishing spot timing state must be read: '+spot.error).toBe(spotKey);
+        await TimingMiningSteps.clearRest(context.gameConfig, context.e2eGroup, spotKey);
         let fishing = {
             spotKey,
             duration: spot.timingDuration,
             serverTimeout: TimeConstants.forLongRun(TimeConstants.SERVER_RESPONSE, context.longRun),
-            storedBefore: await TestTimingObjectsFishing.fetchStoredFish(context.gameConfig)
+            storedBefore: await TestTimingObjectsFishing.fetchStoredFish(context.gameConfig),
+            storedCooldown: await TimingMiningSteps.fetchStoredCooldown(context.gameConfig, spotKey),
+            startedAt: Date.now()
         };
         await TimingObjectSession.startTiming(context.page, spotKey, fishing.serverTimeout);
         return fishing;
+    }
+
+    static async expectSpotFree(context, fishing, message)
+    {
+        let spot = await TimingObjectSession.fetchTimingState(context.gameConfig, fishing.spotKey);
+        expect([spot.isActive, spot.isResting], message+': the spot is free with no rest').toEqual([false, false]);
     }
 
     static async expectNoFish(context, fishing, message)
@@ -77,6 +88,7 @@ class TestTimingObjectsFishing
         await TestTimingObjectsFishing.expectNoFish(context, fishing, message);
         expect(await TimingObjectSession.fetchRecordedActions(context.page), message+': one terminal message')
             .toEqual([TimingMiningSteps.START, TimingMiningSteps.CANCEL]);
+        await TestTimingObjectsFishing.expectSpotFree(context, fishing, message);
     }
 
     static async runMoveCancelTest(context)
@@ -94,6 +106,7 @@ class TestTimingObjectsFishing
         await TimingObjectSession.waitForTimingAction(context.page, TimingMiningSteps.CANCEL, fishing.duration);
         await RoomObjectsApi.disableEnemies(context.gameConfig, Login.FOREST_ROOM_NAME);
         await TestTimingObjectsFishing.expectNoFish(context, fishing, 'An enemy hit cancels the fishing');
+        await TestTimingObjectsFishing.expectSpotFree(context, fishing, 'An enemy hit cancels the fishing');
     }
 
     static async runPlayerHitCancelTest(context)
@@ -123,6 +136,29 @@ class TestTimingObjectsFishing
         );
         expect(isCancelled, 'The other player hit cancels the fishing').toBe(true);
         await TestTimingObjectsFishing.expectNoFish(context, fishing, 'A player hit cancels the fishing');
+        await TestTimingObjectsFishing.expectSpotFree(context, fishing, 'A player hit cancels the fishing');
+    }
+
+    static async runCompletedRestTest(context)
+    {
+        let fishing = await TestTimingObjectsFishing.startFishing(context);
+        await TimingObjectSession.waitForTimingAction(
+            context.page,
+            TimingMiningSteps.COMPLETE,
+            fishing.duration + fishing.serverTimeout
+        );
+        await TimingMiningSteps.expectRestStarted(
+            context.gameConfig,
+            fishing.spotKey,
+            fishing.startedAt + fishing.duration,
+            fishing.storedCooldown,
+            'A completed fishing'
+        );
+        await TimingMiningSteps.waitForRestEnd(context.gameConfig, fishing.spotKey, 'A completed fishing');
+        await TimingObjectSession.startTiming(context.page, fishing.spotKey, fishing.serverTimeout);
+        await TimingObjectSession.sideStep(context.page);
+        await TimingObjectSession.waitForTimingAction(context.page, TimingMiningSteps.CANCEL, fishing.serverTimeout);
+        await TestTimingObjectsFishing.expectSpotFree(context, fishing, 'The new fishing after the rest cancelled by a move');
     }
 
     static async runLastIntervalLeaveTest(context)
@@ -136,11 +172,20 @@ class TestTimingObjectsFishing
             'fishing spot'
         );
         await TimingObjectSession.holdTimingStop(context.gameConfig, context.e2eGroup, spotKey);
+        await TimingMiningSteps.clearRest(context.gameConfig, context.e2eGroup, spotKey);
         let storedBefore = await TestTimingObjectsFishing.fetchStoredFish(context.gameConfig);
+        let startedAt = Date.now();
         await TimingObjectSession.startTiming(context.page, spotKey, TimeConstants.SERVER_RESPONSE);
         let duration = (await TimingObjectSession.fetchTimingState(context.gameConfig, spotKey)).timingDuration;
         await context.page.reload();
         await TestTimingObjectsFishing.expectNoFish(context, {duration, storedBefore}, 'A leave before the timer ends');
+        await TimingMiningSteps.expectRestStarted(
+            context.gameConfig,
+            spotKey,
+            startedAt + duration,
+            await TimingMiningSteps.fetchStoredCooldown(context.gameConfig, spotKey),
+            'A completion for a player that left'
+        );
     }
 
     static run()
@@ -155,8 +200,11 @@ class TestTimingObjectsFishing
             test('another player hit cancels the fishing with no fish', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestTimingObjectsFishing.runPlayerHitCancelTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
             });
-            test('leave in the last checks interval gives no fish', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
+            test('leave in the last checks interval gives no fish and still rests the spot', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
                 await TestTimingObjectsFishing.runLastIntervalLeaveTest({page, screenshots, gameConfig, e2eGroup, longRun});
+            });
+            test('completed fishing rests the spot its stored cooldown and the spot starts again once it ended', async ({ page, screenshots, gameConfig, e2eGroup, longRun }) => {
+                await TestTimingObjectsFishing.runCompletedRestTest({page, screenshots, gameConfig, e2eGroup, longRun});
             });
         });
     }

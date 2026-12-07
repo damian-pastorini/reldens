@@ -7,7 +7,10 @@
  * and with it off sees none, and the client joined messages the second player sends again add no line and no row; with
  * broadcast_leave on the first player sees the second player left line when it
  * disconnects and with it off sees none; and a room, a global and a private message are stored with their type, the
- * room of the sender and the private recipient.
+ * room of the sender and the private recipient (sent with a cooldown of 0). The lines are read once the scene room
+ * handled the client joined messages (counted from after a ping of the first player, so its own one is not counted) or
+ * once the second player has no chat room session left (the chat room sends the left line before it removes the
+ * session), and once the rooms of the first player answered a ping (ChatSteps.pingRooms).
  *
  */
 
@@ -15,6 +18,9 @@ const { BaseE2eTest } = require('./base-e2e-test');
 const { ChatSteps } = require('./helpers/chat-steps');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { Login } = require('./helpers/login');
+const { LoginServerApi } = require('./helpers/login-server-api');
+const { DeathObserverSteps } = require('./helpers/death-observer-steps');
+const { MessageActionsSteps } = require('./helpers/message-actions-steps');
 const { TimeConstants } = require('./helpers/time-constants');
 const { ChatConst } = require('../../lib/chat/constants');
 const { GameConst } = require('../../lib/game/constants');
@@ -26,15 +32,12 @@ class TestChatSystem
 
     static JOIN_PATH = 'server/chat/messages/broadcast_join';
     static LEAVE_PATH = 'server/chat/messages/broadcast_leave';
-    static COOLDOWN_MS = 1100;
-    static SETTLE_MS = 1500;
+    static REPEATED_JOINED_COUNT = 3;
 
     static async enterFirst(context, configValues = {})
     {
         test.setTimeout(TimeConstants.forLongRun(TimeConstants.GAME_START * 3, context.longRun));
-        for(let configPath of Object.keys(configValues)){
-            await E2eSeedAndRestoreApi.overrideConfig(context.gameConfig, context.e2eGroup, configPath, configValues[configPath]);
-        }
+        await E2eSeedAndRestoreApi.overrideConfigs(context.gameConfig, context.e2eGroup, configValues);
         await Login.loginRootPlayer(context.page, context.gameConfig, context.longRun);
         await ChatSteps.recordChat(context.page);
     }
@@ -46,11 +49,29 @@ class TestChatSystem
         ).map(message => message[ChatConst.MESSAGE.DATA.KEY][ChatConst.MESSAGE.DATA.PLAYER_NAME]);
     }
 
+    static async sendJoinedHandled(context, sessionIds, sendJoined, sentCount)
+    {
+        await ChatSteps.pingRooms([context.page]);
+        await MessageActionsSteps.sendRoomHandled(
+            context,
+            context.page,
+            sessionIds,
+            [GameConst.CLIENT_JOINED],
+            sentCount,
+            sendJoined
+        );
+        await ChatSteps.pingRooms([context.page]);
+    }
+
     static async runJoinLineTest(context, broadcastJoin, expectedNames)
     {
         await TestChatSystem.enterFirst(context, {[TestChatSystem.JOIN_PATH]: broadcastJoin});
-        await Login.loginRootPlayer(context.secondPage, context.gameConfig, context.longRun, '2');
-        await context.page.waitForTimeout(TestChatSystem.SETTLE_MS);
+        await TestChatSystem.sendJoinedHandled(
+            context,
+            [],
+            async () => await Login.loginRootPlayer(context.secondPage, context.gameConfig, context.longRun, '2'),
+            1
+        );
         expect(await TestChatSystem.fetchSystemLines(context.page, ChatConst.SNIPPETS.JOINED_ROOM), 'The joined lines')
             .toEqual(expectedNames);
     }
@@ -64,10 +85,12 @@ class TestChatSystem
             message_type: ChatConst.TYPES.JOINED
         })).length;
         let joinedRowsBefore = await fetchJoinedRows();
-        for(let sentCount = 0; sentCount < 3; sentCount++){
-            await ChatSteps.sendRaw(context.secondPage, {act: GameConst.CLIENT_JOINED});
-        }
-        await context.page.waitForTimeout(TestChatSystem.SETTLE_MS);
+        let secondSessionId = await DeathObserverSteps.fetchSessionId(context.secondPage);
+        await TestChatSystem.sendJoinedHandled(context, [secondSessionId], async () => {
+            for(let sentCount = 0; sentCount < TestChatSystem.REPEATED_JOINED_COUNT; sentCount++){
+                await ChatSteps.sendRaw(context.secondPage, {act: GameConst.CLIENT_JOINED});
+            }
+        }, TestChatSystem.REPEATED_JOINED_COUNT);
         expect(
             await TestChatSystem.fetchSystemLines(context.page, ChatConst.SNIPPETS.JOINED_ROOM),
             'The repeated client joined messages add no joined line'
@@ -80,22 +103,28 @@ class TestChatSystem
         await TestChatSystem.enterFirst(context, {[TestChatSystem.LEAVE_PATH]: broadcastLeave});
         await Login.loginRootPlayer(context.secondPage, context.gameConfig, context.longRun, '2');
         await context.secondPage.reload();
-        await context.page.waitForTimeout(TestChatSystem.SETTLE_MS);
+        await expect.poll(
+            async () => (await LoginServerApi.fetchActiveSessions(
+                context.gameConfig,
+                Login.fetchSecondPlayerConfig(context.gameConfig).e2eUsername
+            )).rooms.filter(roomName => ChatConst.CHAT_GLOBAL === roomName).length,
+            {message: 'The chat room ran the leave of the second player', timeout: TimeConstants.SERVER_RESPONSE}
+        ).toBe(0);
+        await ChatSteps.pingRooms([context.page]);
         expect(await TestChatSystem.fetchSystemLines(context.page, ChatConst.SNIPPETS.LEFT_ROOM), 'The left lines')
             .toEqual(expectedNames);
     }
 
     static async runStoredRowsTest(context)
     {
+        await ChatSteps.setPassedCooldown(context, 0);
         await ChatSteps.enterPlayers(context);
         let playerId = await E2eSeedAndRestoreApi.fetchRowId(context.gameConfig, 'players', {name: context.gameConfig.e2ePlayerName});
         let recipientId = await E2eSeedAndRestoreApi.fetchRowId(context.gameConfig, 'players', {name: context.gameConfig.e2ePlayerName2});
         let roomId = Number((await E2eSeedAndRestoreApi.fetchPlayerState(context.gameConfig, context.gameConfig.e2ePlayerName)).room_id);
         let text = 'e2e-stored-'+Date.now();
         await ChatSteps.sendText(context.page, text);
-        await context.page.waitForTimeout(TestChatSystem.COOLDOWN_MS);
         await ChatSteps.sendText(context.page, '#'+text);
-        await context.page.waitForTimeout(TestChatSystem.COOLDOWN_MS);
         await ChatSteps.sendText(context.page, '@'+context.gameConfig.e2ePlayerName2+' '+text);
         await expect.poll(async () => (await E2eSeedAndRestoreApi.loadRows(context.gameConfig, 'chat', {player_id: playerId}))
             .filter(row => -1 !== String(row.message).indexOf(text))

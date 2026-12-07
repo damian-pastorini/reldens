@@ -8,7 +8,7 @@
  * start) or by the room custom data stops the attacks on players, and the room custom data allActionsDisabled and
  * disallowedActions (the action act, a skill class, the target type, the target type with the act and the target type
  * with the skill class) refuse the listed actions while the others still run. Every refused or accepted cast is
- * proved by the skill logic recorded on the server.
+ * proved by the skill logic recorded on the server once the room handled the action message.
  *
  */
 
@@ -31,7 +31,7 @@ class TestCombatTargetGuards
 
     static async prepareAttack(page, gameConfig, e2eGroup, longRun)
     {
-        let context = await CombatSkillCasting.prepareEnemyTarget(page, gameConfig, longRun);
+        let context = await CombatSkillCasting.prepareEnemyTarget(page, gameConfig, longRun, e2eGroup);
         await CombatSkillCasting.changeSkill(context, e2eGroup, TestCombatTargetGuards.ATTACK_SHORT, {
             criticalChance: 0,
             range: 0

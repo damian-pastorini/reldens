@@ -7,8 +7,10 @@
 const { BaseTest } = require('./base-test');
 const { IncreaseScoreOnKillMapper } = require('../lib/scores/server/mapper/increase-score-on-kill-mapper');
 const { IncreaseScoreOnKillBuilder } = require('./fixtures/increase-score-on-kill-builder');
+const { LoggerOutputCapture } = require('./fixtures/logger-output-capture');
+const { IncreaseScoreOnKill } = require('../lib/scores/server/subscriber/increase-score-on-kill');
 const { ScoresConst } = require('../lib/scores/constants');
-const { sc } = require('@reldens/utils');
+const { Logger } = require('@reldens/utils');
 
 class TestIncreaseScoreOnKill extends BaseTest
 {
@@ -18,11 +20,7 @@ class TestIncreaseScoreOnKill extends BaseTest
         super(config);
         this.killBuilder = new IncreaseScoreOnKillBuilder();
         this.scoresConfig = this.killBuilder.scoresConfig;
-        this.pendingResetValue = '2026-10-18'+ScoresConst.RESET.PENDING_MARK+sc.toJsonString({
-            claimedAt: 1,
-            scoresMaxId: 1,
-            detailsMaxId: 0
-        });
+        this.pendingResetValue = this.killBuilder.pendingResetValue;
     }
 
     async testQueuedKillsOfASharedMapperKeepTheirOwnData()
@@ -98,6 +96,27 @@ class TestIncreaseScoreOnKill extends BaseTest
         });
     }
 
+    async testKillWithoutItsDetailRowIsAddedOnce()
+    {
+        await this.test('a kill whose detail row is not created adds its points to a stored or a new total once and still sends the score update', async () => {
+            let storedRow = {id: 1, player_id: 1, total_score: 50, players_kills_count: 0, npcs_kills_count: 3};
+            let killsResults = [];
+            for(let scoresRows of [[storedRow], []]){
+                let setup = this.killBuilder.createKillSetup(scoresRows, '2026-10-18', true);
+                setup.scoresDetail.create = async (detailData) => {
+                    setup.scoresDetail.createdRows.push(detailData);
+                    return false;
+                };
+                killsResults.push([
+                    Boolean(await this.killBuilder.killTheNpc(setup)),
+                    setup.scores.rows.map(row => [row.total_score, row.npcs_kills_count]),
+                    setup.scoresDetail.createdRows.length
+                ]);
+            }
+            this.assert.deepStrictEqual(killsResults, [[true, [[55, 4]], 1], [true, [[5, 1]], 1]]);
+        });
+    }
+
     async testKillDuringAPendingResetKeepsTheNewPeriodRow()
     {
         await this.test('a kill while a reset is pending adds to a row created after the claim', async () => {
@@ -137,16 +156,53 @@ class TestIncreaseScoreOnKill extends BaseTest
 
     async testPreviousPeriodRowIsKeptWithoutScoreOrReadyUpdater()
     {
-        await this.test('the previous period row is kept without a score or with a not ready updater', async () => {
+        await this.test('the scores reset flag is read once on creation: the previous period row is kept without a score, with the reset disabled or with a not ready updater, and a reset enabled after the creation changes nothing', async () => {
             let previousRow = {id: 1, player_id: 1, total_score: 50};
             let setup = this.killBuilder.createKillSetup([previousRow], this.pendingResetValue, true);
             let increaseScoreOnKill = setup.increaseScoreOnKill;
-            this.assert.strictEqual(await increaseScoreOnKill.releasePreviousPeriodScore(false), false);
-            this.assert.strictEqual(await increaseScoreOnKill.releasePreviousPeriodScore(null), null);
-            increaseScoreOnKill.scoresUpdater.isReady = false;
-            this.assert.strictEqual(await increaseScoreOnKill.releasePreviousPeriodScore(previousRow), previousRow);
-            this.assert.deepStrictEqual(setup.scores.deletedIds, []);
-            this.assert.deepStrictEqual(setup.scores.rows, [previousRow]);
+            let disabledSetup = this.killBuilder.createKillSetup([previousRow], this.pendingResetValue, false);
+            disabledSetup.increaseScoreOnKill.config.values[ScoresConst.RESET.CONFIG_PATHS.ENABLED] = true;
+            let notReady = {};
+            let loggedText = await LoggerOutputCapture.capture(Logger.logLevels.error, async () => {
+                notReady.increaseScoreOnKill = new IncreaseScoreOnKill({
+                    config: increaseScoreOnKill.config,
+                    dataServer: {getEntity: (entityName) => 'scoresDetail' === entityName ? false : setup.scores}
+                });
+            });
+            this.assert.deepStrictEqual(
+                [
+                    increaseScoreOnKill.isResetEnabled,
+                    disabledSetup.increaseScoreOnKill.isResetEnabled,
+                    notReady.increaseScoreOnKill.isResetEnabled,
+                    await increaseScoreOnKill.releasePreviousPeriodScore(false),
+                    await increaseScoreOnKill.releasePreviousPeriodScore(null),
+                    await disabledSetup.increaseScoreOnKill.releasePreviousPeriodScore(previousRow),
+                    await notReady.increaseScoreOnKill.releasePreviousPeriodScore(previousRow),
+                    setup.scores.deletedIds,
+                    disabledSetup.scores.deletedIds,
+                    setup.scores.rows,
+                    loggedText.includes('scoresDetailRepository')
+                ],
+                [true, false, false, false, null, previousRow, previousRow, [], [], [previousRow], true],
+                loggedText
+            );
+        });
+    }
+
+    async testRowClaimedOrDeletedAfterTheUpdateRetriesOnANewRow()
+    {
+        await this.test('a row updated after a reset claimed it, or deleted by the reset right after the update, retries the kill on a new row', async () => {
+            let killsResults = [];
+            let killSetups = [
+                this.killBuilder.createClaimedAfterReadSetup(),
+                this.killBuilder.createDeletedAfterUpdateSetup()
+            ];
+            for(let setup of killSetups){
+                await this.killBuilder.killTheNpc(setup);
+                killsResults.push([setup.scores.deletedIds, setup.scores.rows.map(row => [row.id, row.total_score])]);
+            }
+            let newRow = [[10, this.scoresConfig.obtainedScorePerNpc]];
+            this.assert.deepStrictEqual(killsResults, [[[1], newRow], [[], newRow]]);
         });
     }
 

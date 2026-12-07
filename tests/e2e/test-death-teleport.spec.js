@@ -33,7 +33,6 @@ const { Navigation } = require('./helpers/navigation');
 const { Login } = require('./helpers/login');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
-const { ActionsConst } = require('../../lib/actions/constants');
 const { PlayerReviveDisplay } = require('../../lib/game/client/player-revive-display');
 let test = BaseE2eTest.test;
 let expect = BaseE2eTest.expect;
@@ -104,10 +103,7 @@ class TestDeathTeleport
 
     static async runManualReviveInPlaceTest(context)
     {
-        await DeathReviveSteps.prepareDeath(context, Object.assign(
-            {[ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false},
-            DeathReviveSteps.MANUAL_REVIVE_CONFIG
-        ));
+        await DeathReviveSteps.prepareDeath(context, DeathReviveSteps.MANUAL_IN_PLACE_CONFIG);
         await DeathReviveSteps.killPlayerInForest(
             context,
             await DeathReviveSteps.enterForest(context),
@@ -149,10 +145,7 @@ class TestDeathTeleport
     static async killBothPlayersInForest(context, secondPlayerConfig)
     {
         let gameConfig = context.gameConfig;
-        await DeathReviveSteps.prepareDeath(context, Object.assign(
-            {[ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false},
-            DeathReviveSteps.MANUAL_REVIVE_CONFIG
-        ));
+        await DeathReviveSteps.prepareDeath(context, DeathReviveSteps.MANUAL_IN_PLACE_CONFIG);
         test.setTimeout(
             2 * TimeConstants.forLongRun(TimeConstants.GAME_START + TimeConstants.NAVIGATION, context.longRun)
             + 2 * TimeConstants.ENEMY_KILL

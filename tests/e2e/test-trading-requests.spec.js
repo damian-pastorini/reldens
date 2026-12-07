@@ -52,14 +52,26 @@ class TestTradingRequests
         await TradeSteps.start(inviter, invited);
         await TradeSteps.waitForMessages(invited, InventoryConst.ACTIONS.TRADE_START, 1);
         let accept = {act: InventoryConst.ACTIONS.TRADE_ACCEPTED, id: inviter.sessionId, value: TradeSteps.ACCEPT};
-        await RoomMessagesRecorder.sendMessages(invited.page, [accept, accept]);
-        await RoomMessagesRecorder.sendMessage(other.page, accept);
-        await inviter.page.waitForTimeout(TradeSteps.SETTLE_MS);
+        await TradeSteps.sendHandled(
+            context,
+            invited,
+            async () => await RoomMessagesRecorder.sendMessages(invited.page, [accept, accept]),
+            2
+        );
+        await TradeSteps.sendHandled(
+            context,
+            other,
+            async () => await RoomMessagesRecorder.sendMessage(other.page, accept)
+        );
         expect(
-            (await RoomMessagesRecorder.fetchMessages(inviter.page, InventoryConst.ACTIONS.TRADE_SHOW)).length,
+            (await RoomMessagesRecorder.fetchReceived(inviter.page, InventoryConst.ACTIONS.TRADE_SHOW)).length,
             'The second accept opens nothing'
         ).toBe(1);
-        await TradeSteps.expectNoTradeShow([other], 'The player that was not invited opens nothing');
+        await TradeSteps.expectNoMessages(
+            [other],
+            InventoryConst.ACTIONS.TRADE_SHOW,
+            'The player that was not invited opens nothing'
+        );
         expect((await TradeSteps.fetchState(context, inviter)).trade.ownersIds, 'The trade stays between both players')
             .toEqual({A: inviter.sessionId, B: invited.sessionId});
     }
@@ -70,9 +82,13 @@ class TestTradingRequests
         await TradeSteps.start(leaving, invited);
         await TradeSteps.waitForMessages(invited, InventoryConst.ACTIONS.TRADE_START, 1);
         await leaving.page.close();
-        await invited.page.waitForTimeout(TradeSteps.SETTLE_MS);
-        await TradeSteps.answer(invited, leaving);
-        await TradeSteps.expectNoTradeShow([invited], 'The accept after the inviter left is rejected');
+        await TradeSteps.expectLeftRoom(context, leaving);
+        await TradeSteps.sendHandled(context, invited, async () => await TradeSteps.answer(invited, leaving));
+        await TradeSteps.expectNoMessages(
+            [invited],
+            InventoryConst.ACTIONS.TRADE_SHOW,
+            'The accept after the inviter left is rejected'
+        );
         await TestTradingRequests.clearMessages([first, invited]);
         await TradeSteps.open(first, invited);
         await TradeSteps.expectTradeOpen(context, invited, true, 'The server keeps opening trades');
@@ -81,15 +97,11 @@ class TestTradingRequests
     static async runSelfAndMissingTest(context)
     {
         let [player, other] = await TestTradingRequests.enter(context, 2);
-        await TradeSteps.start(player, player);
-        await TradeSteps.start(player, {sessionId: TestTradingRequests.MISSING_SESSION_ID});
-        await player.page.waitForTimeout(TradeSteps.SETTLE_MS);
-        for(let receiver of [player, other]){
-            expect(
-                await RoomMessagesRecorder.fetchMessages(receiver.page, InventoryConst.ACTIONS.TRADE_START),
-                'No request reaches '+receiver.playerName
-            ).toEqual([]);
-        }
+        await TradeSteps.sendHandled(context, player, async () => {
+            await TradeSteps.start(player, player);
+            await TradeSteps.start(player, {sessionId: TestTradingRequests.MISSING_SESSION_ID});
+        }, 2);
+        await TradeSteps.expectNoMessages([player, other], InventoryConst.ACTIONS.TRADE_START, 'No request reaches');
         expect((await TradeSteps.fetchState(context, player)).invitedSessionId, 'Nobody is invited').toBe(false);
     }
 
@@ -97,8 +109,12 @@ class TestTradingRequests
     {
         let [starter, partner, newPartner] = await TestTradingRequests.enter(context);
         await TradeSteps.open(starter, partner);
-        await TradeSteps.start(starter, newPartner);
-        await TradeSteps.expectNoTradeStart(newPartner, 'The invite of a player in a trade is refused');
+        await TradeSteps.sendHandled(context, starter, async () => await TradeSteps.start(starter, newPartner));
+        await TradeSteps.expectNoMessages(
+            [newPartner],
+            InventoryConst.ACTIONS.TRADE_START,
+            'The invite of a player in a trade is refused'
+        );
         await TradeSteps.expectTradeOpen(context, partner, true, 'The open trade stays');
         await TradeSteps.expectLocked(context, partner, true, 'The partner inventory stays locked by the trade');
     }
@@ -108,8 +124,12 @@ class TestTradingRequests
         let [newInviter, invited, oldPartner] = await TestTradingRequests.enter(context);
         await TradeSteps.open(oldPartner, invited);
         await TestTradingRequests.clearMessages([newInviter, invited, oldPartner]);
-        await TradeSteps.start(newInviter, invited);
-        await TradeSteps.expectNoTradeStart(invited, 'The invite to a player in a trade is refused');
+        await TradeSteps.sendHandled(context, newInviter, async () => await TradeSteps.start(newInviter, invited));
+        await TradeSteps.expectNoMessages(
+            [invited],
+            InventoryConst.ACTIONS.TRADE_START,
+            'The invite to a player in a trade is refused'
+        );
         await TradeSteps.expectTradeOpen(context, oldPartner, true, 'The trade of the invited player stays');
         await TradeSteps.expectLocked(context, oldPartner, true, 'The old partner inventory stays locked by the trade');
     }
@@ -142,13 +162,18 @@ class TestTradingRequests
         let [starter, partner, unrelated] = await TestTradingRequests.enter(context);
         await TradeSteps.open(starter, partner);
         let potionId = await TradeSteps.fetchItemId(context, starter, context.gameConfig.e2eConsumableItemId);
-        await TradeSteps.offer(starter, partner, potionId, 1);
+        await TradeSteps.offerHandled(context, starter, partner, potionId, 1);
         await TradeSteps.expectOffered(context, starter, {[potionId]: 1}, 'The potion is offered');
-        await TradeSteps.expectNoTradeShow([unrelated], 'The unrelated player gets no trade update');
-        expect(
-            await RoomMessagesRecorder.fetchMessages(unrelated.page, InventoryConst.ACTIONS.TRADE_START),
+        await TradeSteps.expectNoMessages(
+            [unrelated],
+            InventoryConst.ACTIONS.TRADE_SHOW,
+            'The unrelated player gets no trade update'
+        );
+        await TradeSteps.expectNoMessages(
+            [unrelated],
+            InventoryConst.ACTIONS.TRADE_START,
             'The unrelated player gets no request'
-        ).toEqual([]);
+        );
         await expect(unrelated.page.locator(Selectors.trade.sessionBoxes), 'The unrelated player has no trade box').toHaveCount(0);
     }
 
@@ -161,11 +186,10 @@ class TestTradingRequests
         await TradeSteps.waitForMessages(second, InventoryConst.ACTIONS.TRADE_START, 1);
         await TradeSteps.answer(second, first);
         await TradeSteps.waitForMessages(first, InventoryConst.ACTIONS.TRADE_SHOW, 1);
-        await TradeSteps.answer(first, second);
-        await first.page.waitForTimeout(TradeSteps.SETTLE_MS);
+        await TradeSteps.sendHandled(context, first, async () => await TradeSteps.answer(first, second));
         for(let player of [first, second]){
             expect(
-                (await RoomMessagesRecorder.fetchMessages(player.page, InventoryConst.ACTIONS.TRADE_SHOW)).length,
+                (await RoomMessagesRecorder.fetchReceived(player.page, InventoryConst.ACTIONS.TRADE_SHOW)).length,
                 'The crossed second accept is refused, one trade box update for '+player.playerName
             ).toBe(1);
         }
@@ -185,16 +209,22 @@ class TestTradingRequests
         await TradeSteps.open(newInviter, inviter);
         expect((await TradeSteps.fetchState(context, inviter)).invitedSessionId, 'The accepting player drops its own invite')
             .toBe(false);
-        await TradeSteps.answer(oldInvited, inviter);
-        await inviter.page.waitForTimeout(TradeSteps.SETTLE_MS);
-        await TradeSteps.expectNoTradeShow([oldInvited], 'The old invited player can not join the live trade');
+        await TradeSteps.sendHandled(context, oldInvited, async () => await TradeSteps.answer(oldInvited, inviter));
+        await TradeSteps.expectNoMessages(
+            [oldInvited],
+            InventoryConst.ACTIONS.TRADE_SHOW,
+            'The old invited player can not join the live trade'
+        );
         expect((await TradeSteps.fetchState(context, inviter)).trade.ownersIds, 'The live trade is not cancelled')
             .toEqual({A: newInviter.sessionId, B: inviter.sessionId});
         await TradeSteps.close(inviter, newInviter);
         await TradeSteps.expectTradeOpen(context, newInviter, false, 'The trade is closed');
-        await TradeSteps.answer(oldInvited, inviter);
-        await inviter.page.waitForTimeout(TradeSteps.SETTLE_MS);
-        await TradeSteps.expectNoTradeShow([oldInvited], 'The old invite starts nothing once the trade is closed');
+        await TradeSteps.sendHandled(context, oldInvited, async () => await TradeSteps.answer(oldInvited, inviter));
+        await TradeSteps.expectNoMessages(
+            [oldInvited],
+            InventoryConst.ACTIONS.TRADE_SHOW,
+            'The old invite starts nothing once the trade is closed'
+        );
         for(let player of [inviter, newInviter]){
             await TradeSteps.expectTradeOpen(context, player, false, 'No exchange is restarted for '+player.playerName);
         }
@@ -206,14 +236,22 @@ class TestTradingRequests
         await TradeSteps.start(first, invited);
         await TradeSteps.start(second, invited);
         await TradeSteps.waitForMessages(invited, InventoryConst.ACTIONS.TRADE_START, 2);
-        await RoomMessagesRecorder.sendMessages(invited.page, [first, second].map(
-            (inviter) => ({act: InventoryConst.ACTIONS.TRADE_ACCEPTED, id: inviter.sessionId, value: TradeSteps.ACCEPT})
-        ));
-        await invited.page.waitForTimeout(TradeSteps.SETTLE_MS);
+        await TradeSteps.sendHandled(context, invited, async () => await RoomMessagesRecorder.sendMessages(
+            invited.page,
+            [first, second].map((inviter) => ({
+                act: InventoryConst.ACTIONS.TRADE_ACCEPTED,
+                id: inviter.sessionId,
+                value: TradeSteps.ACCEPT
+            }))
+        ), 2);
         expect((await TradeSteps.fetchState(context, invited)).trade.ownersIds, 'The first accepted invite starts the trade')
             .toEqual({A: first.sessionId, B: invited.sessionId});
         await TradeSteps.expectTradeOpen(context, first, true, 'The accept sent in the same tick never cancels the first trade');
-        await TradeSteps.expectNoTradeShow([second], 'The second inviter gets no trade');
+        await TradeSteps.expectNoMessages(
+            [second],
+            InventoryConst.ACTIONS.TRADE_SHOW,
+            'The second inviter gets no trade'
+        );
         await TradeSteps.expectLocked(context, second, false, 'The second inviter inventory is not locked');
     }
 

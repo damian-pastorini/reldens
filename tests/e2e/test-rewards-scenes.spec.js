@@ -7,7 +7,8 @@
  * reward is claimed in another scene than the login one; a guest entering after the root player rewards were loaded
  * gets no login reward state with avoidGuestRewardsOnLogin on (its panel shows the daily reward not claimable, never
  * the state of the root player), and gets the daily reward stored ready and claimable with it off (the login state
- * handler value is changed on the live handler since it is read once on start).
+ * handler value is changed on the live handler since it is read once on start), its stored states read once the login
+ * rewards handlers ran for the guest session.
  *
  */
 
@@ -18,6 +19,7 @@ const { CharacterCreation } = require('./helpers/character-creation');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
+const { ServerEventsApi } = require('./helpers/server-events-api');
 const { Login } = require('./helpers/login');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
@@ -103,6 +105,7 @@ class TestRewardsScenes
             context.secondPage.locator(Selectors.rewards.reward(daily.id)+Selectors.rewards.active),
             'The rewards of the root player are loaded with its claimable daily state'
         ).toHaveCount(1);
+        await ServerEventsApi.record(context, [ServerEventsApi.JOIN_ROOM_END_EVENT]);
         let guest = await CharacterCreation.enterGuestInGame(context.page, context.longRun, Login.TOWN_ROOM_NAME);
         let guestPlayerId = await E2eSeedAndRestoreApi.fetchRowId(context.gameConfig, 'players', {name: guest.playerName});
         await expect(context.page.locator(Selectors.rewards.content), 'The guest rewards are listed').toHaveCount(1);
@@ -110,7 +113,7 @@ class TestRewardsScenes
             context.page.locator(Selectors.rewards.reward(daily.id)+expectedDailyClass),
             'The guest daily reward shows its own state, never the state of the root player'
         ).toHaveCount(1);
-        await context.page.waitForTimeout(TradeSteps.SETTLE_MS);
+        await ServerEventsApi.expectJoinListenersRan(context, context.page, 'The guest login rewards handlers ran');
         expect(
             await E2eSeedAndRestoreApi.loadRows(context.gameConfig, 'rewardsEventsState', {player_id: guestPlayerId}),
             'The guest login reward states'

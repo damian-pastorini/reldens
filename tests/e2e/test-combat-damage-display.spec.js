@@ -18,6 +18,7 @@ const { CombatSkillCasting } = require('./helpers/combat-skill-casting');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { SceneSpritesRecorder } = require('./helpers/scene-sprites-recorder');
+const { ChatSteps } = require('./helpers/chat-steps');
 const { Selectors } = require('./selectors');
 const { ChatConst } = require('../../lib/chat/constants');
 let test = BaseE2eTest.test;
@@ -28,31 +29,26 @@ class TestCombatDamageDisplay
 
     static ATTACK_SHORT = 'attackShort';
     static DIRECT_ATTACK = {criticalChance: 0, range: 0};
-    static QUIET_MS = 1500;
     static DAMAGE_ENABLED_PATH = 'client/actions/damage/enabled';
     static DAMAGE_SHOW_ALL_PATH = 'client/actions/damage/showAll';
     static DAMAGE_MESSAGES_PATH = 'client/ui/chat/damageMessages';
 
     static async hitTargetPlayer(page, secondPage, gameConfig, e2eGroup, longRun, configOverrides)
     {
-        for(let configPath of Object.keys(configOverrides)){
-            await E2eSeedAndRestoreApi.overrideConfig(gameConfig, e2eGroup, configPath, configOverrides[configPath]);
-        }
-        let context = await CombatSkillCasting.preparePlayerTarget(page, secondPage, gameConfig, longRun);
-        let directAttack = TestCombatDamageDisplay.DIRECT_ATTACK;
-        await CombatSkillCasting.changeSkill(context, e2eGroup, TestCombatDamageDisplay.ATTACK_SHORT, directAttack);
+        await E2eSeedAndRestoreApi.overrideConfigs(gameConfig, e2eGroup, configOverrides);
+        let context = await CombatSkillCasting.preparePlayerTarget(page, secondPage, gameConfig, longRun, e2eGroup);
+        let attackShort = TestCombatDamageDisplay.ATTACK_SHORT;
+        await CombatSkillCasting.changeSkill(context, e2eGroup, attackShort, TestCombatDamageDisplay.DIRECT_ATTACK);
         let attackerId = await E2eSeedAndRestoreApi.fetchRowId(gameConfig, 'players', {name: context.playerName});
         let damageRowsBefore = (await TestCombatDamageDisplay.loadDamageRows(gameConfig, attackerId)).length;
         for(let clientPage of [page, secondPage]){
             await clientPage.click(Selectors.hud.chatOpen);
             await SceneSpritesRecorder.start(clientPage);
         }
-        return {
-            context,
-            attackerId,
-            damageRowsBefore,
-            hit: await CombatSkillCasting.castSkill(page, context, TestCombatDamageDisplay.ATTACK_SHORT, 1)
-        };
+        let handled = await CombatSkillCasting.clickHandled(page, context, attackShort);
+        expect(handled.damages, 'The attack applied one damage').toHaveLength(1);
+        await ChatSteps.pingRooms([page, secondPage]);
+        return {context, attackerId, damageRowsBefore, hit: [...handled.damages].pop()};
     }
 
     static async loadDamageRows(gameConfig, attackerId)
@@ -71,18 +67,14 @@ class TestCombatDamageDisplay
         ).toContain(String(attack.hit.damage));
     }
 
-    static async expectNoDamageText(clientPage, attack, label)
-    {
-        await clientPage.waitForTimeout(TestCombatDamageDisplay.QUIET_MS);
-        expect(await SceneSpritesRecorder.fetchTexts(clientPage), label).not.toContain(String(attack.hit.damage));
-    }
-
     static async runDefaultDisplayTest(page, secondPage, screenshots, gameConfig, e2eGroup, longRun)
     {
         let attack = await TestCombatDamageDisplay.hitTargetPlayer(page, secondPage, gameConfig, e2eGroup, longRun, {});
         await TestCombatDamageDisplay.waitForDamageText(page, attack, 'The attacker sees its damage text');
         await screenshots.capture(page, 'damage-text-attacker');
-        await TestCombatDamageDisplay.expectNoDamageText(secondPage, attack, 'Without showAll the target sees none');
+        expect(await SceneSpritesRecorder.fetchTexts(secondPage), 'Without showAll the target sees none').not.toContain(
+            String(attack.hit.damage)
+        );
         await expect.poll(
             async () => (await TestCombatDamageDisplay.loadDamageRows(gameConfig, attack.attackerId)).length,
             {message: 'The damage chat message is stored', timeout: attack.context.timeout}
@@ -105,8 +97,10 @@ class TestCombatDamageDisplay
             [TestCombatDamageDisplay.DAMAGE_ENABLED_PATH]: false,
             [TestCombatDamageDisplay.DAMAGE_SHOW_ALL_PATH]: true
         });
-        await TestCombatDamageDisplay.expectNoDamageText(page, attack, 'Disabled, the attacker sees none');
-        await TestCombatDamageDisplay.expectNoDamageText(secondPage, attack, 'Disabled, the target sees none');
+        expect(
+            [...await SceneSpritesRecorder.fetchTexts(page), ...await SceneSpritesRecorder.fetchTexts(secondPage)],
+            'Disabled, the attacker and the target see no damage text'
+        ).not.toContain(String(attack.hit.damage));
         let target = await GameplayE2eStateApi.fetchPlayer(
             gameConfig,
             attack.context.roomName,
@@ -121,7 +115,6 @@ class TestCombatDamageDisplay
         let attack = await TestCombatDamageDisplay.hitTargetPlayer(page, secondPage, gameConfig, e2eGroup, longRun, {
             [TestCombatDamageDisplay.DAMAGE_MESSAGES_PATH]: false
         });
-        await page.waitForTimeout(TestCombatDamageDisplay.QUIET_MS);
         let damageMessage = attack.hit.damage+' damage on '+attack.context.targetPlayer.playerName;
         await expect(page.locator(Selectors.chat.tabContentGeneral), 'Attacker').not.toContainText(damageMessage);
         await expect(secondPage.locator(Selectors.chat.tabContentGeneral), 'Target').not.toContainText(damageMessage);

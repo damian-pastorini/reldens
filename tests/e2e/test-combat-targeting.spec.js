@@ -6,7 +6,8 @@
  * the closest object (the placed enemy, its random movement stopped) and shows its stored title in the target box, the
  * next TAB moves to another object, TAB in a room with nothing to target leaves no target and throws nothing, and the
  * target box close button clears the target, empties the box and closes it. The closest candidates are read from the
- * same client sprites the TAB reads, right before the key press.
+ * same client sprites the TAB reads, right before the key press, and the target is read once the game ran two steps
+ * after the press (Phaser queues the key and handles it in the next game step).
  *
  */
 
@@ -15,6 +16,7 @@ const { Login } = require('./helpers/login');
 const { ForestEnemyKill } = require('./helpers/forest-enemy-kill');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { InterpolationFramesRecorder } = require('./helpers/interpolation-frames-recorder');
+const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
 const { GameConst } = require('../../lib/game/constants');
 const { ObjectsConst } = require('../../lib/objects/constants');
@@ -27,7 +29,7 @@ class TestCombatTargeting
     static EMPTY_ROOM_NAME = 'reldens-new-age-town-house-03';
     static TARGET_CONTAINER = '#target-container';
     static CLOSE_TARGET_BUTTON = '#box-target .close-target';
-    static NOTHING_CHANGED_WAIT_MS = 500;
+    static PROCESSED_KEY_STEPS = 2;
 
     static async fetchCandidates(page)
     {
@@ -58,8 +60,13 @@ class TestCombatTargeting
 
     static async pressKey(page, key)
     {
+        let pressFrame = await page.evaluate(() => window.reldens.gameEngine.loop.frame);
         await page.keyboard.press(key);
-        await page.waitForTimeout(TestCombatTargeting.NOTHING_CHANGED_WAIT_MS);
+        await page.waitForFunction(
+            (waited) => window.reldens.gameEngine.loop.frame >= waited.pressFrame + waited.steps,
+            {pressFrame, steps: TestCombatTargeting.PROCESSED_KEY_STEPS},
+            {timeout: TimeConstants.SERVER_RESPONSE}
+        );
         return await page.evaluate(() => window.reldens.getCurrentPlayer().currentTarget);
     }
 

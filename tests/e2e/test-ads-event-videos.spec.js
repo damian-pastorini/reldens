@@ -5,7 +5,9 @@
  * Tests the event video ads played on a room activation (exclusive group, the sample room ad enabled with the e2e SDK
  * mock through AdMessagesPlayer and the mock loaded with the page like the real game SDK, the played ads and the inventory rows of the player preserved and restored by the
  * group reset): the room ad plays when the player logs in to its room, requested as a rewarded ad since it has a reward
- * item, and rewards its item without any ticket, and the played ad is stored as ended; a played room ad that is not replayable is not requested again when the player walks to
+ * item, and rewards its item without any ticket, and the played ad is stored as ended; two ad events fired at once
+ * after that play request the SDK ad once and the page sends one start and one end of that ad (the second event is
+ * refused while the first ad request waits for its SDK start); a played room ad that is not replayable is not requested again when the player walks to
  * the forest and back to the town (the played ads list of the new join includes it); and a reward quantity above one of a
  * single instance item (the sample coins) adds the whole quantity.
  *
@@ -15,6 +17,7 @@ const { BaseE2eTest } = require('./base-e2e-test');
 const { Login } = require('./helpers/login');
 const { AdMessagesPlayer } = require('./helpers/ad-messages-player');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
+const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
 const { TimeConstants } = require('./helpers/time-constants');
 const { AdsConst } = require('../../lib/ads/constants');
 const { sc } = require('@reldens/utils');
@@ -109,11 +112,49 @@ class TestAdsEventVideos
         );
     }
 
+    static async fetchSentAdMessages(page)
+    {
+        let sentAdMessages = [];
+        for(let act of [AdsConst.ACTIONS.AD_STARTED, AdsConst.ACTIONS.AD_ENDED, AdsConst.ACTIONS.AD_FAILED]){
+            sentAdMessages.push(...await RoomMessagesRecorder.fetchSent(page, act));
+        }
+        return sentAdMessages;
+    }
+
+    static async runAdEventsAtOnceTest(context)
+    {
+        test.setTimeout(TimeConstants.forLongRun(TimeConstants.GAME_START + 2 * TimeConstants.NAVIGATION, context.longRun));
+        let roomAd = await TestAdsEventVideos.loadRoomAd(context);
+        await Login.loginRootPlayer(context.page, context.gameConfig, context.longRun);
+        await AdMessagesPlayer.waitForPlayedAd(context.page, roomAd, TimeConstants.UI_OPEN);
+        await RoomMessagesRecorder.startSentRecording(context.page);
+        await AdMessagesPlayer.countSdkAdRequests(context.page);
+        await context.page.evaluate((eventKey) => {
+            window.reldens.events.emit(eventKey);
+            window.reldens.events.emit(eventKey);
+        }, roomAd.eventKey);
+        await AdMessagesPlayer.waitForPlayedAd(context.page, roomAd, TimeConstants.UI_OPEN);
+        await expect.poll(
+            async () => await TestAdsEventVideos.fetchSentAdMessages(context.page),
+            {
+                message: 'The second ad event while the first ad request waits is refused: one start and one end of the ad',
+                timeout: TimeConstants.SERVER_RESPONSE
+            }
+        ).toEqual([
+            {act: AdsConst.ACTIONS.AD_STARTED, ads_id: roomAd.id},
+            {act: AdsConst.ACTIONS.AD_ENDED, ads_id: roomAd.id}
+        ]);
+        expect(
+            await context.page.evaluate(() => window.e2eRequestAdCalls),
+            'The two ad events at once request the SDK ad once'
+        ).toBe(1);
+    }
+
     static async runNotReplayedTest(context)
     {
         test.setTimeout(TimeConstants.forLongRun(TimeConstants.GAME_START + 2 * TimeConstants.NAVIGATION, context.longRun));
         let roomAd = await TestAdsEventVideos.loadRoomAd(context);
-        await AdMessagesPlayer.overrideConfigs(context.gameConfig, context.e2eGroup, {
+        await E2eSeedAndRestoreApi.overrideConfigs(context.gameConfig, context.e2eGroup, {
             [AdsConst.CONFIG_PATHS.COLLECTION+'/'+roomAd.id+'/replay']: 0,
             [AdMessagesPlayer.CLIENT_COLLECTION_PATH+'/'+roomAd.id+'/replay']: 0
         });
@@ -140,6 +181,9 @@ class TestAdsEventVideos
         test.describe('Ads Event Videos', () => {
             test('room activation ad plays when the player logs in to the room and rewards its item without a ticket', async ({ page, gameConfig, e2eGroup, longRun }) => {
                 await TestAdsEventVideos.runRoomEnterAdTest({page, gameConfig, e2eGroup, longRun});
+            });
+            test('two room ad events at once request and report the ad once', async ({ page, gameConfig, e2eGroup, longRun }) => {
+                await TestAdsEventVideos.runAdEventsAtOnceTest({page, gameConfig, e2eGroup, longRun});
             });
             test('played non replay room ad is not requested again on the next room enter', async ({ page, gameConfig, e2eGroup, longRun }) => {
                 await TestAdsEventVideos.runNotReplayedTest({page, gameConfig, e2eGroup, longRun});

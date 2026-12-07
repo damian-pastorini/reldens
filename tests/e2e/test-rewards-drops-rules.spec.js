@@ -43,14 +43,6 @@ class TestRewardsDropsRules
         );
     }
 
-    static async pickFirstDrop(page, dropsKill)
-    {
-        await RoomMessagesRecorder.sendMessage(page, Object.assign(
-            {id: [...dropsKill.drops].shift().id},
-            KillRewardsSteps.PICK_UP
-        ));
-    }
-
     static async runDisabledPlayerTest(context)
     {
         let adRow = await AdMessagesPlayer.enableAd(
@@ -69,7 +61,6 @@ class TestRewardsDropsRules
         )).inState, {message: 'The ad disables the player', timeout: TimeConstants.SERVER_RESPONSE}).toBe(
             GameConst.STATUS.DISABLED
         );
-        await TestRewardsDropsRules.pickFirstDrop(context.page, dropsKill);
         await KillRewardsSteps.expectDropKept(context, dropsKill, quantities, 'No item for a disabled player');
     }
 
@@ -78,11 +69,10 @@ class TestRewardsDropsRules
         let dropsKill = await KillRewardsSteps.enterBothWithDrops(context, 1, KillRewardsSteps.DROPS_IN_RANGE);
         let quantities = await KillRewardsSteps.fetchQuantities(context, dropsKill);
         await TradeSteps.open(dropsKill.players[0], dropsKill.players[1]);
-        await TestRewardsDropsRules.pickFirstDrop(context.page, dropsKill);
         await KillRewardsSteps.expectDropKept(context, dropsKill, quantities, 'No item added while trading');
         await TradeSteps.close(dropsKill.players[0], dropsKill.players[1]);
         await TradeSteps.waitForMessages(dropsKill.players[1], GameConst.CLOSE_UI_ACTION, 1);
-        await TestRewardsDropsRules.pickFirstDrop(context.page, dropsKill);
+        await RoomMessagesRecorder.sendMessage(context.page, dropsKill.pickUp);
         await expect.poll(async () => await KillRewardsSteps.fetchQuantities(context, dropsKill), {
             message: 'The kept drop is picked up once the trade is closed',
             timeout: TimeConstants.SERVER_RESPONSE
@@ -99,7 +89,6 @@ class TestRewardsDropsRules
         expect(cancelled.cancelled, 'The drop removal event is cancelled').toBe(true);
         let dropsKill = await KillRewardsSteps.enterBothWithDrops(context, 1, KillRewardsSteps.DROPS_IN_RANGE);
         let quantities = await KillRewardsSteps.fetchQuantities(context, dropsKill);
-        await TestRewardsDropsRules.pickFirstDrop(context.page, dropsKill);
         await KillRewardsSteps.expectDropKept(context, dropsKill, quantities, 'No item with the removal cancelled');
     }
 
@@ -147,9 +136,7 @@ class TestRewardsDropsRules
     {
         let gameConfig = context.gameConfig;
         let secondConfig = Login.fetchSecondPlayerConfig(gameConfig);
-        for(let configPath of Object.keys(KillRewardsSteps.DROPS_IN_RANGE)){
-            await E2eSeedAndRestoreApi.overrideConfig(gameConfig, context.e2eGroup, configPath, KillRewardsSteps.DROPS_IN_RANGE[configPath]);
-        }
+        await E2eSeedAndRestoreApi.overrideConfigs(gameConfig, context.e2eGroup, KillRewardsSteps.DROPS_IN_RANGE);
         let placement = await KillRewardsSteps.enterWithPlacedEnemy(context);
         await KillRewardsSteps.changeEnemyReward(context, {dropQuantity: 1});
         let drop = [...await KillRewardsSteps.killForDrops(context, placement)].shift();
@@ -173,7 +160,7 @@ class TestRewardsDropsRules
         let dropsKill = await KillRewardsSteps.enterBothWithDrops(context, 1, KillRewardsSteps.DROPS_IN_RANGE);
         let dropsState = await KillRewardsSteps.fetchDropsState(context.gameConfig);
         expect(dropsState.autoDispose, 'Disabled with a drop').toBe(false);
-        await TestRewardsDropsRules.pickFirstDrop(context.page, dropsKill);
+        await RoomMessagesRecorder.sendMessage(context.page, dropsKill.pickUp);
         await expect.poll(
             async () => (await KillRewardsSteps.fetchDropsState(context.gameConfig)).autoDispose,
             {message: 'Enabled again with the last drop removed', timeout: TimeConstants.SERVER_RESPONSE}

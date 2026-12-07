@@ -4,8 +4,11 @@
  *
  * Builds the score on kill subscriber under test with the stubs it uses: the scores repository (rows created with
  * incremental ids, deleted by id, updates that find the row removed by a reset after the read), the scores details
- * repository recording the created rows and the config repository returning the last period row, and runs an npc kill
- * or a player kill (the player 1 kills the player 2 of the given level) on that subscriber.
+ * repository recording the created rows and the config repository returning the last period row (a completed period
+ * or the pending reset value claiming the scores up to the id 1), the setup of a player with a stored score row of a
+ * completed period (also with that row claimed by a reset after the read, the period row read pending from its second
+ * load, or deleted by a reset right after its first update), and runs an npc kill or a player kill (the player 1 kills
+ * the player 2 of the given level) on that subscriber.
  *
  */
 
@@ -15,6 +18,7 @@ const { GameplayPlayerBuilder } = require('./gameplay-player-builder');
 const { ScoresConst } = require('../../lib/scores/constants');
 const { ObjectsConst } = require('../../lib/objects/constants');
 const { GameConst } = require('../../lib/game/constants');
+const { sc } = require('@reldens/utils');
 
 class IncreaseScoreOnKillBuilder
 {
@@ -30,6 +34,11 @@ class IncreaseScoreOnKillBuilder
             useNpcCustomScore: true,
             obtainedScorePerPlayerLevelMultiplier: 3
         };
+        this.pendingResetValue = '2026-10-18'+ScoresConst.RESET.PENDING_MARK+sc.toJsonString({
+            claimedAt: 1,
+            scoresMaxId: 1,
+            detailsMaxId: 0
+        });
     }
 
     /**
@@ -111,6 +120,48 @@ class IncreaseScoreOnKillBuilder
                 dataServer
             })
         };
+    }
+
+    /**
+     * @returns {Object}
+     */
+    createStoredRowSetup()
+    {
+        return this.createKillSetup(
+            [{id: 1, player_id: 1, total_score: 50, players_kills_count: 0, npcs_kills_count: 3}],
+            '2026-10-18',
+            true
+        );
+    }
+
+    /**
+     * @returns {Object}
+     */
+    createClaimedAfterReadSetup()
+    {
+        let setup = this.createStoredRowSetup();
+        let periodLoads = 0;
+        setup.increaseScoreOnKill.scoresUpdater.dataServer.getEntity('config').loadOne = async () => ({
+            id: 390,
+            value: 0 === periodLoads++ ? '2026-10-18' : this.pendingResetValue
+        });
+        return setup;
+    }
+
+    /**
+     * @returns {Object}
+     */
+    createDeletedAfterUpdateSetup()
+    {
+        let setup = this.createStoredRowSetup();
+        let storedUpdate = setup.scores.update;
+        let deletesAfterUpdate = 1;
+        setup.scores.update = async (filters, scoreData) => {
+            let updatedRows = await storedUpdate(filters, scoreData);
+            setup.scores.rows = 0 < deletesAfterUpdate-- ? [] : setup.scores.rows;
+            return updatedRows;
+        };
+        return setup;
     }
 
     /**

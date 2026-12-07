@@ -123,9 +123,10 @@ class TestTradingOffers
         await TradeSteps.confirm(partner, starter);
         await TradeSteps.expectConfirmed(context, partner, true, 'The partner confirms');
         let axeId = await TradeSteps.fetchItemId(context, starter, context.gameConfig.e2eEquipableItemId);
-        await TradeSteps.offer(starter, partner, axeId, 1);
-        await TradeSteps.sendAction(starter, partner, ObjectsConst.TRADE_ACTIONS.REMOVE, {itemId: opened.potionId});
-        await starter.page.waitForTimeout(TradeSteps.SETTLE_MS);
+        await TradeSteps.sendHandled(context, starter, async () => {
+            await TradeSteps.offer(starter, partner, axeId, 1);
+            await TradeSteps.sendAction(starter, partner, ObjectsConst.TRADE_ACTIONS.REMOVE, {itemId: opened.potionId});
+        }, 2);
         expect(await TradeSteps.fetchOffer(context, starter), 'No offer change after a confirmation').toEqual({[opened.potionId]: 1});
     }
 
@@ -137,10 +138,11 @@ class TestTradingOffers
         await TradeSteps.open(starter, partner);
         let potionId = await TradeSteps.fetchItemId(context, starter, potionKey);
         let invalidOffers = [[potionId, 0], [potionId, -1], [potionId, 1.5], [potionId, ownedQuantity + 1], [TestTradingOffers.MISSING_ITEM_ID, 1]];
-        for(let invalidOffer of invalidOffers){
-            await TradeSteps.offer(starter, partner, invalidOffer[0], invalidOffer[1]);
-        }
-        await starter.page.waitForTimeout(TradeSteps.SETTLE_MS);
+        await TradeSteps.sendHandled(context, starter, async () => {
+            for(let invalidOffer of invalidOffers){
+                await TradeSteps.offer(starter, partner, invalidOffer[0], invalidOffer[1]);
+            }
+        }, invalidOffers.length);
         expect(await TradeSteps.fetchOffer(context, starter), 'No invalid offer is kept').toEqual({});
     }
 
@@ -148,13 +150,21 @@ class TestTradingOffers
     {
         let [starter, partner] = await TestTradingOffers.enter(context);
         let potionId = await TradeSteps.fetchItemId(context, starter, context.gameConfig.e2eConsumableItemId);
-        await TradeSteps.offer(starter, partner, potionId, 1);
-        await TradeSteps.expectNoTradeShow([starter, partner], 'An action with no trade sends nothing');
+        await TradeSteps.offerHandled(context, starter, partner, potionId, 1);
+        await TradeSteps.expectNoMessages(
+            [starter, partner],
+            InventoryConst.ACTIONS.TRADE_SHOW,
+            'An action with no trade sends nothing'
+        );
         await TradeSteps.open(starter, partner);
-        await TradeSteps.sendAction(starter, partner, TestTradingOffers.UNKNOWN_SUB_ACTION, {itemId: potionId, qty: 1});
-        await starter.page.waitForTimeout(TradeSteps.SETTLE_MS);
+        await TradeSteps.sendHandled(context, starter, async () => await TradeSteps.sendAction(
+            starter,
+            partner,
+            TestTradingOffers.UNKNOWN_SUB_ACTION,
+            {itemId: potionId, qty: 1}
+        ));
         expect(
-            (await RoomMessagesRecorder.fetchMessages(starter.page, InventoryConst.ACTIONS.TRADE_SHOW)).length,
+            (await RoomMessagesRecorder.fetchReceived(starter.page, InventoryConst.ACTIONS.TRADE_SHOW)).length,
             'An unknown sub action sends no update'
         ).toBe(1);
     }
@@ -175,8 +185,11 @@ class TestTradingOffers
         let ownedQuantity = await TradeSteps.fetchQuantity(context, starter, potionKey);
         await TradeSteps.open(starter, partner);
         await TradeSteps.expectLocked(context, starter, true, 'The inventory is locked');
-        await TradeSteps.sendItemAction(context, starter, InventoryConst.ACTIONS.REMOVE, potionKey);
-        await starter.page.waitForTimeout(TradeSteps.SETTLE_MS);
+        await TradeSteps.sendHandled(
+            context,
+            starter,
+            async () => await TradeSteps.sendItemAction(context, starter, InventoryConst.ACTIONS.REMOVE, potionKey)
+        );
         expect(await TradeSteps.fetchQuantity(context, starter, potionKey), 'The locked inventory keeps the item').toBe(ownedQuantity);
     }
 
@@ -188,8 +201,11 @@ class TestTradingOffers
         let roomName = ParallelSpecGroups.fetchGroup(context.e2eGroup).startRoomName;
         await GameplayE2eStateApi.setPlayerStats(context.gameConfig, roomName, starter.playerName, {hp: TestTradingOffers.HURT_LIFE});
         await TradeSteps.open(starter, partner);
-        await TradeSteps.sendItemAction(context, starter, InventoryConst.ACTIONS.USE, potionKey);
-        await starter.page.waitForTimeout(TradeSteps.SETTLE_MS);
+        await TradeSteps.sendHandled(
+            context,
+            starter,
+            async () => await TradeSteps.sendItemAction(context, starter, InventoryConst.ACTIONS.USE, potionKey)
+        );
         expect(await TradeSteps.fetchQuantity(context, starter, potionKey), 'The locked potion is not consumed').toBe(ownedQuantity);
         expect(
             (await GameplayE2eStateApi.fetchPlayer(context.gameConfig, roomName, starter.playerName)).stats.hp,
@@ -204,8 +220,12 @@ class TestTradingOffers
         let axeId = await TradeSteps.fetchItemId(context, starter, context.gameConfig.e2eEquipableItemId);
         await TradeSteps.offer(starter, partner, axeId, 1);
         await TradeSteps.expectOffered(context, starter, {[axeId]: 1}, 'The axe is offered');
-        await TradeSteps.sendItemAction(context, starter, InventoryConst.ACTIONS.EQUIP, context.gameConfig.e2eEquipableItemId);
-        await starter.page.waitForTimeout(TradeSteps.SETTLE_MS);
+        await TradeSteps.sendHandled(context, starter, async () => await TradeSteps.sendItemAction(
+            context,
+            starter,
+            InventoryConst.ACTIONS.EQUIP,
+            context.gameConfig.e2eEquipableItemId
+        ));
         expect((await TradeSteps.fetchState(context, starter)).items[axeId].equipped, 'The offered axe is not equipped')
             .toBe(false);
         await TradeSteps.expectOffered(context, starter, {[axeId]: 1}, 'The axe stays offered');
@@ -242,10 +262,16 @@ class TestTradingOffers
         let potionId = await TradeSteps.fetchItemId(context, starter, context.gameConfig.e2eConsumableItemId);
         await RoomMessagesRecorder.start(starter.page);
         await RoomMessagesRecorder.start(partner.page);
-        for(let namedPlayer of [third, starter]){
-            await TradeSteps.offer(starter, namedPlayer, potionId, 1);
-        }
-        await TradeSteps.expectNoTradeShow([third, starter, partner], 'The action naming a third session or the sender is refused');
+        await TradeSteps.sendHandled(context, starter, async () => {
+            for(let namedPlayer of [third, starter]){
+                await TradeSteps.offer(starter, namedPlayer, potionId, 1);
+            }
+        }, 2);
+        await TradeSteps.expectNoMessages(
+            [third, starter, partner],
+            InventoryConst.ACTIONS.TRADE_SHOW,
+            'The action naming a third session or the sender is refused'
+        );
         await expect(third.page.locator(Selectors.trade.sessionBoxes), 'The third player has no trade box').toHaveCount(0);
         await TradeSteps.expectOffered(context, starter, {}, 'No sub action runs, nothing is offered');
         await TradeSteps.expectTradeOpen(context, starter, true, 'The sender trade stays open');

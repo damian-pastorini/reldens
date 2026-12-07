@@ -29,16 +29,11 @@ let expect = BaseE2eTest.expect;
 class TestAutoRecoveryEnemyBars
 {
 
-    static OBJECTS_PATH = ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.OBJECTS;
-    static LOW_LIFE = 1;
-    static POLL_MS = 100;
-    static RECOVERY_WAIT_MS = 8000;
-
     static async startCase(context)
     {
         await AutoRecoverySteps.prepareFastRecovery(
             context,
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryEnemyBars.OBJECTS_PATH)
+            AutoRecoverySteps.fastRecoveryConfig(AutoRecoverySteps.OBJECTS_PATH)
         );
         await DeathObserverSteps.loginBothInForest(context);
         let [bodyKey] = await AutoRecoverySteps.keepPassiveEnemies(context.gameConfig, 1);
@@ -51,9 +46,9 @@ class TestAutoRecoveryEnemyBars
             context.gameConfig,
             Login.FOREST_ROOM_NAME,
             bodyKey,
-            TestAutoRecoveryEnemyBars.LOW_LIFE
+            AutoRecoverySteps.LOW_LIFE
         );
-        expect(lowered.life, 'The enemy life must be lowered: '+lowered.error).toBe(TestAutoRecoveryEnemyBars.LOW_LIFE);
+        expect(lowered.life, 'The enemy life must be lowered: '+lowered.error).toBe(AutoRecoverySteps.LOW_LIFE);
     }
 
     static async fetchEnemyLife(context, bodyKey)
@@ -67,10 +62,10 @@ class TestAutoRecoveryEnemyBars
             async () => await TestAutoRecoveryEnemyBars.fetchEnemyLife(context, bodyKey),
             {
                 message: 'The enemy must recover',
-                timeout: TestAutoRecoveryEnemyBars.RECOVERY_WAIT_MS,
-                intervals: [TestAutoRecoveryEnemyBars.POLL_MS]
+                timeout: AutoRecoverySteps.RECOVERY_WAIT_MS,
+                intervals: [AutoRecoverySteps.POLL_MS]
             }
-        ).toBeGreaterThan(TestAutoRecoveryEnemyBars.LOW_LIFE);
+        ).toBeGreaterThan(AutoRecoverySteps.LOW_LIFE);
         return await TestAutoRecoveryEnemyBars.fetchEnemyLife(context, bodyKey);
     }
 
@@ -141,7 +136,7 @@ class TestAutoRecoveryEnemyBars
     {
         await AutoRecoverySteps.prepareFastRecovery(
             context,
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryEnemyBars.OBJECTS_PATH)
+            AutoRecoverySteps.fastRecoveryConfig(AutoRecoverySteps.OBJECTS_PATH)
         );
         test.setTimeout(
             test.info().timeout + TimeConstants.forLongRun(TimeConstants.GAME_START + TimeConstants.NAVIGATION, context.longRun)
@@ -153,7 +148,7 @@ class TestAutoRecoveryEnemyBars
         await E2eSeedAndRestoreApi.overrideConfig(
             context.gameConfig,
             context.e2eGroup,
-            TestAutoRecoveryEnemyBars.OBJECTS_PATH+'/enabled',
+            AutoRecoverySteps.OBJECTS_PATH+'/enabled',
             false
         );
         let partlyRecovered = await TestAutoRecoveryEnemyBars.fetchEnemyLife(context, bodyKey);

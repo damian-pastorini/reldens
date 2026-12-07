@@ -2,19 +2,23 @@
  *
  * Reldens - Test Teams Box
  *
- * Tests the team box of the group players in their scene (TeamSteps): the box shows the leader title, the other members, the
- * disband label for the owner and the leave label for the members, and the configured labels and shared properties
- * (changed for the group before the logins); only the owner gets the remove buttons and a remove from the box removes
- * that member; a remove from a member, with no id or of a non member changes nothing; a member disconnecting from a
- * team of two and the owner disconnecting disband the team; a
- * teammate life change updates its shared property on the other boxes; the target box hides the invite button for a
- * teammate and shows it again once it left; and a click on a member name targets that player.
+ * Tests the team box of the group players in their scene (TeamSteps): the box shows the leader title, the other
+ * members, the disband label for the owner and the leave label for the members, and the configured labels and shared
+ * properties (changed for the group before the logins); only the owner gets the remove buttons and a remove from the
+ * box removes that member; a remove from a member, with no id or of a non member changes nothing; a member
+ * disconnecting from a team of two and the owner disconnecting disband the team; a teammate life change updates its
+ * shared property on the other boxes; the target box hides the invite button for a teammate and shows it again once it
+ * left; and a click on a member name targets that player. The rejected removes are read once the scene room finished
+ * the remove messages of the senders (MessageActionsSteps), and the target box right after the target is set (the
+ * target box listeners run synchronously) once the owner box lists the teammate (the client team is set before the box
+ * is drawn).
  *
  */
 
 const { BaseE2eTest } = require('./base-e2e-test');
 const { TeamSteps } = require('./helpers/team-steps');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
+const { MessageActionsSteps } = require('./helpers/message-actions-steps');
 const { RoomObjectsApi } = require('./helpers/room-objects-api');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
@@ -28,7 +32,6 @@ let expect = BaseE2eTest.expect;
 class TestTeamsBox
 {
 
-    static SETTLE_MS = 1500;
     static NON_MEMBER_ID = 999999;
     static LABELS = {
         leaderNameTitle: 'E2E leader %leaderName',
@@ -40,9 +43,7 @@ class TestTeamsBox
     static async enter(context, playersCount = 3, configValues = {})
     {
         test.setTimeout(TimeConstants.forLongRun(TimeConstants.GAME_START * (playersCount + 2), context.longRun));
-        for(let configPath of Object.keys(configValues)){
-            await E2eSeedAndRestoreApi.overrideConfig(context.gameConfig, context.e2eGroup, configPath, configValues[configPath]);
-        }
+        await E2eSeedAndRestoreApi.overrideConfigs(context.gameConfig, context.e2eGroup, configValues);
         let players = await TeamSteps.enterPlayers(context, playersCount);
         await TeamSteps.formTeam(context.gameConfig, players[0], players.slice(1));
         return players;
@@ -122,10 +123,25 @@ class TestTeamsBox
     static async runRejectedRemovesTest(context)
     {
         let players = await TestTeamsBox.enter(context);
-        await RoomMessagesRecorder.sendMessage(players[1].page, {act: TeamsConst.ACTIONS.TEAM_REMOVE, remove: String(players[2].playerId)});
-        await RoomMessagesRecorder.sendMessage(players[0].page, {act: TeamsConst.ACTIONS.TEAM_REMOVE});
-        await RoomMessagesRecorder.sendMessage(players[0].page, {act: TeamsConst.ACTIONS.TEAM_REMOVE, remove: TestTeamsBox.NON_MEMBER_ID});
-        await players[0].page.waitForTimeout(TestTeamsBox.SETTLE_MS);
+        let removeAct = TeamsConst.ACTIONS.TEAM_REMOVE;
+        await MessageActionsSteps.sendRoomHandled(
+            context,
+            players[0].page,
+            players.slice(0, 2).map(player => player.sessionId),
+            [removeAct],
+            3,
+            async () => {
+                await RoomMessagesRecorder.sendMessage(players[1].page, {
+                    act: removeAct,
+                    remove: String(players[2].playerId)
+                });
+                await RoomMessagesRecorder.sendMessage(players[0].page, {act: removeAct});
+                await RoomMessagesRecorder.sendMessage(players[0].page, {
+                    act: removeAct,
+                    remove: TestTeamsBox.NON_MEMBER_ID
+                });
+            }
+        );
         await TeamSteps.expectTeams(context.gameConfig, [[players[0].playerId, TeamSteps.sortedIds(players)]], 'Nothing changes');
     }
 
@@ -174,8 +190,11 @@ class TestTeamsBox
             (targetSessionId) => window.reldens.getCurrentPlayer().setTargetPlayerById(targetSessionId),
             players[1].sessionId
         );
+        await expect(
+            players[0].page.locator(TestTeamsBox.teamBox(players[0])+' .team-player-'+players[1].playerId),
+            'The owner client lists the teammate'
+        ).toHaveCount(1, {timeout: TimeConstants.SERVER_RESPONSE});
         await targetMember();
-        await players[0].page.waitForTimeout(TestTeamsBox.SETTLE_MS);
         await expect(players[0].page.locator(Selectors.teams.invite(players[1].playerId)), 'No invite for a teammate').toHaveCount(0);
         await RoomMessagesRecorder.sendMessage(players[1].page, {act: TeamsConst.ACTIONS.TEAM_LEAVE});
         await TeamSteps.expectTeams(context.gameConfig, [], 'The member left');

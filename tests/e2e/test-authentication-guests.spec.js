@@ -2,7 +2,8 @@
  *
  * Reldens - Test Authentication Guests
  *
- * Tests the guests in the game and their cleanup: the scene join rejected for a room not allowed to guests, the change
+ * Tests the guests in the game and their cleanup: the scene join rejected for a room not allowed to guests (one
+ * "reldens.joinRoomInvalid" for the guest, ISSUE #589), the change
  * point to the sample room without allowGuest (the first house floor) accepted with the sample
  * server/players/guestUser/allowOnRooms on and rejected with the chat error line once the guest rooms are computed with
  * it off, the scene
@@ -28,6 +29,7 @@ const { ChatSteps } = require('./helpers/chat-steps');
 const { RoomObjectsApi } = require('./helpers/room-objects-api');
 const { ChangePointsSteps } = require('./helpers/change-points-steps');
 const { GameRoomJoin } = require('./helpers/game-room-join');
+const { ServerEventsApi } = require('./helpers/server-events-api');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
 const { GameConst } = require('../../lib/game/constants');
@@ -54,19 +56,22 @@ class TestAuthenticationGuests
         return await Navigation.getCurrentRoomName(page);
     }
 
-    static async runRoomNotAllowedTest(page, secondPage, screenshots, gameConfig, longRun)
+    static async runRoomNotAllowedTest(context)
     {
-        let guest = await CharacterCreation.enterGuestInGame(page, longRun, Login.TOWN_ROOM_NAME);
-        await Login.loginToSelection(secondPage, guest.username, guest.password, longRun);
-        await SecurityApi.request(gameConfig, 'POST', '/api/e2e/login-server/guest-rooms-empty', {});
+        let secondPage = context.secondPage;
+        let guest = await CharacterCreation.enterGuestInGame(context.page, context.longRun, Login.TOWN_ROOM_NAME);
+        await Login.loginToSelection(secondPage, guest.username, guest.password, context.longRun);
+        await ServerEventsApi.record(context, [GameRoomJoin.JOIN_INVALID_EVENT]);
+        await SecurityApi.request(context.gameConfig, 'POST', '/api/e2e/login-server/guest-rooms-empty', {});
         await secondPage.click(Selectors.characterSelect.selectorSubmit, {
-            timeout: TimeConstants.forLongRun(TimeConstants.GAME_START, longRun)
+            timeout: TimeConstants.forLongRun(TimeConstants.GAME_START, context.longRun)
         });
         await expect(secondPage.locator(GameConst.SELECTORS.PLAYER_SELECTION_ERRORS)).not.toBeEmpty({
-            timeout: TimeConstants.forLongRun(TimeConstants.GAME_START, longRun)
+            timeout: TimeConstants.forLongRun(TimeConstants.GAME_START, context.longRun)
         });
         await expect(secondPage.locator(Selectors.body.gameEngineStarted), 'The join must be rejected').toHaveCount(0);
-        await screenshots.capture(secondPage, 'guest-room-not-allowed');
+        await GameRoomJoin.expectInvalidJoin(context, Login.TOWN_ROOM_NAME, guest.username, true);
+        await context.screenshots.capture(secondPage, 'guest-room-not-allowed');
     }
 
     static async runChangePointNotAllowedTest(page, gameConfig, longRun)
@@ -311,8 +316,10 @@ class TestAuthenticationGuests
     static run()
     {
         test.describe('Authentication Guests', () => {
-            test('guest join of a room not allowed to guests is rejected', async ({ page, secondPage, screenshots, gameConfig, longRun }) => {
-                await TestAuthenticationGuests.runRoomNotAllowedTest(page, secondPage, screenshots, gameConfig, longRun);
+            test('guest join of a room not allowed to guests is rejected', async ({ page, secondPage, screenshots, gameConfig, longRun, e2eGroup }) => {
+                await TestAuthenticationGuests.runRoomNotAllowedTest(
+                    {page, secondPage, screenshots, gameConfig, longRun, e2eGroup}
+                );
             });
             test('guest on a change point to a room not allowed to guests gets the error line', async ({ page, gameConfig, longRun }) => {
                 await TestAuthenticationGuests.runChangePointNotAllowedTest(page, gameConfig, longRun);

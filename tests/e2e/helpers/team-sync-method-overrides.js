@@ -5,7 +5,8 @@
  * Server side e2e endpoint that changes a method of the teams or clans sync of this server (or of one of its parts,
  * like the team arrivals) for its next calls (LiveObjectsOverrides.overrideMethod, restored by the spec group reset):
  * the calls after the given passed ones answer false or reject for the given failures count, every call can be delayed,
- * and the first calls can be held until the held calls release, so a spec acts while a received arrival waits.
+ * and the first calls can be held until the held calls release (before they run, so a spec acts while a received
+ * arrival waits, or after they ran with only their result held, so a spec acts while a sent request waits on its answer).
  *
  */
 
@@ -32,7 +33,8 @@ class TeamSyncMethodOverrides
                     delayMs: Number(sc.get(body, 'delayMs', 0)),
                     passesCount: Number(sc.get(body, 'passesCount', 0)),
                     rejects: true === sc.get(body, 'rejects', false),
-                    holdsCount: Number(sc.get(body, 'holdsCount', 0))
+                    holdsCount: Number(sc.get(body, 'holdsCount', 0)),
+                    holdsAfterCall: true === sc.get(body, 'holdsAfterCall', false)
                 }
             ));
         });

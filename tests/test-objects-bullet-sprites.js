@@ -5,8 +5,9 @@
  * Tests the bullet sprite created by the objects client plugin when a bullet body is added to the room state: a body
  * key without "bullet" creates nothing, a skill bullet without its own animation uses and plays the default bullet, a
  * skill bullet with a directional animation uses and plays the animation of the bullet direction, a bullet with no
- * created animation shows the default bullet texture and plays nothing, and a scene without physics creates no sprite
- * and keeps no bullet.
+ * created animation shows the default bullet texture and plays nothing, a scene without physics creates no sprite
+ * and keeps no bullet, and a moved bullet takes the body position and emits "reldens.bulletBodyPositionChanged" once on
+ * the plugin events (a bullet not kept moves and emits nothing).
  *
  */
 
@@ -133,6 +134,23 @@ class TestObjectsBulletSprites extends BaseTest
                     [['fireball_bullet_left', 30, 40, TestObjectsBulletSprites.BULLET_DEPTH]],
                     [['fireball_bullet_left', true]]
                 ]
+            );
+        });
+    }
+
+    async testAMovedBulletEmitsItsBodyChange()
+    {
+        await this.test('a moved bullet takes the body position and emits its own bullet position change once (ISSUE #592)', async () => {
+            let emitted = [];
+            let plugin = new ObjectsPlugin();
+            plugin.events = {emit: (eventKey, eventData) => emitted.push([eventKey, eventData])};
+            plugin.bullets = {fireball_bullet_4: {x: 10, y: 20}};
+            let body = {x: 30, y: 40};
+            plugin.updateBulletBodyPosition('fireball_bullet_4', body);
+            plugin.updateBulletBodyPosition('fireball_bullet_9', {x: 50, y: 60});
+            this.assert.deepStrictEqual(
+                [plugin.bullets, emitted],
+                [{fireball_bullet_4: {x: 30, y: 40}}, [['reldens.bulletBodyPositionChanged', {body, key: 'fireball_bullet_4'}]]]
             );
         });
     }

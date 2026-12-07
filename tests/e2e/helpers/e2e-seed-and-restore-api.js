@@ -3,10 +3,10 @@
  * Reldens - E2E Seed And Restore Api
  *
  * HTTP client for the e2e endpoints registered by E2eSeedAndRestoreEndpoints: seeds rows, preserves the stored rows a
- * spec changes and overrides config values for the parallel spec group of the running test (all undone by the reset
- * before the next test of that group) and loads the stored rows a spec asserts, including the inventory item of a
- * player seeded or loaded by the player name and the item key (and its quantity summed over its rows), and the stored
- * value of a config path (null when the row is missing).
+ * spec changes and overrides config values, one or several, for the parallel spec group of the running test (all
+ * undone by the reset before the next test of that group) and loads the stored rows a spec asserts, including the
+ * inventory item of a player seeded or loaded by the player name and the item key (and its quantity summed over its
+ * rows), and the stored value of a config path (null when the row is missing).
  *
  */
 
@@ -53,6 +53,13 @@ class E2eSeedAndRestoreApi
     static async overrideConfig(gameConfig, group, path, value)
     {
         return await SecurityApi.request(gameConfig, 'POST', '/api/e2e/data/config', {group, path, value});
+    }
+
+    static async overrideConfigs(gameConfig, group, configValues, pathPrefix = '')
+    {
+        for(let configPath of Object.keys(configValues)){
+            await E2eSeedAndRestoreApi.overrideConfig(gameConfig, group, pathPrefix+configPath, configValues[configPath]);
+        }
     }
 
     static async removeConfig(gameConfig, group, path)

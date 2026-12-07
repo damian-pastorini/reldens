@@ -8,7 +8,7 @@
  * equipable item equipped, the inventory panel opened, the custom data of an item changed for the group and the group key of an item (its modifier
  * applied to the attack before the next action, the equipped flag is set before the modifiers are applied); and the
  * quantities of item keys set on the live inventory of a player (in its room or the group start room) and expected
- * on the stored inventory.
+ * on the stored inventory; the stats updates of a player in the group start room recorded and expected by count.
  *
  */
 
@@ -18,6 +18,7 @@ const { GameplayE2eStateApi } = require('./gameplay-e2e-state-api');
 const { E2eSeedAndRestoreApi } = require('./e2e-seed-and-restore-api');
 const { ParallelSpecGroups } = require('./parallel-spec-groups');
 const { SecurityApi } = require('./security-api');
+const { ServerEventsApi } = require('./server-events-api');
 const { TimeConstants } = require('./time-constants');
 const { Selectors } = require('../selectors');
 const { InventoryConst } = require('../../../lib/inventory/constants');
@@ -143,6 +144,17 @@ class ItemsSteps
             }
             return storedQuantities;
         }, {message, timeout: TimeConstants.SERVER_RESPONSE}).toEqual(quantities);
+    }
+
+    static async expectStatsUpdates(context, player, count, message)
+    {
+        await ServerEventsApi.expectStatsUpdates(
+            context,
+            player.sessionId,
+            ParallelSpecGroups.fetchGroup(context.e2eGroup).startRoomName,
+            count,
+            message
+        );
     }
 
     static async equipAxe(context, player)

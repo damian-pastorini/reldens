@@ -9,8 +9,10 @@ const { FirebaseConnector } = require('../lib/firebase/client/connector');
 const { FirebaseConst } = require('../lib/firebase/constants');
 const { GameConst } = require('../lib/game/constants');
 const { AppServerFactory } = require('@reldens/server-utils');
-const { EventsManager, sc } = require('@reldens/utils');
+const { LoggerOutputCapture } = require('./fixtures/logger-output-capture');
+const { EventsManager, Logger, sc } = require('@reldens/utils');
 const { once } = require('events');
+const timersPromises = require('timers/promises');
 
 class TestFirebaseConnector extends BaseTest
 {
@@ -277,6 +279,47 @@ class TestFirebaseConnector extends BaseTest
             [...container.children].shift().listeners.click();
             await new Promise(resolve => setImmediate(resolve));
             this.assert.strictEqual(errorContainer.textContent, 'Authentication error.');
+        });
+    }
+
+    async signInWithStubPopup(popupError)
+    {
+        let popupSignIn = {authMethod: {providerId: 'google.com'}, popupMethods: [], errorContainer: this.createFakeElement('')};
+        let connector = this.createConnector({[this.errorSelector]: popupSignIn.errorContainer});
+        let firebaseAuth = {
+            signInWithPopup: async (authMethod) => {
+                popupSignIn.popupMethods.push(authMethod);
+                if(popupError){
+                    throw popupError;
+                }
+            }
+        };
+        connector.initializedApp = {firebase: {auth: () => firebaseAuth}};
+        popupSignIn.loggedText = await LoggerOutputCapture.capture(Logger.logLevels.error, async () => {
+            connector.signInWithProvider(popupSignIn.authMethod);
+            await timersPromises.setImmediate();
+        });
+        return popupSignIn;
+    }
+
+    async testTheProviderSignInOpensThePopupOnce()
+    {
+        await this.test('a provider sign in opens the popup once with its auth method and shows no error', async () => {
+            let popupSignIn = await this.signInWithStubPopup(false);
+            this.assert.deepStrictEqual(popupSignIn.popupMethods, [popupSignIn.authMethod]);
+            this.assert.strictEqual(popupSignIn.errorContainer.textContent, '');
+            this.assert.strictEqual(popupSignIn.loggedText, '');
+        });
+    }
+
+    async testARejectedPopupIsLoggedWithItsError()
+    {
+        await this.test('a rejected provider popup is logged with its error and shows the authentication error', async () => {
+            let popupSignIn = await this.signInWithStubPopup({message: 'The popup was closed by the user.'});
+            this.assert.deepStrictEqual(popupSignIn.popupMethods, [popupSignIn.authMethod]);
+            this.assert.strictEqual(popupSignIn.errorContainer.textContent, 'Authentication error.');
+            this.assert.ok(popupSignIn.loggedText.includes('Firebase authentication error:'), popupSignIn.loggedText);
+            this.assert.ok(popupSignIn.loggedText.includes('The popup was closed by the user.'), popupSignIn.loggedText);
         });
     }
 

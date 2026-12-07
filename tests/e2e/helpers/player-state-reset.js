@@ -28,6 +28,7 @@ const { RoomEnemiesReset } = require('./room-enemies-reset');
 const { DropsProbe } = require('./drops-probe');
 const { RoomMovementState } = require('./room-movement-state');
 const { LiveObjectsOverrides } = require('./live-objects-overrides');
+const { ServerEventsRecorder } = require('./server-events-recorder');
 const { SecurityState } = require('./security-state');
 const { E2eSeedAndRestoreEndpoints } = require('./e2e-seed-and-restore-endpoints');
 const { ParallelSpecGroups } = require('./parallel-spec-groups');
@@ -305,6 +306,7 @@ class PlayerStateReset
                 let isExclusive = ParallelSpecGroups.EXCLUSIVE_GROUP === groupKey;
                 for(let restoredGroupKey of (isExclusive ? Object.keys(ParallelSpecGroups.GROUPS) : [groupKey])){
                     LiveObjectsOverrides.restoreGroup(restoredGroupKey);
+                    ServerEventsRecorder.stop(serverManager.events, restoredGroupKey);
                     await E2eSeedAndRestoreEndpoints.resetGroup(serverManager, restoredGroupKey);
                 }
                 await PlayerStateReset.restoreSnapshots(

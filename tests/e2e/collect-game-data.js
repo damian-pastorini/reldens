@@ -34,6 +34,7 @@ const { WorldE2eStateProbe } = require('./helpers/world-e2e-state-probe');
 const { E2eSeedAndRestoreEndpoints } = require('./helpers/e2e-seed-and-restore-endpoints');
 const { GameplayE2eStateProbe } = require('./helpers/gameplay-e2e-state-probe');
 const { LiveObjectsOverrides } = require('./helpers/live-objects-overrides');
+const { LiveObjectsMethodEndpoints } = require('./helpers/live-objects-method-endpoints');
 const { LiveObjectProperties } = require('./helpers/live-object-properties');
 const { FeaturePropertiesOverrides } = require('./helpers/feature-properties-overrides');
 const { TimingObjectsProbe } = require('./helpers/timing-objects-probe');
@@ -48,6 +49,7 @@ const { InventoryGrowthProbe } = require('./helpers/inventory-growth-probe');
 const { CombatE2eState } = require('./helpers/combat-e2e-state');
 const { E2eAssetsEndpoints } = require('./helpers/e2e-assets-endpoints');
 const { ClassPathsImportEndpoints } = require('./helpers/class-paths-import-endpoints');
+const { ServerEventsRecorder } = require('./helpers/server-events-recorder');
 const { TestDataSetup } = require('./helpers/test-data-setup');
 const { StartupGuard } = require('./helpers/startup-guard');
 const { ClientBundleCheck } = require('./helpers/client-bundle-check');
@@ -298,6 +300,7 @@ class CollectGameData
         E2eSeedAndRestoreEndpoints.registerEndpoints(serverManager);
         GameplayE2eStateProbe.registerEndpoints(serverManager);
         LiveObjectsOverrides.registerEndpoints(serverManager);
+        LiveObjectsMethodEndpoints.registerEndpoints(serverManager);
         LiveObjectProperties.registerEndpoints(serverManager);
         FeaturePropertiesOverrides.registerEndpoints(serverManager);
         TimingObjectsProbe.registerEndpoints(serverManager);
@@ -311,6 +314,7 @@ class CollectGameData
         CombatE2eState.registerEndpoints(serverManager);
         E2eAssetsEndpoints.registerEndpoints(serverManager);
         ClassPathsImportEndpoints.registerEndpoints(serverManager);
+        ServerEventsRecorder.registerEndpoints(serverManager);
         await PlayerStateReset.registerResetEndpoint(serverManager, snapshots, config);
         CollectGameData.serverManager = serverManager;
     }
@@ -399,6 +403,11 @@ class CollectGameData
         }
         TestDataSetup.writeDisposableRoomsMaps(serverPath, themeName);
         let serverManager = new modules.ServerManager(serverConfig);
+        ServerEventsRecorder.start(
+            serverManager.events,
+            ServerEventsRecorder.STARTUP_GROUP,
+            ServerEventsRecorder.STARTUP_EVENTS
+        );
         serverManager.events.on('reldens.beforeInitializeManagers', async (event) => {
             await CollectGameData.ensureRequiredFeatures(event.serverManager);
             await TestDataSetup.createDisposableRooms(event.serverManager.dataServer);

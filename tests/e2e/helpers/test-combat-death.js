@@ -124,6 +124,7 @@ class TestCombatDeath
         let gameConfig = context.gameConfig;
         let attacker = {
             gameConfig,
+            e2eGroup: context.e2eGroup,
             roomName,
             playerName: gameConfig.e2ePlayerName2,
             timeout: TimeConstants.forLongRun(TimeConstants.SCENE_LOAD, context.longRun)

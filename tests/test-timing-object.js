@@ -3,11 +3,12 @@
  * Reldens - Test Timing Object
  *
  * Covers the timing cancel causes (the player death with every rule off too) and the completion (a player dead at the
- * end gets no reward), and checks every timing end frees the object and the player for the next timing.
+ * end gets no reward), and checks the object stays busy while the reward is added and every timing end frees the
+ * object and the player for the next timing. The timing timers are captured by the TimingObjectBuilder and run by the
+ * test (one check after the player change, the end timer), so no case depends on the machine load (ISSUE #659).
  *
  */
 
-const timersPromises = require('node:timers/promises');
 const { BaseTest } = require('./base-test');
 const { TimingObjectBuilder } = require('./fixtures/timing-object-builder');
 const { GameConst } = require('../lib/game/constants');
@@ -21,9 +22,7 @@ class TestTimingObject extends BaseTest
         this.timingBuilder = new TimingObjectBuilder();
         this.affectedProperty = this.timingBuilder.affectedProperty;
         this.startHp = this.timingBuilder.startHp;
-        this.healCheckWaitMs = 150;
-        this.slowAddItemMs = 300;
-        this.busyCheckWaitMs = 150;
+        this.busyAddStates = [[true, true, this.timingBuilder.objectKey]];
         this.cancelledResult = {
             sentActions: ['timingStart', 'timingCancel'],
             isActive: false,
@@ -57,43 +56,11 @@ class TestTimingObject extends BaseTest
     async testCompletedTimingOfARemovedPlayerGivesNoReward()
     {
         await this.test('a timing completed after the player left gives no reward and frees the object', async () => {
-            let timingSetup = this.timingBuilder.startRewardTiming();
+            let timingSetup = await this.timingBuilder.startRewardTiming();
             timingSetup.roomPlayers = {};
             timingSetup.playerSchema.inventory = null;
-            await timersPromises.setTimeout(this.timingBuilder.checksWaitMs);
+            await this.timingBuilder.endTiming(timingSetup);
             this.assert.deepStrictEqual(timingSetup.addedItems, []);
-            this.timingBuilder.assertFreedTiming(this.assert, timingSetup, ['timingStart']);
-        });
-    }
-
-    async testObjectStaysBusyWhileTheRewardIsAdded()
-    {
-        await this.test('the object stays busy while the reward is added and is freed when the add ends', async () => {
-            let addedItems = [];
-            let timingSetup = this.timingBuilder.startRewardTiming(async (item) => {
-                await timersPromises.setTimeout(this.slowAddItemMs);
-                addedItems.push(item.key);
-                return true;
-            });
-            await timersPromises.setTimeout(this.busyCheckWaitMs);
-            this.timingBuilder.assertBusyTiming(this.assert, timingSetup);
-            this.assert.deepStrictEqual(addedItems, []);
-            await timersPromises.setTimeout(this.timingBuilder.checksWaitMs);
-            this.assert.deepStrictEqual(addedItems, ['ore']);
-            this.timingBuilder.assertFreedTiming(this.assert, timingSetup, ['timingStart', 'timingComplete']);
-        });
-    }
-
-    async testRejectedRewardAddKeepsTheObjectBusyUntilItSettles()
-    {
-        await this.test('a rejected reward add keeps the object busy until it settles and frees it after', async () => {
-            let timingSetup = this.timingBuilder.startRewardTiming(async () => {
-                await timersPromises.setTimeout(this.slowAddItemMs);
-                return Promise.reject({message: 'Storage.'});
-            });
-            await timersPromises.setTimeout(this.busyCheckWaitMs);
-            this.timingBuilder.assertBusyTiming(this.assert, timingSetup);
-            await timersPromises.setTimeout(this.timingBuilder.checksWaitMs);
             this.timingBuilder.assertFreedTiming(this.assert, timingSetup, ['timingStart']);
         });
     }
@@ -108,19 +75,23 @@ class TestTimingObject extends BaseTest
 
     async testCompletedTimingRewardsThePlayerInTheRoom()
     {
-        await this.test('a timing that completes with the player in the room adds the reward item', async () => {
+        await this.test('a timing that completes with the player in the room adds the reward item, the object stays busy while the reward is added and is freed when the add ends', async () => {
             let timingSetup = await this.timingBuilder.runRewardTiming();
-            this.assert.deepStrictEqual(timingSetup.addedItems, ['ore']);
+            this.assert.deepStrictEqual(
+                [timingSetup.addTimingStates, timingSetup.addedItems],
+                [this.busyAddStates, ['ore']]
+            );
             this.timingBuilder.assertFreedTiming(this.assert, timingSetup, ['timingStart', 'timingComplete']);
         });
     }
 
     async testRejectedRewardAddIsCaught()
     {
-        await this.test('a rejected reward item add is caught and the object can be used again', async () => {
+        await this.test('a rejected reward item add keeps the object busy until it settles, is caught and the object can be used again', async () => {
             let timingSetup = await this.timingBuilder.runRewardTiming(
                 async () => Promise.reject({message: 'Storage.'})
             );
+            this.assert.deepStrictEqual(timingSetup.addTimingStates, this.busyAddStates);
             this.timingBuilder.assertFreedTiming(this.assert, timingSetup, ['timingStart']);
         });
     }
@@ -160,9 +131,9 @@ class TestTimingObject extends BaseTest
         await this.test('a hit after a heal cancels the timing even above the starting value', async () => {
             let result = await this.timingBuilder.runTimingWithPlayerChange(
                 {cancelOnHit: true},
-                async (playerSchema) => {
+                async (playerSchema, timingSetup) => {
                     playerSchema.stats[this.affectedProperty] = this.startHp + 20;
-                    await timersPromises.setTimeout(this.healCheckWaitMs);
+                    this.timingBuilder.runTimingCheck(timingSetup);
                     playerSchema.stats[this.affectedProperty] = this.startHp + 10;
                 }
             );
@@ -183,9 +154,9 @@ class TestTimingObject extends BaseTest
     async testDeathBeforeTheCompletionGivesNoReward()
     {
         await this.test('a player dead when the timing completes gets no reward and the timing is cancelled', async () => {
-            let timingSetup = this.timingBuilder.startRewardTiming();
+            let timingSetup = await this.timingBuilder.startRewardTiming();
             timingSetup.playerSchema.inState = GameConst.STATUS.DEATH;
-            await timersPromises.setTimeout(this.timingBuilder.checksWaitMs);
+            await this.timingBuilder.endTiming(timingSetup);
             this.assert.deepStrictEqual(timingSetup.addedItems, []);
             this.timingBuilder.assertFreedTiming(this.assert, timingSetup, ['timingStart', 'timingCancel']);
         });

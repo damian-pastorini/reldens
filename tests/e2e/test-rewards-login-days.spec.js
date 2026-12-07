@@ -5,13 +5,13 @@
  * Tests the login rewards state of a group player on a new login (after a first login the stored state of the reward
  * is set, the logins the user already has are moved to the current day (restored by the group reset, so the logins of
  * the earlier tests before a midnight never count as another day) and the past login days of the case are stored for
- * its user, then the page is reloaded and the player logs in again): a
- * daily reward completed or partially given on the previous day is claimable again with its given items cleared; a
- * straight days reward is ready with logins on consecutive days, stays not ready with too few login days (a not ready
- * state) or with a broken streak, stays ready until it is claimed when it was made ready that day or the day before
- * (ISSUE #476), and not ready again on the day after its claim; a reward event with no action in its live event data changes
- * no state; and the rewards message that arrives before the UI scene exists is queued and rendered once the scene is
- * created.
+ * its user, then the page is reloaded and the player logs in again, its state read once the login rewards handlers ran
+ * for the new session): a daily reward completed or partially given on the previous day is claimable again with its
+ * given items cleared; a straight days reward is ready with logins on consecutive days, stays not ready with too few
+ * login days (a not ready state) or with a broken streak, stays ready until it is claimed when it was made ready that
+ * day or the day before (ISSUE #476), and not ready again on the day after its claim; a reward event with no action in
+ * its live event data changes no state; and the rewards message that arrives before the UI scene exists is queued and
+ * rendered once the scene is created.
  *
  */
 
@@ -19,6 +19,7 @@ const { BaseE2eTest } = require('./base-e2e-test');
 const { RewardsSteps } = require('./helpers/rewards-steps');
 const { TradeSteps } = require('./helpers/trade-steps');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
+const { ServerEventsApi } = require('./helpers/server-events-api');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { Login } = require('./helpers/login');
 const { TimeConstants } = require('./helpers/time-constants');
@@ -136,9 +137,10 @@ class TestRewardsLoginDays
             );
             expect(changed.error, 'The live reward event is changed').toBeUndefined();
         }
+        await ServerEventsApi.record(context, [ServerEventsApi.JOIN_ROOM_END_EVENT]);
         await player.page.reload();
         await Login.loginRootPlayer(player.page, gameConfig, context.longRun);
-        await player.page.waitForTimeout(TradeSteps.SETTLE_MS);
+        await ServerEventsApi.expectJoinListenersRan(context, player.page, 'The login rewards handlers ran');
         await expect.poll(
             async () => await RewardsSteps.fetchStoredState(gameConfig, player.playerId, rewardEvent.id),
             {message: 'The stored reward state after the new login', timeout: TimeConstants.SERVER_RESPONSE}

@@ -4,33 +4,71 @@
  *
  * The steps of the trader specs over the configured town trader (e2eTraderKey): the player placed next to the trader
  * (NpcDialogSteps), its dialog opened and the buy or sell option button clicked (the shop opens, or the trader answers
- * in its dialog when the shop is refused); the trader results
- * the client received (the UI messages of the trader listener, recorded by RoomMessagesRecorder); the shop item id of
- * an item key read from the last result; an item added to the cart with the quantity input and its shop button, the
- * cart confirmed with its button, each step waiting for its result; and a trader message sent as the client sends it.
+ * in its dialog when the shop is refused); the trader results the client received (the UI messages of the trader
+ * listener, recorded by RoomMessagesRecorder) and the trader object id of the last one (the id of its shop box); the
+ * shop item id of an item key read from the last result; an item added to the cart with the quantity input and its
+ * shop button, the cart confirmed with its button, each step waiting for its result; and a trader message sent as the
+ * client sends it. The shop specs steps: one group player entered with its inventory preserved for the group and the
+ * quantities of the traded items set on the live inventory, the confirmed text of the trader shown, and the town
+ * reloaded like a restart (its trader loads the stored items again).
  *
  */
 
 const { expect } = require('@playwright/test');
 const { NpcDialogSteps } = require('./npc-dialog-steps');
 const { RoomMessagesRecorder } = require('./room-messages-recorder');
+const { TeamSteps } = require('./team-steps');
+const { ItemsSteps } = require('./items-steps');
+const { E2eSeedAndRestoreApi } = require('./e2e-seed-and-restore-api');
+const { SecurityApi } = require('./security-api');
+const { Login } = require('./login');
 const { Phaser } = require('./phaser');
 const { TimeConstants } = require('./time-constants');
 const { GameConst } = require('../../../lib/game/constants');
 const { ObjectsConst } = require('../../../lib/objects/constants');
+const ObjectsTranslations = require('../../../lib/objects/client/snippets/en_US');
 
 class TraderSteps
 {
 
     static LISTENER = 'traderObject';
+    static TRADER_SNIPPETS = ObjectsTranslations.objects.trader;
+
+    static async enterWithItems(context, quantities)
+    {
+        let player = (await TeamSteps.enterPlayers(context, 1)).shift();
+        await E2eSeedAndRestoreApi.preserveRows(context.gameConfig, context.e2eGroup, 'itemsInventory', {
+            owner_id: player.playerId
+        });
+        await ItemsSteps.setQuantities(context, player, quantities);
+        return player;
+    }
+
+    static async expectConfirmedText(shop, text)
+    {
+        await expect(shop.page.locator('.box-content').filter({hasText: text}), 'The trader shows the confirmed text')
+            .toBeVisible({timeout: TimeConstants.SERVER_RESPONSE});
+    }
+
+    static async reloadTown(context)
+    {
+        await SecurityApi.request(context.gameConfig, 'POST', '/api/e2e/data/reload-rooms', {
+            group: context.e2eGroup,
+            roomsNames: [Login.TOWN_ROOM_NAME]
+        });
+    }
 
     static async chooseShopOption(context, player, action)
     {
         let traderKey = context.gameConfig.e2eTraderKey;
         await NpcDialogSteps.placeNextToNpc(context, player.page, traderKey);
-        expect(await Phaser.triggerObjectInteraction(player.page, traderKey), 'The trader interaction is sent').toBe(true);
+        expect(await Phaser.triggerObjectInteraction(player.page, traderKey), 'The trader interaction is sent').toBe(
+            true
+        );
         let optionButton = player.page.locator('[data-option-value="'+action+'"]').filter({visible: true});
-        await expect(optionButton, 'The trader shows its '+action+' option').toBeVisible({timeout: TimeConstants.UI_OPEN});
+        await expect(optionButton, 'The trader shows its '+action+' option').toBeVisible(
+            {timeout: TimeConstants.UI_OPEN}
+        );
         await optionButton.click();
         return {page: player.page, traderKey, action, container: player.page.locator('.trade-container-'+action)};
     }
@@ -45,6 +83,13 @@ class TraderSteps
     static fetchResults = async (page) => (await RoomMessagesRecorder.fetchMessages(page, GameConst.UI)).filter(
         message => TraderSteps.LISTENER === message.listener
     ).map(message => message.result);
+
+    static async fetchTraderId(page)
+    {
+        return (await RoomMessagesRecorder.fetchMessages(page, GameConst.UI)).filter(
+            message => TraderSteps.LISTENER === message.listener
+        ).pop().id;
+    }
 
     static async findShopItemId(shop, itemKey)
     {

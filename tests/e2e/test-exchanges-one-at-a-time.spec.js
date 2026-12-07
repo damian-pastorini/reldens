@@ -8,9 +8,10 @@
  * sends a shop option (as the option button sends it, the open trade box covers the trader dialog) gets "Close your
  * other exchange first." in the trader dialog, no shop opens and the trade stays.
  * With it on (the live inventory message actions and the trader object values turned on, restored by the group reset):
- * a trade accepted by a player in a shop cancels its shop exchange, and the shop closed later never unlocks the
- * inventory of the running trade; and a player in a trade that opens a shop cancels the trade for both players. In both
- * modes a buy shop switched to the sell shop of the same trader answers the sell items.
+ * a trade accepted by a player in a shop cancels its shop exchange and the server closes its shop box, and a late shop
+ * close (the close the client sent before that) never unlocks the inventory of the running trade; and a player in a
+ * trade that opens a shop cancels the trade for both players. In both modes a buy shop switched to the sell shop of the
+ * same trader answers the sell items.
  *
  */
 
@@ -21,6 +22,8 @@ const { NpcDialogSteps } = require('./helpers/npc-dialog-steps');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
 const { Login } = require('./helpers/login');
 const { TimeConstants } = require('./helpers/time-constants');
+const { GameConst } = require('../../lib/game/constants');
+const { InventoryConst } = require('../../lib/inventory/constants');
 const ObjectsTranslations = require('../../lib/objects/client/snippets/en_US');
 let test = BaseE2eTest.test;
 let expect = BaseE2eTest.expect;
@@ -52,7 +55,12 @@ class TestExchangesOneAtATime
     {
         let traderKey = context.gameConfig.e2eTraderKey;
         await NpcDialogSteps.placeNextToNpc(context, player.page, traderKey);
-        let shop = {page: player.page, traderKey, action: 'buy', container: player.page.locator('.trade-container-buy')};
+        let shop = {
+            page: player.page,
+            traderKey,
+            action: 'buy',
+            container: player.page.locator('.trade-container-buy')
+        };
         await TraderSteps.sendShopMessage(shop, {});
         return shop;
     }
@@ -62,10 +70,18 @@ class TestExchangesOneAtATime
         let [shopper, inviter] = await TestExchangesOneAtATime.enter(context);
         await TraderSteps.openShop(context, shopper, 'buy');
         await TradeSteps.expectLocked(context, shopper, true, 'The shop locks the shopper inventory');
-        await TradeSteps.start(inviter, shopper);
-        await TradeSteps.expectNoTradeStart(shopper, 'A player in a trader shop gets no trade request');
-        await TradeSteps.start(shopper, inviter);
-        await TradeSteps.expectNoTradeStart(inviter, 'The invite of a player in a trader shop is refused');
+        await TradeSteps.sendHandled(context, inviter, async () => await TradeSteps.start(inviter, shopper));
+        await TradeSteps.expectNoMessages(
+            [shopper],
+            InventoryConst.ACTIONS.TRADE_START,
+            'A player in a trader shop gets no trade request'
+        );
+        await TradeSteps.sendHandled(context, shopper, async () => await TradeSteps.start(shopper, inviter));
+        await TradeSteps.expectNoMessages(
+            [inviter],
+            InventoryConst.ACTIONS.TRADE_START,
+            'The invite of a player in a trader shop is refused'
+        );
         await TradeSteps.expectLocked(context, shopper, true, 'The shop keeps the shopper inventory lock');
     }
 
@@ -90,8 +106,17 @@ class TestExchangesOneAtATime
         let shop = await TraderSteps.openShop(context, shopper, 'buy');
         await TradeSteps.open(inviter, shopper);
         await TradeSteps.expectTradeOpen(context, shopper, true, 'The accepted trade opens for the shopper');
-        await shop.page.locator('.cancel-'+shop.action).click();
-        await expect(shop.container, 'The cancel button closes the shop').toBeHidden({timeout: TimeConstants.SERVER_RESPONSE});
+        await expect(shop.container, 'The accepted trade cancels the shop and closes its box').toBeHidden(
+            {timeout: TimeConstants.SERVER_RESPONSE}
+        );
+        let traderId = await TraderSteps.fetchTraderId(shop.page);
+        expect(
+            (await RoomMessagesRecorder.fetchMessages(shop.page, GameConst.CLOSE_UI_ACTION)).map(
+                closeMessage => closeMessage.id
+            ),
+            'The server closes the trader box of the cancelled shop'
+        ).toEqual([traderId]);
+        await RoomMessagesRecorder.sendMessage(shop.page, {act: GameConst.CLOSE_UI_ACTION, id: traderId});
         await TradeSteps.expectLocked(context, shopper, true, 'The shop closed later keeps the trade lock');
         await TradeSteps.expectTradeOpen(context, inviter, true, 'The trade keeps running after the shop close');
     }
@@ -142,22 +167,34 @@ class TestExchangesOneAtATime
     {
         test.describe('Exchanges One At A Time', () => {
             test('a player in a trader shop gets no trade request, its invite is refused and the shop keeps its lock', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestExchangesOneAtATime.runShopperTradeRefusedTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
+                await TestExchangesOneAtATime.runShopperTradeRefusedTest(
+                    {page, secondPage, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
             test('a player in a trade choosing a shop option is asked to close the other exchange first and keeps its trade', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestExchangesOneAtATime.runTraderRefusedInTradeTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
+                await TestExchangesOneAtATime.runTraderRefusedInTradeTest(
+                    {page, secondPage, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
             test('with the new exchange cancel on a trade accepted by a shopper cancels its shop and the later shop close keeps the trade lock', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestExchangesOneAtATime.runShopperAcceptCancelsTheShopTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
+                await TestExchangesOneAtATime.runShopperAcceptCancelsTheShopTest(
+                    {page, secondPage, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
             test('with the new exchange cancel on a player in a trade opening a shop cancels the trade for both players', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestExchangesOneAtATime.runShopCancelsTheTradeTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
+                await TestExchangesOneAtATime.runShopCancelsTheTradeTest(
+                    {page, secondPage, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
             test('a buy shop switched to the sell shop of the same trader answers the sell items', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestExchangesOneAtATime.runSellAfterBuyTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
+                await TestExchangesOneAtATime.runSellAfterBuyTest(
+                    {page, secondPage, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
             test('with the new exchange cancel on a buy shop switched to the sell shop of the same trader answers the sell items', async ({ page, secondPage, screenshots, gameConfig, e2eGroup, longRun }) => {
-                await TestExchangesOneAtATime.runSellAfterBuyCancelOnTest({page, secondPage, screenshots, gameConfig, e2eGroup, longRun});
+                await TestExchangesOneAtATime.runSellAfterBuyCancelOnTest(
+                    {page, secondPage, screenshots, gameConfig, e2eGroup, longRun}
+                );
             });
         });
     }

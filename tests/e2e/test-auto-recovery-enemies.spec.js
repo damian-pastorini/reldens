@@ -19,7 +19,6 @@ const { AutoRecoverySteps } = require('./helpers/auto-recovery-steps');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { Login } = require('./helpers/login');
-const { ActionsConst } = require('../../lib/actions/constants');
 const { GameConst } = require('../../lib/game/constants');
 let test = BaseE2eTest.test;
 let expect = BaseE2eTest.expect;
@@ -27,17 +26,12 @@ let expect = BaseE2eTest.expect;
 class TestAutoRecoveryEnemies
 {
 
-    static OBJECTS_PATH = ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.OBJECTS;
-    static LOW_LIFE = 1;
-    static QUIET_TICKS = 3;
-    static POLL_MS = 100;
     static OWN_AMOUNT = 5;
-    static LONG_START_DELAY_MS = 5000;
 
     static async startCase(context, configValues = {})
     {
         await AutoRecoverySteps.prepareFastRecovery(context, Object.assign(
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryEnemies.OBJECTS_PATH),
+            AutoRecoverySteps.fastRecoveryConfig(AutoRecoverySteps.OBJECTS_PATH),
             configValues
         ));
         await Login.loginAndEnterForest(context.page, context.gameConfig, context.longRun);
@@ -56,44 +50,32 @@ class TestAutoRecoveryEnemies
         return (await GameplayE2eStateApi.fetchEnemyLife(context.gameConfig, Login.FOREST_ROOM_NAME, bodyKey)).life;
     }
 
-    static recoveryWindowMs()
-    {
-        return AutoRecoverySteps.FAST_START_DELAY_MS + TestAutoRecoveryEnemies.QUIET_TICKS * AutoRecoverySteps.FAST_TICK_MS;
-    }
-
-    static async expectLifeKept(context, bodyKey, life, waitMs, message)
+    static async expectLifeKept(context, bodyKey, message, waitMs = AutoRecoverySteps.RECOVERY_WINDOW_MS)
     {
         await context.page.waitForTimeout(waitMs);
-        expect(await TestAutoRecoveryEnemies.fetchLife(context, bodyKey), message).toBe(life);
+        expect(await TestAutoRecoveryEnemies.fetchLife(context, bodyKey), message).toBe(AutoRecoverySteps.LOW_LIFE);
     }
 
-    static async waitForLifeChange(context, bodyKey, fromLife, timeout, message)
+    static async waitForLifeChange(
+        context,
+        bodyKey,
+        message,
+        fromLife = AutoRecoverySteps.LOW_LIFE,
+        timeout = AutoRecoverySteps.RECOVERY_WINDOW_MS
+    )
     {
         await expect.poll(
             async () => await TestAutoRecoveryEnemies.fetchLife(context, bodyKey),
-            {message, timeout, intervals: [TestAutoRecoveryEnemies.POLL_MS]}
+            {message, timeout, intervals: [AutoRecoverySteps.POLL_MS]}
         ).not.toBe(fromLife);
         return await TestAutoRecoveryEnemies.fetchLife(context, bodyKey);
-    }
-
-    static async changeEnemy(context, bodyKey, properties, isBattle)
-    {
-        let changed = await GameplayE2eStateApi.changeEnemyBattle(
-            context.gameConfig,
-            context.e2eGroup,
-            Login.FOREST_ROOM_NAME,
-            bodyKey,
-            properties,
-            isBattle
-        );
-        expect(changed.changed, 'The enemy properties must change: '+changed.error).toEqual(Object.keys(properties));
     }
 
     static async fetchStoredAmount(context)
     {
         return Number(await E2eSeedAndRestoreApi.fetchConfigValue(
             context.gameConfig,
-            TestAutoRecoveryEnemies.OBJECTS_PATH+'/properties/hp'
+            AutoRecoverySteps.OBJECTS_PATH+'/properties/hp'
         ));
     }
 
@@ -101,100 +83,63 @@ class TestAutoRecoveryEnemies
     {
         let [bodyKey] = await TestAutoRecoveryEnemies.startCase(
             context,
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryEnemies.OBJECTS_PATH, false)
+            AutoRecoverySteps.fastRecoveryConfig(AutoRecoverySteps.OBJECTS_PATH, false)
         );
-        await TestAutoRecoveryEnemies.lowerLife(context, bodyKey, TestAutoRecoveryEnemies.LOW_LIFE);
-        await TestAutoRecoveryEnemies.expectLifeKept(
-            context,
-            bodyKey,
-            TestAutoRecoveryEnemies.LOW_LIFE,
-            TestAutoRecoveryEnemies.recoveryWindowMs(),
-            'The enemy never recovers with the enemies recovery off'
-        );
+        await TestAutoRecoveryEnemies.lowerLife(context, bodyKey, AutoRecoverySteps.LOW_LIFE);
+        await TestAutoRecoveryEnemies.expectLifeKept(context, bodyKey, 'The enemy never recovers with recovery off');
     }
 
     static async runFirstAmountTest(context, enemyChange, expectedAmount)
     {
         let [bodyKey] = await TestAutoRecoveryEnemies.startCase(context);
         await enemyChange(bodyKey);
-        await TestAutoRecoveryEnemies.lowerLife(context, bodyKey, TestAutoRecoveryEnemies.LOW_LIFE);
+        await TestAutoRecoveryEnemies.lowerLife(context, bodyKey, AutoRecoverySteps.LOW_LIFE);
         expect(
-            await TestAutoRecoveryEnemies.waitForLifeChange(
-                context,
-                bodyKey,
-                TestAutoRecoveryEnemies.LOW_LIFE,
-                TestAutoRecoveryEnemies.recoveryWindowMs(),
-                'The enemy must recover'
-            ),
+            await TestAutoRecoveryEnemies.waitForLifeChange(context, bodyKey, 'The enemy must recover'),
             'The first recovery adds exactly the amount'
-        ).toBe(TestAutoRecoveryEnemies.LOW_LIFE + await expectedAmount());
+        ).toBe(AutoRecoverySteps.LOW_LIFE + await expectedAmount());
     }
 
     static async runSkippedEnemyTest(context, enemyChange, message)
     {
         let bodyKeys = await TestAutoRecoveryEnemies.startCase(context);
         for(let bodyKey of bodyKeys){
-            await TestAutoRecoveryEnemies.lowerLife(context, bodyKey, TestAutoRecoveryEnemies.LOW_LIFE);
+            await TestAutoRecoveryEnemies.lowerLife(context, bodyKey, AutoRecoverySteps.LOW_LIFE);
         }
         await enemyChange(bodyKeys[0]);
-        await TestAutoRecoveryEnemies.waitForLifeChange(
-            context,
-            bodyKeys[1],
-            TestAutoRecoveryEnemies.LOW_LIFE,
-            TestAutoRecoveryEnemies.recoveryWindowMs(),
-            'The other enemy still recovers'
-        );
-        await TestAutoRecoveryEnemies.expectLifeKept(
-            context,
-            bodyKeys[0],
-            TestAutoRecoveryEnemies.LOW_LIFE,
-            AutoRecoverySteps.FAST_TICK_MS,
-            message
-        );
+        await TestAutoRecoveryEnemies.waitForLifeChange(context, bodyKeys[1], 'The other enemy still recovers');
+        await TestAutoRecoveryEnemies.expectLifeKept(context, bodyKeys[0], message, AutoRecoverySteps.FAST_TICK_MS);
     }
 
     static async runInBattleTest(context)
     {
         let [bodyKey] = await TestAutoRecoveryEnemies.startCase(
             context,
-            {[TestAutoRecoveryEnemies.OBJECTS_PATH+'/onlyOutOfBattle']: true}
+            {[AutoRecoverySteps.OBJECTS_PATH+'/onlyOutOfBattle']: true}
         );
         let playerId = await E2eSeedAndRestoreApi.fetchRowId(
             context.gameConfig,
             'players',
             {name: context.gameConfig.e2ePlayerName}
         );
-        await TestAutoRecoveryEnemies.lowerLife(context, bodyKey, TestAutoRecoveryEnemies.LOW_LIFE);
-        await TestAutoRecoveryEnemies.changeEnemy(context, bodyKey, {inBattleWithPlayers: {[playerId]: true}}, true);
+        await TestAutoRecoveryEnemies.lowerLife(context, bodyKey, AutoRecoverySteps.LOW_LIFE);
+        await AutoRecoverySteps.changeForestEnemy(context, bodyKey, {inBattleWithPlayers: {[playerId]: true}}, true);
+        await TestAutoRecoveryEnemies.expectLifeKept(context, bodyKey, 'The enemy in battle does not recover');
+        await AutoRecoverySteps.changeForestEnemy(context, bodyKey, {inBattleWithPlayers: {}}, true);
         await TestAutoRecoveryEnemies.expectLifeKept(
             context,
             bodyKey,
-            TestAutoRecoveryEnemies.LOW_LIFE,
-            TestAutoRecoveryEnemies.recoveryWindowMs(),
-            'The enemy in battle does not recover'
+            'The enemy delay counts from the battle end',
+            AutoRecoverySteps.FAST_START_DELAY_MS - 1000
         );
-        await TestAutoRecoveryEnemies.changeEnemy(context, bodyKey, {inBattleWithPlayers: {}}, true);
-        await TestAutoRecoveryEnemies.expectLifeKept(
-            context,
-            bodyKey,
-            TestAutoRecoveryEnemies.LOW_LIFE,
-            AutoRecoverySteps.FAST_START_DELAY_MS - 1000,
-            'The enemy delay counts from the battle end'
-        );
-        await TestAutoRecoveryEnemies.waitForLifeChange(
-            context,
-            bodyKey,
-            TestAutoRecoveryEnemies.LOW_LIFE,
-            TestAutoRecoveryEnemies.recoveryWindowMs(),
-            'The enemy recovers after the delay since the battle end'
-        );
+        await TestAutoRecoveryEnemies.waitForLifeChange(context, bodyKey, 'The enemy recovers after the battle delay');
     }
 
     static async runLoweredAgainTest(context)
     {
         let [bodyKey] = await TestAutoRecoveryEnemies.startCase(
             context,
-            {[TestAutoRecoveryEnemies.OBJECTS_PATH+'/startDelayMs']: TestAutoRecoveryEnemies.LONG_START_DELAY_MS}
+            {[AutoRecoverySteps.OBJECTS_PATH+'/startDelayMs']: AutoRecoverySteps.LONG_START_DELAY_MS}
         );
         let firstLife = 10;
         let secondLife = 5;
@@ -210,9 +155,9 @@ class TestAutoRecoveryEnemies
         await TestAutoRecoveryEnemies.waitForLifeChange(
             context,
             bodyKey,
+            'The enemy recovers once the restarted delay passed',
             secondLife,
-            TestAutoRecoveryEnemies.LONG_START_DELAY_MS,
-            'The enemy recovers once the restarted delay passed'
+            AutoRecoverySteps.LONG_START_DELAY_MS
         );
     }
 
@@ -234,7 +179,7 @@ class TestAutoRecoveryEnemies
                 let context = {page, screenshots, gameConfig, e2eGroup, longRun};
                 await TestAutoRecoveryEnemies.runFirstAmountTest(
                     context,
-                    async (bodyKey) => await TestAutoRecoveryEnemies.changeEnemy(
+                    async (bodyKey) => await AutoRecoverySteps.changeForestEnemy(
                         context,
                         bodyKey,
                         {autoRecovery: {hp: TestAutoRecoveryEnemies.OWN_AMOUNT}},
@@ -247,7 +192,7 @@ class TestAutoRecoveryEnemies
                 let context = {page, screenshots, gameConfig, e2eGroup, longRun};
                 await TestAutoRecoveryEnemies.runSkippedEnemyTest(
                     context,
-                    async (bodyKey) => await TestAutoRecoveryEnemies.changeEnemy(context, bodyKey, {autoRecovery: false}, false),
+                    async (bodyKey) => await AutoRecoverySteps.changeForestEnemy(context, bodyKey, {autoRecovery: false}, false),
                     'The enemy with autoRecovery false never recovers'
                 );
             });
@@ -269,7 +214,7 @@ class TestAutoRecoveryEnemies
                 let context = {page, screenshots, gameConfig, e2eGroup, longRun};
                 await TestAutoRecoveryEnemies.runSkippedEnemyTest(
                     context,
-                    async (bodyKey) => await TestAutoRecoveryEnemies.changeEnemy(
+                    async (bodyKey) => await AutoRecoverySteps.changeForestEnemy(
                         context,
                         bodyKey,
                         {autoRecoveryState: null},

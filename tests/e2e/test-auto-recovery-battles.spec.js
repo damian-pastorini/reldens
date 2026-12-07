@@ -14,7 +14,6 @@
 
 const { BaseE2eTest } = require('./base-e2e-test');
 const { AutoRecoverySteps } = require('./helpers/auto-recovery-steps');
-const { DeathObserverSteps } = require('./helpers/death-observer-steps');
 const { GameplayE2eStateApi } = require('./helpers/gameplay-e2e-state-api');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { RoomObjectsApi } = require('./helpers/room-objects-api');
@@ -27,18 +26,11 @@ let expect = BaseE2eTest.expect;
 class TestAutoRecoveryBattles
 {
 
-    static PLAYERS_PATH = ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.PLAYERS;
     static ONLY_OUT_OF_BATTLE_PATH = ActionsConst.AUTO_RECOVERY.CONFIG_PATHS.PLAYERS+'/onlyOutOfBattle';
-    static LOW_LIFE = 1;
-    static QUIET_TICKS = 3;
-    static POLL_MS = 100;
 
     static async startCase(context, configValues = {})
     {
-        await AutoRecoverySteps.prepareFastRecovery(context, Object.assign(
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryBattles.PLAYERS_PATH),
-            configValues
-        ));
+        await AutoRecoverySteps.prepareFastRecovery(context, configValues, AutoRecoverySteps.PLAYERS_PATH);
         await AutoRecoverySteps.enterForestWithFastTicks(context);
     }
 
@@ -62,14 +54,7 @@ class TestAutoRecoveryBattles
         for(let playerName of playersNames){
             battlePlayers[await E2eSeedAndRestoreApi.fetchRowId(context.gameConfig, 'players', {name: playerName})] = true;
         }
-        let changed = await GameplayE2eStateApi.changeEnemyBattle(
-            context.gameConfig,
-            context.e2eGroup,
-            Login.FOREST_ROOM_NAME,
-            bodyKey,
-            {inBattleWithPlayers: battlePlayers}
-        );
-        expect(changed.changed, 'The enemy battle players must change: '+changed.error).toEqual(['inBattleWithPlayers']);
+        await AutoRecoverySteps.changeForestEnemy(context, bodyKey, {inBattleWithPlayers: battlePlayers});
     }
 
     static async lowerLife(gameConfig, life)
@@ -77,23 +62,18 @@ class TestAutoRecoveryBattles
         return await AutoRecoverySteps.lowerPlayerLife(gameConfig, gameConfig.e2ePlayerName, life);
     }
 
-    static recoveryWindowMs()
-    {
-        return AutoRecoverySteps.FAST_START_DELAY_MS + TestAutoRecoveryBattles.QUIET_TICKS * AutoRecoverySteps.FAST_TICK_MS;
-    }
-
     static async expectLifeKept(context, gameConfig, waitMs, message)
     {
         await context.page.waitForTimeout(waitMs);
-        expect(await TestAutoRecoveryBattles.fetchLife(gameConfig), message).toBe(TestAutoRecoveryBattles.LOW_LIFE);
+        expect(await TestAutoRecoveryBattles.fetchLife(gameConfig), message).toBe(AutoRecoverySteps.LOW_LIFE);
     }
 
     static async expectRecovered(gameConfig, timeout, message)
     {
         await expect.poll(
             async () => await TestAutoRecoveryBattles.fetchLife(gameConfig),
-            {message, timeout, intervals: [TestAutoRecoveryBattles.POLL_MS]}
-        ).toBeGreaterThan(TestAutoRecoveryBattles.LOW_LIFE);
+            {message, timeout, intervals: [AutoRecoverySteps.POLL_MS]}
+        ).toBeGreaterThan(AutoRecoverySteps.LOW_LIFE);
     }
 
     static async runInBattleConstantTest(context, configChange)
@@ -102,11 +82,11 @@ class TestAutoRecoveryBattles
         await configChange();
         let [bodyKey] = await TestAutoRecoveryBattles.fetchEnemiesBodyKeys(context.gameConfig, 1);
         await TestAutoRecoveryBattles.setInBattle(context, bodyKey, [context.gameConfig.e2ePlayerName]);
-        await TestAutoRecoveryBattles.lowerLife(context.gameConfig, TestAutoRecoveryBattles.LOW_LIFE);
+        await TestAutoRecoveryBattles.lowerLife(context.gameConfig, AutoRecoverySteps.LOW_LIFE);
         await TestAutoRecoveryBattles.expectLifeKept(
             context,
             context.gameConfig,
-            TestAutoRecoveryBattles.recoveryWindowMs(),
+            AutoRecoverySteps.RECOVERY_WINDOW_MS,
             'The life stays constant while the player is in a battle with no damage'
         );
     }
@@ -116,10 +96,10 @@ class TestAutoRecoveryBattles
         await TestAutoRecoveryBattles.startCase(context, {[TestAutoRecoveryBattles.ONLY_OUT_OF_BATTLE_PATH]: false});
         let [bodyKey] = await TestAutoRecoveryBattles.fetchEnemiesBodyKeys(context.gameConfig, 1);
         await TestAutoRecoveryBattles.setInBattle(context, bodyKey, [context.gameConfig.e2ePlayerName]);
-        await TestAutoRecoveryBattles.lowerLife(context.gameConfig, TestAutoRecoveryBattles.LOW_LIFE);
+        await TestAutoRecoveryBattles.lowerLife(context.gameConfig, AutoRecoverySteps.LOW_LIFE);
         await TestAutoRecoveryBattles.expectRecovered(
             context.gameConfig,
-            TestAutoRecoveryBattles.recoveryWindowMs(),
+            AutoRecoverySteps.RECOVERY_WINDOW_MS,
             'With onlyOutOfBattle off the player recovers during the battle'
         );
     }
@@ -131,12 +111,12 @@ class TestAutoRecoveryBattles
         for(let bodyKey of bodyKeys){
             await TestAutoRecoveryBattles.setInBattle(context, bodyKey, [context.gameConfig.e2ePlayerName]);
         }
-        await TestAutoRecoveryBattles.lowerLife(context.gameConfig, TestAutoRecoveryBattles.LOW_LIFE);
+        await TestAutoRecoveryBattles.lowerLife(context.gameConfig, AutoRecoverySteps.LOW_LIFE);
         await TestAutoRecoveryBattles.setInBattle(context, bodyKeys[0], []);
         await TestAutoRecoveryBattles.expectLifeKept(
             context,
             context.gameConfig,
-            TestAutoRecoveryBattles.recoveryWindowMs(),
+            AutoRecoverySteps.RECOVERY_WINDOW_MS,
             'No recovery while the second battle is still open'
         );
         await TestAutoRecoveryBattles.setInBattle(context, bodyKeys[1], []);
@@ -148,32 +128,27 @@ class TestAutoRecoveryBattles
         );
         await TestAutoRecoveryBattles.expectRecovered(
             context.gameConfig,
-            TestAutoRecoveryBattles.recoveryWindowMs(),
+            AutoRecoverySteps.RECOVERY_WINDOW_MS,
             'The life recovers once both battles ended and the delay passed'
         );
     }
 
     static async runInBattleAndIdleTest(context)
     {
-        await AutoRecoverySteps.prepareFastRecovery(
-            context,
-            AutoRecoverySteps.fastRecoveryConfig(TestAutoRecoveryBattles.PLAYERS_PATH)
-        );
-        let secondContext = await DeathObserverSteps.loginBothInForest(context);
-        await AutoRecoverySteps.restartFastTicks(context);
+        let secondContext = await AutoRecoverySteps.startPlayersRecoveryForBoth(context);
         let [bodyKey] = await TestAutoRecoveryBattles.fetchEnemiesBodyKeys(context.gameConfig, 1);
         await TestAutoRecoveryBattles.setInBattle(context, bodyKey, [context.gameConfig.e2ePlayerName]);
-        await TestAutoRecoveryBattles.lowerLife(context.gameConfig, TestAutoRecoveryBattles.LOW_LIFE);
-        await TestAutoRecoveryBattles.lowerLife(secondContext.gameConfig, TestAutoRecoveryBattles.LOW_LIFE);
+        await TestAutoRecoveryBattles.lowerLife(context.gameConfig, AutoRecoverySteps.LOW_LIFE);
+        await TestAutoRecoveryBattles.lowerLife(secondContext.gameConfig, AutoRecoverySteps.LOW_LIFE);
         await TestAutoRecoveryBattles.expectRecovered(
             secondContext.gameConfig,
-            TestAutoRecoveryBattles.recoveryWindowMs(),
+            AutoRecoverySteps.RECOVERY_WINDOW_MS,
             'The idle player recovers'
         );
         expect(
             await TestAutoRecoveryBattles.fetchLife(context.gameConfig),
             'The player in battle does not recover'
-        ).toBe(TestAutoRecoveryBattles.LOW_LIFE);
+        ).toBe(AutoRecoverySteps.LOW_LIFE);
     }
 
     static run()

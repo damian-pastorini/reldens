@@ -4,11 +4,16 @@
  *
  * Tests a clan members change that server-2 fails to load (exclusive group, the second house on server-2 and the town
  * on server-1): the clan owner plays the town on server-1 and its member walks into the second house on server-2, and
- * the owner removing that member sends it to the clan create form on server-2; with the next clan members load of
+ * the owner removing that member sends it out of the clan on server-2 (the create form, the clan modifier reverted and
+ * its only clan chat line the removed line, its chat recorded again on server-2); with the next clan members load of
  * server-2 rejected once (the members change route answers an error) the member is still sent there, so a failed members change never
  * leaves the removed member in its clan on the other server (code audit untested path, clan-cross-server-state-sync.js
- * members load throwing); and with the errors of server-1 recorded, server-2 answers the members change it applied
- * as a success although the removed member was its last clan player online, so server-1 logs no refusal of it; and a
+ * members load throwing); with or without that failure the removal emits one "reldens.clanRemoveMemberBeforeSendUpdate"
+ * for the member on server-1 (sent by the owner session) and one "reldens.clanLeaveBeforeSendUpdate" on server-2 when
+ * it applies the members change (sent as the clan owner, the removed member as its remove id), each server only its
+ * own one, ISSUE #594; and with the errors of server-1 recorded, server-2
+ * answers the members change it applied as a success although the removed member was its last clan player online, so
+ * server-1 logs no refusal of it; and a
  * clan of three disbanded by its owner while the first clan member row delete is rejected once (the members are deleted
  * by player id, the lowest one first) keeps the clan with that member and its panel while the other two leave.
  *
@@ -17,6 +22,8 @@
 const { BaseE2eTest } = require('./base-e2e-test');
 const { CrossServerHouseAssignment } = require('./helpers/cross-server-house-assignment');
 const { ClanSteps } = require('./helpers/clan-steps');
+const { ServerEventsApi } = require('./helpers/server-events-api');
+const { ChatSteps } = require('./helpers/chat-steps');
 const { SecurityApi } = require('./helpers/security-api');
 const { TimeConstants } = require('./helpers/time-constants');
 const { LoginServerApi } = require('./helpers/login-server-api');
@@ -48,9 +55,34 @@ class TestCrossServerClanSyncFailures
             rejects: true
         });
         expect(failure.methodKey, 'The clan members load of server-2 is overridden: '+failure.error).toBe('loadByWithRelations');
+        let secondServerContext = {gameConfig: secondServerConfig, e2eGroup};
+        await ServerEventsApi.record(context, ClanSteps.REMOVED_UPDATE_EVENTS);
+        await ServerEventsApi.record(secondServerContext, ClanSteps.REMOVED_UPDATE_EVENTS);
+        await ChatSteps.recordChat(member.page);
         await ClanSteps.leave(owner, clanId, String(member.playerId));
-        await expect(member.page.locator(Selectors.clans.nameInput), 'The removed member on server-2 gets the create form')
-            .toHaveCount(1, {timeout: TimeConstants.SERVER_RESPONSE});
+        await ClanSteps.expectOutOfClan(
+            secondServerConfig,
+            member,
+            CrossServerHouseAssignment.SECOND_HOUSE,
+            TeamsConst.CHAT.MESSAGE.REMOVED,
+            member.playerName
+        );
+        await ClanSteps.expectRemovedUpdates(
+            context,
+            {clanId, players},
+            [member],
+            false,
+            false,
+            ClanSteps.REMOVE_MEMBER_EVENT
+        );
+        await ClanSteps.expectRemovedUpdates(
+            secondServerContext,
+            {clanId, players},
+            [member],
+            false,
+            false,
+            ClanSteps.MEMBERS_CHANGE_REMOVED_EVENT
+        );
     }
 
     static async runAnsweredMembersChangeTest(context, isMemberOnSecondServer)

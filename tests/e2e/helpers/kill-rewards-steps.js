@@ -5,15 +5,15 @@
  * The steps of the specs with the rewards of a killed enemy: the stored reward of the configured forest enemy (its
  * object in the forest room) with the stored item it gives, the player entering the forest and the configured enemy
  * placed next to the first player with one hit point (the forest drops left by other tests removed first, so no drop
- * takes the tiles around the player; the inventory rows of the given players
- * preserved; optionally
- * after moving the player to the open central area with the other enemies switched off, ForestEnemyKill), the rewards of every live instance of that
- * enemy changed for the group (a reward property reached by its path, like "rewards/0/hasDropBody", restored by the
- * group reset), and the placed enemy killed (attacked until its life is not the placed one anymore, so the kills that
- * give no experience are detected too), optionally returning the drops it created in the room (DropsProbe); both group
- * players entering the forest recording their room messages, the enemy killed with the given drop quantity and the
- * stored quantities of its reward item for each player; the pick
- * up message of a drop and the drops interaction distance that keeps every drop around the enemy in range.
+ * takes the tiles around the player; the inventory rows of the given players preserved; optionally after moving the
+ * player to the open central area with the other enemies switched off, ForestEnemyKill), the rewards of every live
+ * instance of that enemy changed for the group (a reward property reached by its path, like "rewards/0/hasDropBody",
+ * restored by the group reset), and the placed enemy killed (attacked until its life is not the placed one anymore, so
+ * the kills that give no experience are detected too), optionally returning the drops it created in the room
+ * (DropsProbe); both group players entering the forest recording their room messages, the enemy killed with the given
+ * drop quantity and the stored quantities of its reward item for each player; the pick up message of a drop and the
+ * drops interaction distance that keeps every drop around the enemy in range; and the pick ups of every sender sent at
+ * the same time (so two pickers race on the server) and awaited until the forest room handled all of them.
  *
  */
 
@@ -23,6 +23,8 @@ const { KillScoreSteps } = require('./kill-score-steps');
 const { DeathDropSteps } = require('./death-drop-steps');
 const { DeathObserverSteps } = require('./death-observer-steps');
 const { RoomMessagesRecorder } = require('./room-messages-recorder');
+const { ServerEventsApi } = require('./server-events-api');
+const { MessageActionsSteps } = require('./message-actions-steps');
 const { SecurityApi } = require('./security-api');
 const { GameplayE2eStateApi } = require('./gameplay-e2e-state-api');
 const { E2eSeedAndRestoreApi } = require('./e2e-seed-and-restore-api');
@@ -34,7 +36,8 @@ class KillRewardsSteps
 {
 
     static REWARD_PATH = 'rewards/0/';
-    static SETTLE_MS = 1500;
+    static ROOM_OBJECTS_PATH = 'roomWorld/objectsManager/roomObjects/';
+    static DROP_HIT_METHOD = 'onHit';
     static PICK_UP = {act: ObjectsConst.OBJECT_INTERACTION, type: ObjectsConst.DROPS.PICK_UP_ACT};
     static DROPS_IN_RANGE = {'server/objects/drops/interactionsDistance': 1000};
 
@@ -91,6 +94,10 @@ class KillRewardsSteps
 
     static async killPlacedEnemy(context, placement)
     {
+        let battleEnded = ServerEventsApi.BATTLE_ENDED_EVENT;
+        await ServerEventsApi.record(context, [battleEnded]);
+        let sessionId = await DeathObserverSteps.fetchSessionId(context.page);
+        let endedCount = await ServerEventsApi.fetchSessionEventsCount(context, battleEnded, 'playerSchema', sessionId);
         await KillScoreSteps.attackUntil(
             context.page,
             async () => ForestEnemyKill.ONE_HIT_LIFE !== (await GameplayE2eStateApi.fetchEnemyLife(
@@ -100,15 +107,50 @@ class KillRewardsSteps
             )).life,
             'The placed enemy is killed'
         );
-        await context.page.waitForTimeout(KillRewardsSteps.SETTLE_MS);
+        await ServerEventsApi.expectSessionEventsCount(
+            context,
+            battleEnded,
+            'playerSchema',
+            sessionId,
+            endedCount + 1,
+            'The battle end listeners of the kill ran, its rewards given'
+        );
+    }
+
+    static async sendPickUpsHandled(context, senders, pickUps)
+    {
+        await MessageActionsSteps.sendRoomHandled(
+            context,
+            [...senders].shift().page,
+            senders.map(sender => sender.sessionId),
+            [ObjectsConst.OBJECT_INTERACTION],
+            senders.length * pickUps.length,
+            async () => await Promise.all(
+                senders.map(sender => RoomMessagesRecorder.sendMessages(sender.page, pickUps))
+            )
+        );
+    }
+
+    static async countDropHits(context, dropId)
+    {
+        let override = await SecurityApi.request(
+            context.gameConfig,
+            'POST',
+            '/api/e2e/live-objects/room-method-override',
+            {
+                group: context.e2eGroup,
+                roomName: Login.FOREST_ROOM_NAME,
+                objectPath: KillRewardsSteps.ROOM_OBJECTS_PATH+dropId,
+                methodKey: KillRewardsSteps.DROP_HIT_METHOD
+            }
+        );
+        expect(override.error, 'The hits of the drop are counted').toBeUndefined();
     }
 
     static async enterBothWithDrops(context, dropQuantity, configValues = {}, inCentralArea = false)
     {
         let gameConfig = context.gameConfig;
-        for(let configPath of Object.keys(configValues)){
-            await E2eSeedAndRestoreApi.overrideConfig(gameConfig, context.e2eGroup, configPath, configValues[configPath]);
-        }
+        await E2eSeedAndRestoreApi.overrideConfigs(gameConfig, context.e2eGroup, configValues);
         let secondContext = await DeathObserverSteps.loginBothInForest(context);
         let players = [];
         for(let playerContext of [context, secondContext]){
@@ -121,12 +163,15 @@ class KillRewardsSteps
         }
         let placement = await KillRewardsSteps.placeEnemy(context, players.map(player => player.playerName), inCentralArea);
         await KillRewardsSteps.changeEnemyReward(context, {dropQuantity});
-        return {
+        let dropsKill = {
             players,
             placement,
             drops: await KillRewardsSteps.killForDrops(context, placement),
             itemKey: (await KillRewardsSteps.fetchEnemyReward(gameConfig)).item.key
         };
+        expect(dropsKill.drops.length, 'The kill leaves its drops').toBeGreaterThan(0);
+        dropsKill.pickUp = Object.assign({id: [...dropsKill.drops].shift().id}, KillRewardsSteps.PICK_UP);
+        return dropsKill;
     }
 
     static async fetchQuantities(context, dropsKill)
@@ -149,9 +194,9 @@ class KillRewardsSteps
         );
     }
 
-    static async expectDropKept(context, dropsKill, quantities, message)
+    static async expectDropKept(context, dropsKill, quantities, message, pickUp = dropsKill.pickUp)
     {
-        await context.page.waitForTimeout(KillRewardsSteps.SETTLE_MS);
+        await KillRewardsSteps.sendPickUpsHandled(context, [dropsKill.players[0]], [pickUp]);
         expect(await KillRewardsSteps.fetchQuantities(context, dropsKill), message).toEqual(quantities);
         expect(
             (await DeathDropSteps.fetchRoomDrops(context.gameConfig)).map(drop => drop.id),

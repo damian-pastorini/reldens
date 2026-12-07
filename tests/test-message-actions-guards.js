@@ -158,19 +158,26 @@ class TestMessageActionsGuards extends BaseTest
             ];
             let allowedActions = [
                 {act: InventoryConst.ACTIONS.REMOVE, 'idx': 'potion'},
-                {act: GameConst.CLOSE_UI_ACTION, id: 'trade-session2'}
+                {act: GameConst.CLOSE_UI_ACTION, id: 'tradesession2'}
             ];
             let results = [];
             let allowedResults = [];
+            let cancelledExchanges = [];
             for(let isDeath of [true, false]){
                 let playerSchema = this.createInactivePlayer(isDeath, calledActions);
                 let room = this.tradeBuilder.createTradeRoom(this.createPlayer(2, false), sentMessages);
                 let client = this.createClient(sentMessages);
                 results.push(...await this.runInventoryActions(client, refusedActions, room, playerSchema));
+                playerSchema.tradeInProgress = this.tradeBuilder.createTradeInProgress([], cancelledExchanges);
+                playerSchema.tradeInProgress.initializeExchangeBetween({});
                 allowedResults.push(...await this.runInventoryActions(client, allowedActions, room, playerSchema));
             }
+            let partnerClose = {act: GameConst.CLOSE_UI_ACTION, id: 'tradesession1'};
             this.assert.deepStrictEqual(results, refusedActions.concat(refusedActions).map(() => false));
-            this.assert.deepStrictEqual([calledActions, sentMessages], [['remove', 'remove'], []]);
+            this.assert.deepStrictEqual(
+                [calledActions, sentMessages, cancelledExchanges],
+                [['remove', 'remove'], [partnerClose, partnerClose], [true, true]]
+            );
             this.assert.deepStrictEqual(allowedResults, [true, true, true, true]);
         });
     }
@@ -207,7 +214,7 @@ class TestMessageActionsGuards extends BaseTest
 
     async testDeclinedInviteIsConsumed()
     {
-        await this.test('a declined trade invite is consumed and its exchange cancelled, a decline not invited changes nothing', async () => {
+        await this.test('a declined trade invite is consumed and cancels no exchange (never started, ISSUE #656), a decline not invited changes nothing', async () => {
             let cancelledExchanges = [];
             let starter = {
                 sessionId: 'session2',
@@ -219,7 +226,7 @@ class TestMessageActionsGuards extends BaseTest
             let declineData = {act: InventoryConst.ACTIONS.TRADE_ACCEPTED, value: '2', id: 'session2'};
             await new InventoryMessageActions().executeMessageActions({}, declineData, room, playerSchema);
             await new InventoryMessageActions().executeMessageActions({}, declineData, room, playerSchema);
-            this.assert.deepStrictEqual([starter.tradeInvitedSessionId, cancelledExchanges], [false, [true]]);
+            this.assert.deepStrictEqual([starter.tradeInvitedSessionId, cancelledExchanges], [false, []]);
         });
     }
 

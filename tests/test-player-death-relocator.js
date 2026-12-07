@@ -32,13 +32,14 @@ class TestPlayerDeathRelocator extends BaseTest
 
     async testConfigProcessorInstancesAreKept()
     {
-        await this.test('an empty config keeps the battle revive and a loaded town room drives the death teleport', async () => {
+        await this.test('an empty config replaces the battle revive too and a loaded town room drives the death teleport (ISSUE #584)', async () => {
             let emptyConfigSetup = this.deathBuilder.createSetup();
             let emptyConfigRelocator = new PlayerDeathRelocator({config: new ConfigProcessor(), events: {}});
             emptyConfigRelocator.loadConfig();
             this.assert.strictEqual(emptyConfigRelocator.teleportEnabled, false);
-            this.assert.strictEqual(emptyConfigRelocator.scheduleRevive(emptyConfigSetup.event), false);
-            this.assert.strictEqual(sc.hasOwn(emptyConfigSetup.playerSchema.privateData, this.deathTimerKey), false);
+            this.assert.strictEqual(emptyConfigRelocator.scheduleRevive(emptyConfigSetup.event), true);
+            clearTimeout(emptyConfigSetup.playerSchema.getPrivate(this.deathTimerKey));
+            this.assert.strictEqual(sc.hasOwn(emptyConfigSetup.playerSchema.privateData, this.deathTimerKey), true);
             let setup = await this.deathBuilder.createRelocatorSetup();
             this.assert.strictEqual(setup.isTownRoomLoaded, true);
             this.assert.strictEqual(setup.relocator.townRoom, this.roomBuilder.townRoom);
@@ -50,14 +51,15 @@ class TestPlayerDeathRelocator extends BaseTest
 
     async testDisabledTeleportKeepsTheBattleRevive()
     {
-        await this.test('the disabled death teleport keeps the battle revive and resets the revive hold', async () => {
+        await this.test('the disabled death teleport replaces the battle revive too and resets the revive hold (ISSUE #584)', async () => {
             let setup = await this.deathBuilder.createRelocatorSetup(
                 {[ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false}
             );
             setup.playerSchema.setPrivate(this.holdKey, Date.now() + this.holdMs);
-            this.assert.strictEqual(setup.relocator.scheduleRevive(setup.event), false);
+            this.assert.strictEqual(setup.relocator.scheduleRevive(setup.event), true);
+            clearTimeout(setup.playerSchema.getPrivate(this.deathTimerKey));
             this.assert.strictEqual(setup.playerSchema.privateData[this.holdKey], 0);
-            this.assert.strictEqual(sc.hasOwn(setup.playerSchema.privateData, this.deathTimerKey), false);
+            this.assert.strictEqual(sc.hasOwn(setup.playerSchema.privateData, this.deathTimerKey), true);
         });
     }
 

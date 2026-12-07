@@ -4,15 +4,14 @@
  *
  * Server side e2e endpoints for the objects of a live scene room: the snapshot of every body with state (position,
  * velocity, bodies in contact, tile, original tile, the destination and steps of the path it follows, state, the count
- * and the ids of the players in battle and the random movement tiles and max delay),
- * so the specs read the exact server data instead of guessing from the sprites; the switch that disables the enemies
- * of a room (or only the aggressive ones) until the next players reset, so the specs that are not about those enemies
- * are never interrupted by an attack;
- * the random movement stop and the body placement used by the placement helpers (RoomAnchoredPlacement,
- * RoomEnemyPlacement), the rectangle over bodies check; and the player
- * affected property (hp) set on the live player and sent to its client, so the specs that need a death set the exact
- * life the next hit removes instead of depending on the enemies damage rate (the answer holds the value set, read
- * before the stats save, since an enemy hit can land while the save runs).
+ * and the ids of the players in battle and the random movement tiles and max delay) with the bullet bodies still in the
+ * room world (state id and owner player name), so the specs read the exact server data instead of guessing from the
+ * sprites; the switch that disables the enemies of a room (or only the aggressive ones) until the next players reset,
+ * so the specs that are not about those enemies are never interrupted by an attack; the random movement stop and the
+ * body placement used by the placement helpers (RoomAnchoredPlacement, RoomEnemyPlacement), the rectangle over bodies
+ * check; and the player affected property (hp) set on the live player and sent to its client, so the specs that need a
+ * death set the exact life the next hit removes instead of depending on the enemies damage rate (the answer holds the
+ * value set, read before the stats save, since an enemy hit can land while the save runs).
  *
  */
 
@@ -249,13 +248,17 @@ class RoomObjectsState
         app.get('/api/e2e/room-objects', (request, response) => {
             let room = RoomObjectsState.findRoom(serverManager, sc.get(request.query, 'roomName', ''));
             if(!room){
-                response.json({objects: []});
+                response.json({objects: [], bullets: []});
                 return;
             }
             response.json({
                 objects: RoomObjectsState.fetchObjectsWithState(room).map(
                     roomObject => RoomObjectsState.mapObjectSnapshot(roomObject, room)
-                )
+                ),
+                bullets: room.roomWorld.bodies.filter(body => body.isBullet).map(body => ({
+                    stateId: body.bodyStateId,
+                    ownerName: sc.get(sc.get(body.roomObject, 'owner', {}), 'playerName', '')
+                }))
             });
         });
         app.post('/api/e2e/room-objects/disable-enemies', (request, response) => {

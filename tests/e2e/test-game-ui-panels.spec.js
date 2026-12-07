@@ -6,7 +6,11 @@
  * by their config, a feature left out of the features list the server sends (what a disabled feature row gives after a
  * restart) that loads no client plugin and no UI on a new login and returns once the list has it again, the full screen
  * button with and without the browser permission, the responsive positions on a
- * window resize and the own player name in the player box.
+ * window resize and the own player name in the player box; and the game DOM appendToElement every template append
+ * uses (ISSUE #643), run in the game page on a target element: every top-level node of the content is appended in its
+ * order, the whitespace texts included: a single root with its trailing new line, two adjacent top-level elements,
+ * elements separated by new lines, a text between two elements, a leading blank line before the root and a blank
+ * content; an empty content or a missing target element appends nothing and returns false.
  *
  */
 
@@ -32,6 +36,11 @@ class TestGameUiPanels
         window.reldens.gameEngine.uiScene.elementsUi.settings.x,
         window.reldens.gameEngine.uiScene.elementsUi.settings.y
     ];
+    static APPEND_TARGET = 'e2e-append-target';
+    static LABEL_ROOT = 'DIV.ui-box ui-box-scene-data';
+    static BUTTON_ROOT = 'IMG.open-ui-button';
+    static TEXT_BETWEEN = '#text: and ';
+    static NEW_LINE_TEXT = '#text:\n';
 
     static async expectPanelToggle(page, openSelector, closeSelector, panelSelector)
     {
@@ -220,6 +229,62 @@ class TestGameUiPanels
         );
     }
 
+    static async appendToTarget(page, caseKey)
+    {
+        return await page.evaluate((args) => {
+            let templates = window.reldens.gameEngine.uiScene.cache.html;
+            let label = templates.get('sceneLabel');
+            let button = templates.get('fullScreenButton');
+            let contents = {
+                singleRoot: label,
+                adjacent: label.trim()+button.trim(),
+                leadingBlankLine: '\n'+label,
+                newLinesBetween: label.trim()+'\n'+button.trim()+'\n'+label.trim(),
+                textBetween: label.trim()+' and '+button.trim(),
+                blank: '\n  ',
+                empty: '',
+                missingTarget: label
+            };
+            document.getElementById(args.targetId)?.remove();
+            let target = document.createElement('div');
+            target.id = args.targetId;
+            document.body.appendChild(target);
+            return {
+                isAppended: target === window.reldens.gameDom.appendToElement(
+                    'missingTarget' === args.caseKey ? '#e2e-missing-append-target' : '#'+args.targetId,
+                    contents[args.caseKey]
+                ),
+                nodes: [...target.childNodes].map(
+                    node => 1 === node.nodeType ? node.nodeName+'.'+node.className : node.nodeName+':'+node.textContent
+                )
+            };
+        }, {targetId: TestGameUiPanels.APPEND_TARGET, caseKey});
+    }
+
+    static async runAppendToElementTest(page, gameConfig, longRun)
+    {
+        await Login.loginRootPlayer(page, gameConfig, longRun);
+        let label = TestGameUiPanels.LABEL_ROOT;
+        let button = TestGameUiPanels.BUTTON_ROOT;
+        let newLine = TestGameUiPanels.NEW_LINE_TEXT;
+        let appendCases = {
+            singleRoot: {isAppended: true, nodes: [label, newLine]},
+            adjacent: {isAppended: true, nodes: [label, button]},
+            leadingBlankLine: {isAppended: true, nodes: [newLine, label, newLine]},
+            newLinesBetween: {isAppended: true, nodes: [label, newLine, button, newLine, label]},
+            textBetween: {isAppended: true, nodes: [label, TestGameUiPanels.TEXT_BETWEEN, button]},
+            blank: {isAppended: true, nodes: [newLine+'  ']},
+            empty: {isAppended: false, nodes: []},
+            missingTarget: {isAppended: false, nodes: []}
+        };
+        for(let caseKey of Object.keys(appendCases)){
+            expect(
+                await TestGameUiPanels.appendToTarget(page, caseKey),
+                'The appended nodes of the '+caseKey+' content'
+            ).toEqual(appendCases[caseKey]);
+        }
+    }
+
     static async runPlayerBoxNameTest(page, screenshots, gameConfig, longRun)
     {
         await Login.loginRootPlayer(page, gameConfig, longRun);
@@ -257,6 +322,9 @@ class TestGameUiPanels
             });
             test('own player name is shown in the player box', async ({ page, screenshots, gameConfig, longRun }) => {
                 await TestGameUiPanels.runPlayerBoxNameTest(page, screenshots, gameConfig, longRun);
+            });
+            test('the game DOM appends every top-level node of a template content and nothing for an empty one', async ({ page, gameConfig, longRun }) => {
+                await TestGameUiPanels.runAppendToElementTest(page, gameConfig, longRun);
             });
         });
     }

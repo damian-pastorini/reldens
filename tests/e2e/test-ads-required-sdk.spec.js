@@ -94,7 +94,7 @@ class TestAdsRequiredSdk
     {
         return await page.evaluate(async (sdkEventName) => {
             await window.sdk.loadedOptions.onEvent({name: sdkEventName});
-            return window.reldens.getFeature('ads').activeProviders.gameMonetize.service.isPlayingAd;
+            return window.reldens.getFeature('ads').activeProviders.gameMonetize.service.eventVideoAdsPlayer.isPlayingAd;
         }, eventName);
     }
 

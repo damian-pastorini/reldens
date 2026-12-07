@@ -7,13 +7,15 @@
  * clan; a clan row storage error answers the create error; an owner membership not stored, returned as false or thrown,
  * answers the owner error and deletes the created clan row, so no orphan clan stays; a clan not loaded after its
  * creation answers the create error, deletes the owner membership and the clan row and leaves the player with no clan;
- * and a created and loaded clan answers the success with the clan id and joins its owner.
+ * and a created and loaded clan answers the success with the clan id and joins its owner with its stored row, which
+ * counts no members write of the clan sync and ends no membership.
  *
  */
 
 const { BaseTest } = require('./base-test');
 const { ClanFixturesBuilder } = require('./fixtures/clan-fixtures-builder');
 const { ClanCreate } = require('../lib/teams/server/message-actions/clan-create');
+const { ClanCrossServerStateSync } = require('../lib/teams/server/clan-cross-server-state-sync');
 const { TeamsConst } = require('../lib/teams/constants');
 
 class TestClanCreate extends BaseTest
@@ -129,12 +131,30 @@ class TestClanCreate extends BaseTest
 
     async testACreatedClanAnswersTheSuccess()
     {
-        await this.test('a created and loaded clan answers the success and joins its owner', async () => {
-            let setup = this.createSetup(this.createStorageResults({}));
+        await this.test('a created and loaded clan answers the success and joins its owner with its stored row, counting no members write', async () => {
+            let clanModel = Object.assign(
+                ClanFixturesBuilder.createClanModel(),
+                {related_clan_members: [{id: 5, player_id: 1}]}
+            );
+            let setup = this.createSetup(this.createStorageResults({clanModel}));
+            let clanSync = ClanFixturesBuilder.createServersSync(
+                ClanCrossServerStateSync,
+                TeamsConst.SYNC.CLANS_ROUTE,
+                []
+            );
+            setup.teamsPlugin.clanCrossServerStateSync = clanSync;
             this.assert.deepStrictEqual(await this.runCreate(setup), [TeamsConst.VALIDATION.SUCCESS]);
             this.assert.strictEqual(setup.sentMessages[0].id, 10);
             this.assert.strictEqual(setup.playerSchema.privateData.clan, 10);
             this.assert.strictEqual(setup.teamsPlugin.clans[10].ownerClient, setup.client);
+            this.assert.deepStrictEqual(
+                [
+                    setup.teamsPlugin.clans[10].membershipIds,
+                    clanSync.membersWritesCounts,
+                    clanSync.removedMembershipIds
+                ],
+                [{1: '5'}, {}, {}]
+            );
         });
     }
 

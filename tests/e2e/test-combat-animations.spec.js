@@ -122,7 +122,7 @@ class TestCombatAnimations
 
     static async runHealHitTest(page, secondPage, screenshots, gameConfig, e2eGroup, longRun)
     {
-        let context = await CombatSkillCasting.prepareEnemyTarget(page, gameConfig, longRun);
+        let context = await CombatSkillCasting.prepareEnemyTarget(page, gameConfig, longRun, e2eGroup);
         await Login.loginRootPlayer(secondPage, gameConfig, longRun, '2');
         await SceneSpritesRecorder.start(secondPage);
         await CombatSkillCasting.targetSelf(page);

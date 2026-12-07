@@ -12,9 +12,10 @@
  * three disconnecting leaves it and keeps the others; a member of a team of three accepting the invite of another
  * member makes both leave it and form the new team; the owner removing the only member disbands the team; a leave from
  * a player with no team changes nothing; a reload of the member of a team of two ends it and closes the owner box; a
- * team is not restored after both
- * players log in again; and the team chat lines are stored with the teams type, each rejected, accepted, entered,
- * left and disbanded line stored once for the player that received it.
+ * team is not restored after both players log in again; and the team chat lines are stored with the teams type, each
+ * rejected, accepted, entered, left and disbanded line stored once for the player that received it. A message that
+ * must change nothing or send nothing is read once the scene room finished the team messages of the senders
+ * (MessageActionsSteps) and the rooms of the players that would get the messages answered a ping (ChatSteps.pingRooms).
  *
  */
 
@@ -22,6 +23,7 @@ const { BaseE2eTest } = require('./base-e2e-test');
 const { TeamSteps } = require('./helpers/team-steps');
 const { ChatSteps } = require('./helpers/chat-steps');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
+const { MessageActionsSteps } = require('./helpers/message-actions-steps');
 const { E2eSeedAndRestoreApi } = require('./helpers/e2e-seed-and-restore-api');
 const { Login } = require('./helpers/login');
 const { TimeConstants } = require('./helpers/time-constants');
@@ -33,7 +35,6 @@ let expect = BaseE2eTest.expect;
 class TestTeamsMembers
 {
 
-    static SETTLE_MS = 1500;
     static TEAM_GROUP = 'team';
 
     static async enter(context, playersCount = 3)
@@ -62,6 +63,19 @@ class TestTeamsMembers
             message.remove = String(removeId);
         }
         await RoomMessagesRecorder.sendMessage(player.page, message);
+    }
+
+    static async sendHandled(context, senders, acts, sentCount, sendMessages, pingedPlayers)
+    {
+        await MessageActionsSteps.sendRoomHandled(
+            context,
+            [...senders].shift().page,
+            senders.map(sender => sender.sessionId),
+            acts,
+            sentCount,
+            sendMessages
+        );
+        await ChatSteps.pingRooms(pingedPlayers.map(player => player.page));
     }
 
     static async runSwitchTeamsTest(context)
@@ -96,8 +110,13 @@ class TestTeamsMembers
     static async runUnrelatedPlayerTest(context)
     {
         let players = await TestTeamsMembers.enter(context);
-        await TeamSteps.formTeam(context.gameConfig, players[0], [players[1]]);
-        await players[2].page.waitForTimeout(TestTeamsMembers.SETTLE_MS);
+        await TeamSteps.invite(players[0], players[1]);
+        await TeamSteps.waitForInvite(context.gameConfig, players[0], players[1]);
+        await TestTeamsMembers.sendHandled(context, [players[1]], [TeamsConst.ACTIONS.TEAM_ACCEPTED], 1, async () => {
+            await TeamSteps.answer(players[1], players[0], TeamSteps.ACCEPT);
+        }, players.slice(1));
+        expect((await TeamSteps.fetchMessages(players[1], TeamsConst.ACTIONS.TEAM_UPDATE)).length, 'Member updated')
+            .toBeGreaterThan(0);
         expect(await TeamSteps.fetchMessages(players[2], TeamsConst.ACTIONS.TEAM_UPDATE), 'The unrelated player gets no update').toEqual([]);
     }
 
@@ -118,9 +137,10 @@ class TestTeamsMembers
         await TeamSteps.invite(players[0], players[1]);
         await TeamSteps.invite(players[1], players[0]);
         await TeamSteps.waitForInvite(context.gameConfig, players[1], players[0]);
-        await TeamSteps.answer(players[1], players[0], TeamSteps.ACCEPT);
-        await TeamSteps.answer(players[0], players[1], TeamSteps.ACCEPT);
-        await new Promise(resolve => setTimeout(resolve, TestTeamsMembers.SETTLE_MS));
+        await TestTeamsMembers.sendHandled(context, players, [TeamsConst.ACTIONS.TEAM_ACCEPTED], 2, async () => {
+            await TeamSteps.answer(players[1], players[0], TeamSteps.ACCEPT);
+            await TeamSteps.answer(players[0], players[1], TeamSteps.ACCEPT);
+        }, []);
         let teams = (await TeamSteps.fetchState(context.gameConfig)).teams;
         expect(Object.keys(teams).map(ownerId => teams[ownerId].playersIds), 'One consistent team').toEqual([TeamSteps.sortedIds(players)]);
     }
@@ -219,9 +239,11 @@ class TestTeamsMembers
     static async runNoTeamLeaveTest(context)
     {
         let players = await TestTeamsMembers.enter(context, 2);
-        await TestTeamsMembers.leave(players[0]);
-        await TestTeamsMembers.leave(players[0], players[1].playerId);
-        await players[0].page.waitForTimeout(TestTeamsMembers.SETTLE_MS);
+        let leaveActs = [TeamsConst.ACTIONS.TEAM_LEAVE, TeamsConst.ACTIONS.TEAM_REMOVE];
+        await TestTeamsMembers.sendHandled(context, [players[0]], leaveActs, 2, async () => {
+            await TestTeamsMembers.leave(players[0]);
+            await TestTeamsMembers.leave(players[0], players[1].playerId);
+        }, [players[0]]);
         await TeamSteps.expectTeams(context.gameConfig, [], 'Nothing happens');
         expect(await TeamSteps.fetchMessages(players[0], TeamsConst.ACTIONS.TEAM_LEFT), 'No left message').toEqual([]);
     }
@@ -243,7 +265,7 @@ class TestTeamsMembers
         await TeamSteps.expectTeams(context.gameConfig, [], 'Both players gone');
         await Login.loginRootPlayer(players[0].page, context.gameConfig, context.longRun);
         await Login.loginRootPlayer(players[1].page, context.gameConfig, context.longRun, '2');
-        await players[1].page.waitForTimeout(TestTeamsMembers.SETTLE_MS);
+        await ChatSteps.pingRooms(players.map(player => player.page));
         await TeamSteps.expectTeams(context.gameConfig, [], 'No team is restored');
         await expect(players[1].page.locator('[id^="box-'+TeamsConst.KEY+'"]'), 'No box is restored').toHaveCount(0);
     }

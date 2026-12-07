@@ -23,14 +23,11 @@ const { ObserverSteps } = require('./helpers/observer-steps');
 const { Login } = require('./helpers/login');
 const { TimeConstants } = require('./helpers/time-constants');
 const { Selectors } = require('./selectors');
-const { ActionsConst } = require('../../lib/actions/constants');
 let test = BaseE2eTest.test;
 let expect = BaseE2eTest.expect;
 
 class TestDeathObserverUi
 {
-
-    static TELEPORT_OFF = {[ActionsConst.DEATH.CONFIG_PATHS.TELEPORT_ENABLED]: false};
 
     static async enterForest(context, configValues, withObserver)
     {
@@ -55,13 +52,7 @@ class TestDeathObserverUi
 
     static async targetFirstPlayer(context, sessionId)
     {
-        let placed = await RoomObjectsApi.placePlayerNearPlayer(
-            context.gameConfig,
-            Login.FOREST_ROOM_NAME,
-            context.gameConfig.e2ePlayerName2,
-            context.gameConfig.e2ePlayerName
-        );
-        expect(placed.position, 'The second player must be placed next to the first one: '+placed.error).toBeTruthy();
+        await ObserverSteps.placeSecondNextToFirst(context.gameConfig);
         await Phaser.waitForPlayerBySessionId(context.secondPage, sessionId, TimeConstants.SCENE_LOAD);
         await context.secondPage.evaluate(
             (targetSessionId) => window.reldens.getCurrentPlayer().setTargetPlayerById(targetSessionId),
@@ -75,20 +66,16 @@ class TestDeathObserverUi
 
     static async fetchObserverState(page)
     {
-        return await page.evaluate(() => {
-            let room = window.reldens.activeRoomEvents.room;
-            let playerState = window.reldens.activeRoomEvents.playerBySessionIdFromState(room, room.sessionId);
-            return {
-                x: playerState.state.x,
-                y: playerState.state.y,
-                targetId: (window.reldens.getCurrentPlayer().currentTarget || {}).id || false
-            };
-        });
+        let observerState = await Phaser.getPlayerServerPosition(page);
+        observerState.targetId = await page.evaluate(
+            () => (window.reldens.getCurrentPlayer().currentTarget || {}).id || false
+        );
+        return observerState;
     }
 
     static async runLifeBarRemovedTest(context)
     {
-        let sessionId = await TestDeathObserverUi.enterForest(context, TestDeathObserverUi.TELEPORT_OFF, true);
+        let sessionId = await TestDeathObserverUi.enterForest(context, DeathReviveSteps.TELEPORT_OFF, true);
         await TestDeathObserverUi.targetFirstPlayer(context, sessionId);
         await TestDeathObserverUi.killFirstPlayer(context);
         await expect.poll(
@@ -99,7 +86,7 @@ class TestDeathObserverUi
 
     static async runFullLifeBarAfterReviveTest(context)
     {
-        let sessionId = await TestDeathObserverUi.enterForest(context, TestDeathObserverUi.TELEPORT_OFF, true);
+        let sessionId = await TestDeathObserverUi.enterForest(context, DeathReviveSteps.TELEPORT_OFF, true);
         await TestDeathObserverUi.targetFirstPlayer(context, sessionId);
         await TestDeathObserverUi.killFirstPlayer(context);
         await DeathReviveSteps.expectAliveInForest(context);
@@ -110,7 +97,7 @@ class TestDeathObserverUi
 
     static async runObserverDialogKeptTest(context)
     {
-        await TestDeathObserverUi.enterForest(context, TestDeathObserverUi.TELEPORT_OFF, true);
+        await TestDeathObserverUi.enterForest(context, DeathReviveSteps.TELEPORT_OFF, true);
         let observerConfig = Login.fetchSecondPlayerConfig(context.gameConfig);
         await ObserverSteps.openQuestNpcDialog(context.secondPage, observerConfig);
         let observerBefore = await TestDeathObserverUi.fetchObserverState(context.secondPage);

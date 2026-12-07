@@ -79,16 +79,16 @@ class KillScoreRulesSteps
         await CombatSkillCasting.targetEnemy(context.secondPage, {bodyKey});
     }
 
-    static async overrideScores(context, values)
+    static async prepareWithScores(context, configValues)
     {
-        for(let configKey of Object.keys(values)){
-            await E2eSeedAndRestoreApi.overrideConfig(
-                context.gameConfig,
-                context.e2eGroup,
-                KillScoreRulesSteps.SCORES_PATH+'/'+configKey,
-                values[configKey]
-            );
-        }
+        let scoreData = await KillScoreRulesSteps.prepare(context);
+        await E2eSeedAndRestoreApi.overrideConfigs(
+            context.gameConfig,
+            context.e2eGroup,
+            configValues,
+            KillScoreRulesSteps.SCORES_PATH+'/'
+        );
+        return scoreData;
     }
 
     static async fetchConfigNumber(context, configKey)
@@ -234,8 +234,7 @@ class KillScoreRulesSteps
 
     static async runPlayerKillsOffTest(context)
     {
-        let scoreData = await KillScoreRulesSteps.prepare(context);
-        await KillScoreRulesSteps.overrideScores(context, {'playerKills/enabled': 0});
+        let scoreData = await KillScoreRulesSteps.prepareWithScores(context, {'playerKills/enabled': 0});
         let detailsBefore = await KillScoreRulesSteps.fetchDetails(context, scoreData.playerId);
         let kill = await KillScoreRulesSteps.killVictim(context, scoreData);
         expect(kill.rowAfter, 'The player kills switch off adds no score').toEqual(kill.rowBefore);
@@ -264,8 +263,7 @@ class KillScoreRulesSteps
 
     static async runEnemyScoreTest(context, configValues, enemyChanges, expectedScore)
     {
-        let scoreData = await KillScoreRulesSteps.prepare(context);
-        await KillScoreRulesSteps.overrideScores(context, configValues);
+        let scoreData = await KillScoreRulesSteps.prepareWithScores(context, configValues);
         let kill = await KillScoreRulesSteps.killEnemy(context, scoreData, enemyChanges);
         expect(
             KillScoreRulesSteps.totalScore(kill.rowAfter) - KillScoreRulesSteps.totalScore(kill.rowBefore),
@@ -276,8 +274,7 @@ class KillScoreRulesSteps
 
     static async runPlayerScoreTest(context, configValues, expectedScore)
     {
-        let scoreData = await KillScoreRulesSteps.prepare(context);
-        await KillScoreRulesSteps.overrideScores(context, configValues);
+        let scoreData = await KillScoreRulesSteps.prepareWithScores(context, configValues);
         let kill = await KillScoreRulesSteps.killVictim(context, scoreData);
         expect(
             KillScoreRulesSteps.totalScore(kill.rowAfter) - KillScoreRulesSteps.totalScore(kill.rowBefore),

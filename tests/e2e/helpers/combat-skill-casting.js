@@ -7,22 +7,29 @@
  * events are recorded, and the player attack and the enemy defense stats get balanced values (the same attack and
  * defense totals and the same aim and dodge), so the damage of a skill is its stored hit damage until a test changes a
  * stat or a skill property. A cast clicks the skill button of the HUD once the skill can be activated again and waits
- * until the server recorded the expected damages count; the skill rows and values are read from the database instead
- * of repeating the stored values. The PvP preparation logs the first and the second players of the group in their
- * start room (the town), places the second player next to the first one, gives it the enemy balanced defense stats
- * and targets it.
+ * until the server recorded the expected damages count, or until the scene room handled the action message
+ * (MessageActionsSteps, counted for the group of the context) and the skill logic ran once or not at all, or applied
+ * no other damage; a skill not running is only proven for a skill with no cast time, a cast time records its end state
+ * later in the cast timer.
+ * The skill rows and values are read from the database instead of repeating the stored values. The PvP preparation
+ * logs the first and the second players of the group in their start room (the town), places the second player next
+ * to the first one, gives it the enemy balanced defense stats and targets it.
  *
  */
 
 const { expect } = require('@playwright/test');
 const { Login } = require('./login');
 const { RoomObjectsApi } = require('./room-objects-api');
+const { SecurityApi } = require('./security-api');
 const { ForestEnemyKill } = require('./forest-enemy-kill');
 const { GameplayE2eStateApi } = require('./gameplay-e2e-state-api');
 const { E2eSeedAndRestoreApi } = require('./e2e-seed-and-restore-api');
+const { MessageActionsSteps } = require('./message-actions-steps');
+const { DeathObserverSteps } = require('./death-observer-steps');
 const { TimeConstants } = require('./time-constants');
 const { Selectors } = require('../selectors');
 const { GameConst } = require('../../../lib/game/constants');
+const { ActionsConst } = require('../../../lib/actions/constants');
 const { sc } = require('@reldens/utils');
 const { ObjectsConst } = require('../../../lib/objects/constants');
 
@@ -32,15 +39,15 @@ class CombatSkillCasting
     static ROOM_NAME = Login.FOREST_ROOM_NAME;
     static BALANCED_PLAYER_STATS = {atk: 50, speed: 50, aim: 100};
     static BALANCED_ENEMY_STATS = {def: 50, speed: 50, dodge: 100};
-    static QUIET_MS = 1500;
 
-    static async prepareEnemyTarget(page, gameConfig, longRun)
+    static async prepareEnemyTarget(page, gameConfig, longRun, e2eGroup = '')
     {
         let entered = await ForestEnemyKill.enterForestWithPlacedEnemy(page, gameConfig, longRun);
         let roomName = CombatSkillCasting.ROOM_NAME;
         await RoomObjectsApi.disableEnemies(gameConfig, roomName, false, entered.placement.bodyKey);
         let context = {
             gameConfig,
+            e2eGroup,
             roomName,
             playerName: gameConfig.e2ePlayerName,
             enemyKey: entered.placement.enemyKey,
@@ -56,12 +63,13 @@ class CombatSkillCasting
         return context;
     }
 
-    static async preparePlayerTarget(page, secondPage, gameConfig, longRun)
+    static async preparePlayerTarget(page, secondPage, gameConfig, longRun, e2eGroup = '')
     {
         await Login.startConfigPlayer(page, gameConfig, longRun);
         await Login.loginRootPlayer(secondPage, gameConfig, longRun, '2');
         let context = {
             gameConfig,
+            e2eGroup,
             roomName: Login.TOWN_ROOM_NAME,
             playerName: gameConfig.e2ePlayerName,
             timeout: TimeConstants.forLongRun(TimeConstants.SCENE_LOAD, longRun)
@@ -238,7 +246,7 @@ class CombatSkillCasting
             async () => (await CombatSkillCasting.fetchSkill(context, skillKey)).isReady,
             {message: skillKey+' must be ready', timeout: context.timeout}
         ).toBe(true);
-        await page.click(Selectors.combat.skillButton(skillKey), {force: true});
+        await page.click(Selectors.combat.skillButton(skillKey), {timeout: context.timeout});
     }
 
     static async startCast(page, context, skillKey)
@@ -278,20 +286,55 @@ class CombatSkillCasting
         return [...(await CombatSkillCasting.fetchRecorded(context)).endStates].pop();
     }
 
+    static async sendActionsHandled(page, context, sentCount, sendActions)
+    {
+        await MessageActionsSteps.sendRoomHandled(
+            context,
+            page,
+            [await DeathObserverSteps.fetchSessionId(page)],
+            [ActionsConst.ACTION],
+            sentCount,
+            sendActions
+        );
+        return await CombatSkillCasting.fetchRecorded(context);
+    }
+
+    static async clickHandled(page, context, skillKey)
+    {
+        return await CombatSkillCasting.sendActionsHandled(
+            page,
+            context,
+            1,
+            async () => await CombatSkillCasting.clickWhenReady(page, context, skillKey)
+        );
+    }
+
     static async expectSkillRun(page, context, skillKey, isAccepted, label)
     {
         let endStatesCount = (await CombatSkillCasting.fetchRecorded(context)).endStates.length;
-        await CombatSkillCasting.clickWhenReady(page, context, skillKey);
-        await page.waitForTimeout(CombatSkillCasting.QUIET_MS);
+        await CombatSkillCasting.clickHandled(page, context, skillKey);
         await expect.poll(
             async () => (await CombatSkillCasting.fetchRecorded(context)).endStates.length,
             {message: label, timeout: context.timeout}
         ).toBe(endStatesCount + (isAccepted ? 1 : 0));
     }
 
-    static async expectNothingApplied(page, context, expectedDamagesCount, waitMs, label)
+    static async expectNothingApplied(page, context, expectedDamagesCount, label, sendActions, sentCount = 1)
     {
-        await page.waitForTimeout(waitMs);
+        let handled = await CombatSkillCasting.sendActionsHandled(page, context, sentCount, sendActions);
+        expect(handled.damages.length, label).toBe(expectedDamagesCount);
+    }
+
+    static async expectBulletsEnded(context, expectedDamagesCount, label)
+    {
+        await expect.poll(
+            async () => (await SecurityApi.request(
+                context.gameConfig,
+                'GET',
+                '/api/e2e/room-objects?roomName='+encodeURIComponent(context.roomName)
+            )).bullets.filter(bullet => context.playerName === bullet.ownerName),
+            {message: label+': every bullet of the player left the room world', timeout: context.timeout}
+        ).toEqual([]);
         expect((await CombatSkillCasting.fetchRecorded(context)).damages.length, label).toBe(expectedDamagesCount);
     }
 

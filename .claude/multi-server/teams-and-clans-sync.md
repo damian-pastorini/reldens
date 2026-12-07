@@ -68,7 +68,10 @@ disbanded and formed again by the same owner meanwhile sends the left message in
   When no local member is left, this server drops its team copy.
 - Arrival (`TeamArrivals.receiveArrival()`, `lib/teams/server/team-arrivals.js`, the `arrivals` of the teams sync,
   which also holds the methods below): the destination creates the team copy when it does not have it (the owner
-  entry must come from a configured server or be this server), applies the members, and joins the player when it is already in a
+  entry must come from a configured server or be this server, and a `reldens.beforeTeamCreate` listener can stop it
+  with `continueBeforeCreate`; the invite accepted in `TeamJoin` emits its own `reldens.beforeInviteAcceptedTeamCreate`
+  with the same event data), applies the members, and
+  joins the player when it is already in a
   scene here, or keeps it in `teamChangingRoomPlayers` (with its received data) so it joins on its scene join. An
   arrival for a player already in a team here is refused. A pending arrival is sent as a member of this server in its
   updates and answers (`mapLocalPlayers()`), so the other servers keep this server as a team server and a leave or
@@ -108,7 +111,9 @@ disbanded and formed again by the same owner meanwhile sends the left message in
   is applied, so a leave ignored as an older login never ends the current membership it names
   (`TeamMemberSession.fetchEndedMembershipId()`). The leave
   or disband is sent also when a `reldens.beforeTeamDisband` listener stops the local disband or update, since the
-  members removed here already left. A leave or removal that leaves this server with no local member and no live
+  members removed here already left (emitted once, with `continueDisband` for the team end and `continueLeave` for the
+  leave that keeps the team). A local disband deletes the stored team before its leave is sent, so a join
+  accepted meanwhile creates a new team. A leave or removal that leaves this server with no local member and no live
   pending arrival drops its team copy, unless that listener stopped the local update (like a stopped disband keeps the
   team). The members a leave counts (the team of two that ends, the disband) are the local players, the remote players
   and the live changing room records of the team, a member changing the scene here or a pending arrival
@@ -149,10 +154,17 @@ Clans are stored rows, so the clan sync expects the servers to share the databas
   after a join, a leave, a removal or a disband, `ClanCrossServerStateSync.receiveMembersChange()`): the change
   was stored by the sending server, so every other server loads the stored members of the clan again (only the
   `clanMembers` rows, the clan itself stays in memory), removes its online players that are no longer members (clan
-  removed message) and the remote non members; a disband is sent as such, so the servers drop the clan with no load.
+  removed message, each after a `reldens.clanLeaveBeforeSendUpdate`, while the members removed by `ClanLeave` on the
+  sending server emit `reldens.clanRemoveMemberBeforeSendUpdate` there) and the remote non members; a disband is sent as such, so the servers drop the clan with no load.
   The change is sent through `sendMembersChange()`: a server that does not answer or refuses it (its members load
   failed) gets it again every `TeamsConst.SYNC.MEMBERS_CHANGE_RETRY_MS` (2 seconds), up to
-  `TeamsConst.SYNC.MEMBERS_CHANGE_ATTEMPTS` (15) sends, logged; an applied change always answers true.
+  `TeamsConst.SYNC.MEMBERS_CHANGE_ATTEMPTS` (15) sends, logged; an applied change always answers true. The received
+  changes of a clan are applied one after the other, and a local write during the members load (`Clan.join()` storing
+  another row than the kept one, on a login or a clan join, and `ClanLeave`) loads the members again; the row of a
+  member no longer stored, or stored with another row ID, is kept as ended. A login joins the member row it read
+  before the clan load only when, checked after the received changes of that clan, it is still the stored membership
+  (`CreatePlayerClanHandler`: the clan still loaded, the row not kept as ended, and listed by the clan or still stored),
+  so a member removed while it logged in gets no clan instead of joining back with its deleted row.
 
 ## Related documents
 

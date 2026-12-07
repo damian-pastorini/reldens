@@ -10,7 +10,8 @@
  * update of a skill with more than one animation changes only the changed animation and keeps the other one on its row
  * (ISSUE #380); and an import with override deletes the existent skill and creates it again with the new data (ISSUE
  * #379). The update and override cases import the sample skills with their keys prefixed, so no sample skill changes,
- * and every skills table the import writes is preserved and restored after each test, the relations before the skills.
+ * and every skills table the import writes is preserved and restored after each test, the relations before the skills
+ * (the tables are preserved from the last listed one, since the group restore runs the last preserve first).
  * A class path imported with the class-paths and attributes-per-level importers (ISSUE #406, the "Player Base" path,
  * its key the player-base sprite of the theme, its own levels set with 100 experience for level 2, a label per level
  * and 10 hp on level 2) and loaded like a restart is picked by a new player on the creation form, which starts on the
@@ -72,7 +73,7 @@ class TestAdminSkillsImport
 
     static async preserveSkillsTables(gameConfig, e2eGroup, entitiesKeys = TestAdminSkillsImport.PRESERVED_ENTITIES)
     {
-        for(let entityKey of entitiesKeys){
+        for(let entityKey of [...entitiesKeys].reverse()){
             await E2eSeedAndRestoreApi.preserveRows(gameConfig, e2eGroup, entityKey, {});
         }
     }

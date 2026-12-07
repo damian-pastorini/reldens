@@ -33,14 +33,13 @@ class TestCombatSkillRules
     static CRITICAL_FIXED_VALUE = 3;
     static DODGE_OVER_AIM = 50;
     static ANY_DISTANCE = 0;
-    static RESOLVE_MARGIN_MS = 1500;
     static OWNER_CONDITIONS = 'skillsSkillOwnerConditions';
     static OWNER_EFFECTS = 'skillsSkillOwnerEffects';
     static ATTACK = 'skillsSkillAttack';
 
     static async runOwnerConditionTest(page, screenshots, gameConfig, e2eGroup, longRun)
     {
-        let context = await CombatSkillCasting.prepareEnemyTarget(page, gameConfig, longRun);
+        let context = await CombatSkillCasting.prepareEnemyTarget(page, gameConfig, longRun, e2eGroup);
         let fireball = TestCombatSkillRules.FIREBALL;
         let requiredMp = await CombatSkillCasting.loadSkillValue(
             gameConfig,
@@ -54,17 +53,15 @@ class TestCombatSkillRules
             fireball,
             'value'
         );
-        let castTime = await CombatSkillCasting.loadCastTime(gameConfig, fireball);
         await CombatSkillCasting.changeSkill(context, e2eGroup, fireball, TestCombatSkillRules.NO_CRITICAL);
         let lifeBefore = await CombatSkillCasting.fetchEnemyLife(context);
         await CombatSkillCasting.setPlayerStats(context, {mp: requiredMp - 1});
-        await CombatSkillCasting.clickWhenReady(page, context, fireball);
         await CombatSkillCasting.expectNothingApplied(
             page,
             context,
             0,
-            castTime + TestCombatSkillRules.RESOLVE_MARGIN_MS,
-            'The condition must refuse the cast'
+            'The condition must refuse the cast',
+            async () => await CombatSkillCasting.clickWhenReady(page, context, fireball)
         );
         expect(await CombatSkillCasting.fetchPlayerStat(context, 'mp'), 'No mp spent').toBe(requiredMp - 1);
         expect((await CombatSkillCasting.fetchSkill(context, fireball)).uses, 'No use counted').toBe(0);
@@ -85,12 +82,11 @@ class TestCombatSkillRules
         let effects = TestCombatSkillRules.OWNER_EFFECTS;
         let fireballCost = await CombatSkillCasting.loadSkillValue(gameConfig, effects, fireball, 'value');
         let healCost = await CombatSkillCasting.loadSkillValue(gameConfig, effects, heal, 'value');
-        let castTime = await CombatSkillCasting.loadCastTime(gameConfig, fireball);
         await CombatSkillCasting.changeSkill(context, e2eGroup, fireball, TestCombatSkillRules.NO_CRITICAL);
         let startMp = fireballCost * 3;
         await CombatSkillCasting.setPlayerStats(context, {mp: startMp});
         await CombatSkillCasting.castSkill(page, context, fireball, 1);
-        await CombatSkillCasting.expectNothingApplied(page, context, 1, castTime, 'One cast must hit once');
+        await CombatSkillCasting.expectBulletsEnded(context, 1, 'One cast must hit once');
         expect(await CombatSkillCasting.fetchPlayerStat(context, 'mp'), 'Spent once').toBe(startMp - fireballCost);
         await CombatSkillCasting.setPlayerStats(context, {mp: startMp});
         await CombatSkillCasting.targetSelf(page);
@@ -118,19 +114,18 @@ class TestCombatSkillRules
 
     static async runUsesLimitTest(page, screenshots, gameConfig, e2eGroup, longRun)
     {
-        let context = await CombatSkillCasting.prepareEnemyTarget(page, gameConfig, longRun);
+        let context = await CombatSkillCasting.prepareEnemyTarget(page, gameConfig, longRun, e2eGroup);
         let attackShort = TestCombatSkillRules.ATTACK_SHORT;
         await CombatSkillCasting.changeSkill(context, e2eGroup, attackShort, {criticalChance: 0, usesLimit: 1});
         let recordedDamage = await CombatSkillCasting.castSkill(page, context, attackShort, 1);
         let lifeAfterHit = await CombatSkillCasting.fetchEnemyLife(context);
         expect(recordedDamage.newValue).toBe(lifeAfterHit);
-        await CombatSkillCasting.clickWhenReady(page, context, attackShort);
         await CombatSkillCasting.expectNothingApplied(
             page,
             context,
             1,
-            TestCombatSkillRules.RESOLVE_MARGIN_MS,
-            'The uses limit must refuse the second cast'
+            'The uses limit must refuse the second cast',
+            async () => await CombatSkillCasting.clickWhenReady(page, context, attackShort)
         );
         expect((await CombatSkillCasting.fetchSkill(context, attackShort)).uses, 'Uses').toBe(1);
         expect(await CombatSkillCasting.fetchEnemyLife(context), 'No second damage').toBe(lifeAfterHit);

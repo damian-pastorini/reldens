@@ -7,7 +7,8 @@
  * still active run in the same call), so a test controls when every delayed step happens and reads the delays used
  * (a captured timeout returns a handle with unref(), like the Node.js one);
  * the captured intervals are kept for the test to call each tick, each one identified by its position in the captured
- * list (from 1, the setInterval result), and the clearInterval calls record the cleared identifiers.
+ * list (from 1, the intervalId of the handle setInterval returns, a handle with unref() like the Node.js one), and the
+ * clearInterval calls record the cleared identifiers.
  *
  */
 
@@ -37,8 +38,11 @@ class ScheduledTimeouts
             this.scheduledTimeouts.push({timeoutCallback, delayMs});
             return {unref: () => true};
         };
-        global.setInterval = (intervalCallback, delayMs) => this.scheduledIntervals.push({intervalCallback, delayMs});
-        global.clearInterval = (intervalId) => this.clearedIntervals.push(intervalId);
+        global.setInterval = (intervalCallback, delayMs) => ({
+            intervalId: this.scheduledIntervals.push({intervalCallback, delayMs}),
+            unref: () => true
+        });
+        global.clearInterval = (intervalHandle) => this.clearedIntervals.push(intervalHandle?.intervalId || intervalHandle);
         let callbackResult = false;
         let callbackError = false;
         try {

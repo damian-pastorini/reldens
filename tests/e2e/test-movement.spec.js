@@ -2,8 +2,10 @@
  *
  * Reldens - Test Movement
  *
- * Tests arrow key movement, all directions, the click to move (to a tile of a clear line from the player read from the
- * server, the player standing still on it), room transitions, minimap, return-point on death (the death position read
+ * Tests the arrow walks (each one from the room return point moves the player on its axis and sign, read from the
+ * server once the player stands still), the click to move (to a tile of a clear line from the player read from the
+ * server, the player standing still on it), the room transition (the player placed on the town return point below the
+ * house 1 door walks up into the house), minimap, return-point on death (the death position read
  * once the server holds the player dead, every enemy switched off after it so nothing pushes the revived body) and the scene selected on
  * login (the player starts on the default return point of the selected room, on the server and on its sprite). After
  * the login the moving NPCs and traders of the room are stopped and placed back on their spawn tiles, so every walk
@@ -11,7 +13,7 @@
  *
  */
 
-const { Logger, sc } = require('@reldens/utils');
+const { sc } = require('@reldens/utils');
 const { BaseE2eTest } = require('./base-e2e-test');
 const { Login } = require('./helpers/login');
 const { Phaser } = require('./helpers/phaser');
@@ -29,12 +31,14 @@ let expect = BaseE2eTest.expect;
 
 class TestMovement
 {
-    static TOWN_DOOR_COLUMN = 44;
-    static TOWN_DOOR_ROW = 39;
-    static TOWN_DOOR_ARRIVAL_RANGE = 24;
-    static DOOR_MOVE_RETRY_MS = 1000;
-    static DOOR_STEP_MS = 1500;
-    static DOOR_ENTER_ATTEMPTS = 4;
+    static DOOR_HOUSE_ROOM = 'reldens-new-age-town-house-01';
+    static ARROW_WALKS = [
+        {key: 'ArrowRight', axis: 'x', sign: 1},
+        {key: 'ArrowLeft', axis: 'x', sign: -1},
+        {key: 'ArrowDown', axis: 'y', sign: 1},
+        {key: 'ArrowUp', axis: 'y', sign: -1}
+    ];
+    static ARROW_WALK_MS = 800;
     static NEAR_DEATH_DISTANCE = 64;
     static CLEAR_LINE_DISTANCES = [3, 2, 1];
     static CLICK_TILES = [4, 3, 2];
@@ -157,51 +161,39 @@ class TestMovement
         });
     }
 
-    static async moveBelowTownDoor(page, timeout)
+    static async prepareWalk(page, gameConfig, longRun)
     {
-        let tileSize = Navigation.TILE_SIZE;
-        let targetX = TestMovement.TOWN_DOOR_COLUMN * tileSize + tileSize / 2;
-        let targetY = (TestMovement.TOWN_DOOR_ROW + 1) * tileSize + tileSize / 2;
-        let maxChecks = Math.ceil(timeout / TestMovement.DOOR_MOVE_RETRY_MS);
-        for(let check = 0; check < maxChecks; check++){
-            await Navigation.moveToWorldPoint(page, targetX, targetY);
-            await page.waitForTimeout(TestMovement.DOOR_MOVE_RETRY_MS);
-            let position = await Phaser.getPlayerServerPosition(page);
-            if(TestMovement.TOWN_DOOR_ARRIVAL_RANGE >= Math.hypot(position.x - targetX, position.y - targetY)){
-                return true;
-            }
-        }
-        return false;
+        await TestMovement.loginAndPrepare(page, gameConfig, longRun);
+        return MovementScenario.createWalkContext(
+            gameConfig,
+            await Navigation.getCurrentRoomName(page),
+            gameConfig.e2ePlayerName,
+            longRun
+        );
     }
 
-    static async enterTownDoor(page, initialRoom, maxAttempts, timeout)
+    static async walkFromReturnPoint(page, walkContext, arrowWalk)
     {
-        for(let attempt = 0; attempt < maxAttempts; attempt++){
-            if(await TestMovement.moveBelowTownDoor(page, timeout)){
-                await Navigation.walkInDirection(page, 'ArrowUp', TestMovement.DOOR_STEP_MS);
-            }
-            if(initialRoom !== await Navigation.getCurrentRoomName(page)){
-                return true;
-            }
-            Logger.error(
-                'enterTownDoor attempt '+attempt+': still in '+initialRoom+' at '
-                +sc.toJsonString(await Phaser.getPlayerServerPosition(page))
-            );
-        }
-        return false;
+        await MovementScenario.placePlayerOnReturnPoint(page, walkContext);
+        let start = await walkContext.fetchPlayer();
+        await Navigation.walkInDirection(page, arrowWalk.key, TestMovement.ARROW_WALK_MS);
+        let end = await walkContext.waitForStill();
+        expect(
+            Math.sign(end[arrowWalk.axis] - start[arrowWalk.axis]),
+            'The '+arrowWalk.key+' walk from the return point moves the player on its axis and sign'
+        ).toBe(arrowWalk.sign);
     }
 
     static async runClickToMoveTest(page, screenshots, gameConfig, longRun)
     {
-        await TestMovement.loginAndPrepare(page, gameConfig, longRun);
-        let roomName = await Navigation.getCurrentRoomName(page);
+        let walkContext = await TestMovement.prepareWalk(page, gameConfig, longRun);
         let before = await Phaser.getPlayerServerPosition(page);
         expect(before, 'Player position must be available before click-to-move').not.toBeNull();
         await screenshots.capture(page, 'before-click-to-move');
         await MovementScenario.walkClearLine(
             page,
-            MovementScenario.createWalkContext(gameConfig, roomName, gameConfig.e2ePlayerName, longRun),
-            roomName,
+            walkContext,
+            walkContext.roomName,
             gameConfig.e2ePlayerName,
             TestMovement.CLICK_TILES
         );
@@ -230,36 +222,19 @@ class TestMovement
     {
         test.describe('Movement and World Navigation', () => {
             test('arrow key movement changes player position', async ({ page, screenshots, gameConfig, longRun }) => {
-                await TestMovement.loginAndPrepare(page, gameConfig, longRun);
-                let before = await Phaser.getPlayerServerPosition(page);
+                let walkContext = await TestMovement.prepareWalk(page, gameConfig, longRun);
                 await screenshots.capture(page, 'before-arrow-movement');
-                await Navigation.walkInDirection(page, 'ArrowRight', 1500);
-                await page.waitForTimeout(500);
-                let after = await Phaser.getPlayerServerPosition(page);
-                expect(before).not.toBeNull();
-                expect(after).not.toBeNull();
-                let moved = after.x !== before.x || after.y !== before.y;
-                expect(moved, 'Player position did not change after arrow key movement').toBeTruthy();
+                await TestMovement.walkFromReturnPoint(page, walkContext, [...TestMovement.ARROW_WALKS].shift());
                 await screenshots.capture(page, 'after-arrow-movement');
             });
             test('player can walk in all 4 directions', async ({ page, screenshots, gameConfig, longRun }) => {
-                let pauseMs = longRun ? 300 : 200;
-                await TestMovement.loginAndPrepare(page, gameConfig, longRun);
+                let walkContext = await TestMovement.prepareWalk(page, gameConfig, longRun);
                 await screenshots.capture(page, 'initial-position');
-                await Navigation.walkInDirection(page, 'ArrowRight', 800);
-                await page.waitForTimeout(pauseMs);
-                await screenshots.capture(page, 'after-walk-right');
-                await Navigation.walkInDirection(page, 'ArrowLeft', 800);
-                await page.waitForTimeout(pauseMs);
-                await screenshots.capture(page, 'after-walk-left');
-                await Navigation.walkInDirection(page, 'ArrowDown', 800);
-                await page.waitForTimeout(pauseMs);
-                await screenshots.capture(page, 'after-walk-down');
-                await Navigation.walkInDirection(page, 'ArrowUp', 800);
-                await page.waitForTimeout(pauseMs);
-                await screenshots.capture(page, 'after-walk-up');
-                let position = await Phaser.getPlayerServerPosition(page);
-                expect(position).not.toBeNull();
+                for(let arrowWalk of TestMovement.ARROW_WALKS){
+                    await TestMovement.walkFromReturnPoint(page, walkContext, arrowWalk);
+                    await page.waitForTimeout(TimeConstants.pauseMs(longRun));
+                    await screenshots.capture(page, 'after-walk-'+arrowWalk.key.replace('Arrow', '').toLowerCase());
+                }
             });
             test('player walks through transition tile and enters new room', async ({ page, screenshots, gameConfig, longRun }) => {
                 let username = gameConfig.e2eUsername2 || 'root2';
@@ -269,17 +244,15 @@ class TestMovement
                 await Login.loginAndStartGame(page, username, password, playerName, longRun, false, Login.TOWN_ROOM_NAME);
                 let roomTimeout = TimeConstants.forLongRun(TimeConstants.ROOM_TRANSITION, longRun);
                 await Navigation.waitForRoom(page, Login.TOWN_ROOM_NAME, roomTimeout);
-                let initialRoom = await Navigation.getCurrentRoomName(page);
+                await MovementScenario.pauseMovingObjects(gameConfig, Login.TOWN_ROOM_NAME);
                 await screenshots.capture(page, 'in-town-before-transition');
-                let reached = await TestMovement.enterTownDoor(
-                    page,
-                    initialRoom,
-                    TestMovement.DOOR_ENTER_ATTEMPTS,
-                    TimeConstants.forLongRun(TimeConstants.NAVIGATION, longRun)
+                await ChangePointsSteps.walkUpIntoRoom(
+                    {gameConfig, longRun},
+                    {page, playerName},
+                    await ChangePointsSteps.loadTopology(gameConfig),
+                    Login.TOWN_ROOM_NAME,
+                    TestMovement.DOOR_HOUSE_ROOM
                 );
-                expect(reached, 'Player must enter a new room via transition tile').toBeTruthy();
-                let currentRoom = await Navigation.getCurrentRoomName(page);
-                expect(currentRoom).not.toBe(initialRoom);
                 await screenshots.capture(page, 'in-new-room-after-transition');
             });
             test('minimap panel opens when button is clicked', async ({ page, screenshots, gameConfig, longRun }) => {

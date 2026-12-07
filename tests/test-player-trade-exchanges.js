@@ -7,11 +7,13 @@
  * before anything is awaited), and a trade action needs a trade in progress and names its own partner (a trade action
  * naming the sender itself or a player of another exchange is refused with no update and no cancel). A player keeps one
  * exchange at a time (ISSUE #358): with server/players/exchanges/newCancelsActive off a locked inviter or invited player
- * refuses the trade invite, and a locked player refuses the accept, which consumes the invite and cancels the pending
- * exchange (never a trade the starter is already running, like a crossed second accept); with it on the accept cancels
+ * refuses the trade invite, and a locked player refuses the accept, which consumes the invite and cancels nothing (its
+ * exchange never started, ISSUE #656, nor a trade the starter is already running, like a crossed second accept); with
+ * it on the accept cancels
  * the exchanges in progress of every locked player first (the cancel unlocks their inventories) and then starts the
  * trade, unless the starter replaced its invited exchange meanwhile; the Processor refuses a new exchange only with the option off and a locked player. A
- * player that accepts another invite cancels its own pending invite (ISSUE #475): the old invited player accept and
+ * player that accepts another invite drops its own pending invite (ISSUE #475) without cancelling its never started
+ * exchange (ISSUE #656): the old invited player accept and
  * decline are refused while the new trade runs and after it closed, initializing and cancelling nothing of it. The
  * invited player has no trade in progress (the player schema gets one only on its first trade).
  *
@@ -32,42 +34,12 @@ class TestPlayerTradeExchanges extends BaseTest
     {
         super(config);
         this.tradeBuilder = new PlayerTradeBuilder();
-        this.acceptData = {act: InventoryConst.ACTIONS.TRADE_ACCEPTED, value: '1', id: 'session1'};
-    }
-
-    createAcceptSetup(lockedSessionIds, newExchangeCancelsActive)
-    {
-        let setup = {sentMessages: [], initializedExchanges: [], cancelledExchanges: [], emittedEvents: []};
-        setup.tradeInProgress = this.tradeBuilder.createTradeInProgress(setup.initializedExchanges, setup.cancelledExchanges);
-        setup.starterPlayer = this.tradeBuilder.createTradePlayer(
-            'session1',
-            setup.tradeInProgress,
-            -1 !== lockedSessionIds.indexOf('session1')
-        );
-        setup.starterPlayer.tradeInvitedSessionId = 'session2';
-        setup.invitedPlayer = this.tradeBuilder.createTradePlayer('session2', false, -1 !== lockedSessionIds.indexOf('session2'));
-        setup.room = this.tradeBuilder.createTradeRoom(setup.starterPlayer, setup.sentMessages, setup.emittedEvents);
-        setup.client = {send: (type, message) => setup.sentMessages.push(message)};
-        setup.messageActions = new InventoryMessageActions(newExchangeCancelsActive);
-        setup.accept = async () => await setup.messageActions.startExchange(
-            setup.client,
-            this.acceptData,
-            setup.room,
-            setup.invitedPlayer
-        );
-        setup.acceptWithState = async () => [
-            await setup.accept(),
-            setup.starterPlayer.tradeInvitedSessionId,
-            setup.cancelledExchanges,
-            setup.initializedExchanges
-        ];
-        return setup;
     }
 
     async testTradeAcceptWithoutInviteIsRejected()
     {
         await this.test('a trade cannot be accepted without an invite from the starter', async () => {
-            let setup = this.createAcceptSetup([], false);
+            let setup = this.tradeBuilder.createAcceptSetup([], false);
             setup.starterPlayer.tradeInvitedSessionId = 'session3';
             this.assert.deepStrictEqual(
                 [await setup.accept(), setup.initializedExchanges, setup.sentMessages],
@@ -79,7 +51,7 @@ class TestPlayerTradeExchanges extends BaseTest
     async testTheTradeInviteIsNotReusableAfterTheAccept()
     {
         await this.test('a trade invite cannot be accepted a second time', async () => {
-            let setup = this.createAcceptSetup([], false);
+            let setup = this.tradeBuilder.createAcceptSetup([], false);
             this.assert.deepStrictEqual(
                 [await setup.accept(), await setup.accept(), setup.initializedExchanges.length],
                 [true, false, 1]
@@ -131,7 +103,7 @@ class TestPlayerTradeExchanges extends BaseTest
     {
         await this.test('with the new exchange cancel off a locked inviter or invited player refuses the trade invite', async () => {
             for(let lockedSessionId of ['session1', 'session2']){
-                let setup = this.createAcceptSetup([lockedSessionId], false);
+                let setup = this.tradeBuilder.createAcceptSetup([lockedSessionId], false);
                 setup.starterPlayer.tradeInProgress = false;
                 setup.room.playerBySessionIdFromState = () => setup.invitedPlayer;
                 let isStarted = setup.messageActions.tryExchangeStart(
@@ -151,12 +123,12 @@ class TestPlayerTradeExchanges extends BaseTest
 
     async testALockedPlayerRefusesTheAcceptAndConsumesTheInvite()
     {
-        await this.test('with the new exchange cancel off a locked player refuses the accept, the invite is consumed and the pending exchange cancelled', async () => {
+        await this.test('with the new exchange cancel off a locked player refuses the accept, the invite is consumed and its never started exchange is not cancelled (ISSUE #656)', async () => {
             for(let lockedSessionId of ['session1', 'session2']){
-                let setup = this.createAcceptSetup([lockedSessionId], false);
+                let setup = this.tradeBuilder.createAcceptSetup([lockedSessionId], false);
                 this.assert.deepStrictEqual(
                     [...await setup.acceptWithState(), setup.emittedEvents, setup.sentMessages],
-                    [false, false, [true], [], [], []],
+                    [false, false, [], [], [], []],
                     'Locked player '+lockedSessionId
                 );
             }
@@ -166,7 +138,7 @@ class TestPlayerTradeExchanges extends BaseTest
     async testTwoAcceptsInTheSameTickStartTheTradeOnce()
     {
         await this.test('two accepts of the same invite sent in the same tick start the trade once', async () => {
-            let setup = this.createAcceptSetup([], false);
+            let setup = this.tradeBuilder.createAcceptSetup([], false);
             this.assert.deepStrictEqual(
                 [await Promise.all([setup.accept(), setup.accept()]), setup.initializedExchanges.length],
                 [[true, false], 1]
@@ -177,7 +149,7 @@ class TestPlayerTradeExchanges extends BaseTest
     async testARefusedAcceptNeverCancelsTheRunningTrade()
     {
         await this.test('a refused crossed accept never cancels the trade the starter is already running', async () => {
-            let setup = this.createAcceptSetup(['session1', 'session2'], false);
+            let setup = this.tradeBuilder.createAcceptSetup(['session1', 'session2'], false);
             setup.tradeInProgress.inventories = {A: {owner: {sessionId: 'session1'}}, B: {owner: {sessionId: 'session2'}}};
             this.assert.deepStrictEqual(await setup.acceptWithState(), [false, false, [], []]);
         });
@@ -186,7 +158,7 @@ class TestPlayerTradeExchanges extends BaseTest
     async testAnInvitedExchangeReplacedDuringTheCancelStopsTheAccept()
     {
         await this.test('an accept whose starter replaced its invited exchange while the other exchanges were cancelled starts nothing', async () => {
-            let setup = this.createAcceptSetup(['session2'], true);
+            let setup = this.tradeBuilder.createAcceptSetup(['session2'], true);
             let otherExchange = this.tradeBuilder.createTradeInProgress([]);
             setup.room.events.emit = async (eventKey, eventData) => {
                 setup.emittedEvents.push({eventKey, eventData});
@@ -227,7 +199,7 @@ class TestPlayerTradeExchanges extends BaseTest
 
     async testTheOldInviteOfAPlayerThatAcceptedAnotherTradeIsRefused()
     {
-        await this.test('a player that accepts another invite drops its own invite, so the old invited player can neither join nor cancel that trade, live or closed', async () => {
+        await this.test('a player that accepts another invite drops its own invite without cancelling its never started exchange (ISSUE #656), so the old invited player can neither join nor cancel that trade, live or closed', async () => {
             let setup = this.createOldInviteSetup();
             this.assert.deepStrictEqual(
                 [
@@ -252,7 +224,7 @@ class TestPlayerTradeExchanges extends BaseTest
                     sc.hasOwn(setup.playerB, 'tradeInProgress'),
                     setup.playerA.tradeInProgress === setup.exchangeCA
                 ],
-                [true, false, [true], false, false, [], true, false, false, 1, [], [true], [true], false, true]
+                [true, false, [], false, false, [], true, false, false, 1, [], [true], [], false, true]
             );
         });
     }
@@ -260,7 +232,7 @@ class TestPlayerTradeExchanges extends BaseTest
     async testTheAcceptCancelsTheActiveExchangesOfTheLockedPlayers()
     {
         await this.test('with the new exchange cancel on the accept cancels the exchanges of every locked player and starts the trade', async () => {
-            let setup = this.createAcceptSetup(['session1', 'session2'], true);
+            let setup = this.tradeBuilder.createAcceptSetup(['session1', 'session2'], true);
             setup.room.events.emit = async (eventKey, eventData) => {
                 setup.emittedEvents.push({eventKey, eventData});
                 eventData.playerSchema.inventory.manager.locked = false;

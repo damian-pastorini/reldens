@@ -242,7 +242,7 @@ class TestCrossServerClans
     static async runOverlappingClanUpdatesTest(context)
     {
         let {owner, clanId} = await TestCrossServerClans.enterClanWithFakeServers(context);
-        await TeamSteps.expectNewerAnswerKept(context.gameConfig, owner, owner.life, clanId);
+        await TeamSteps.expectNewerAnswerKept(context, owner, owner.life, clanId, 'clans');
     }
 
     static async runMembersChangeWhileClanUpdateWaitsTest(context)

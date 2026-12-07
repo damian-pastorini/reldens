@@ -6,13 +6,17 @@
  * server/objects/timing/lockPlayer), placed with its interaction area, and the setup around it: the player schema in
  * reach with its stats, private data, states and a body that records its stops, an inventory that records the added
  * items, a client that records the sent actions and messages and the room that finds the player and the client by the
- * session and records the cleared movement intervals. It runs a timing with a player change, starts a reward timing
- * with the given item add, and asserts a busy timing and a timing end that freed the object and the player.
+ * session and records the cleared movement intervals. The timing end timer and its checks interval are captured
+ * (ScheduledTimeouts, the setup timers) instead of started, so every test runs them when it needs: one check of the
+ * running timing (never after it ended, its interval is cleared then) and the end timer, with no real wait. It runs a
+ * timing with a player change and one check, starts and ends a reward timing with the given item add (every add records
+ * the object and player timing state at the moment it runs, the busy state while the reward is added), and asserts a
+ * busy timing and a timing end that freed the object and the player.
  *
  */
 
-const timersPromises = require('node:timers/promises');
 const { GameplayPlayerBuilder } = require('./gameplay-player-builder');
+const { ScheduledTimeouts } = require('./scheduled-timeouts');
 const { TimingObject } = require('../../lib/objects/server/object/type/timing-object');
 const { ObjectsConst } = require('../../lib/objects/constants');
 const { GameConst } = require('../../lib/game/constants');
@@ -27,7 +31,6 @@ class TimingObjectBuilder
         this.startHp = 100;
         this.timingDuration = 5000;
         this.shortTimingDuration = 50;
-        this.checksWaitMs = 350;
         this.objectId = 1;
         this.objectKey = 'timing_object';
         this.secondObjectKey = 'second_timing_object';
@@ -85,6 +88,7 @@ class TimingObjectBuilder
         let timingSetup = {
             timingObject: this.createTimingObject(privateParams, timingDuration, this.objectKey, configValues),
             client: {sessionId: this.sessionId, sentActions: [], sentMessages: []},
+            timers: new ScheduledTimeouts(),
             addedItems: [],
             bodyStops: [],
             clearedIntervals: [],
@@ -141,31 +145,69 @@ class TimingObjectBuilder
     async runTimingWithPlayerChange(privateParams, changePlayer, configValues = this.configValues)
     {
         let timingSetup = this.createTimingSetup(privateParams, this.timingDuration, configValues);
-        let timingObject = timingSetup.timingObject;
-        timingObject.startTiming(timingSetup.client, timingSetup.room, timingSetup.playerSchema);
+        await this.startCapturedTiming(timingSetup);
         await changePlayer(timingSetup.playerSchema, timingSetup);
-        await timersPromises.setTimeout(this.checksWaitMs);
-        clearInterval(timingObject.timingCheckInterval);
-        clearTimeout(timingObject.timingTimer);
+        this.runTimingCheck(timingSetup);
         return {
             sentActions: timingSetup.client.sentActions,
-            isActive: timingObject.isActive,
+            isActive: timingSetup.timingObject.isActive,
             activeTiming: timingSetup.playerSchema.getPrivate(this.activeTimingKey),
             movementLocked: timingSetup.playerSchema.getPrivate(ObjectsConst.TIMING_MOVEMENT_LOCKED)
         };
     }
 
     /**
-     * @param {Function|false} [addItem]
-     * @returns {Object}
+     * @param {Object} timingSetup
+     * @returns {Promise<void>}
      */
-    startRewardTiming(addItem = false)
+    async startCapturedTiming(timingSetup)
+    {
+        await timingSetup.timers.capture(() => timingSetup.timingObject.startTiming(
+            timingSetup.client,
+            timingSetup.room,
+            timingSetup.playerSchema
+        ));
+    }
+
+    /**
+     * @param {Object} timingSetup
+     */
+    runTimingCheck(timingSetup)
+    {
+        if(!timingSetup.timingObject.isActive){
+            return;
+        }
+        timingSetup.timers.scheduledIntervals[0].intervalCallback();
+    }
+
+    /**
+     * @param {Object} timingSetup
+     * @returns {Promise<void>}
+     */
+    async endTiming(timingSetup)
+    {
+        let endTimer = timingSetup.timers.scheduledTimeouts.shift();
+        await endTimer.timeoutCallback();
+    }
+
+    /**
+     * @param {Function|false} [addItem]
+     * @returns {Promise<Object>}
+     */
+    async startRewardTiming(addItem = false)
     {
         let timingSetup = this.createTimingSetup(this.oreRewards, this.shortTimingDuration);
-        if(addItem){
-            timingSetup.playerSchema.inventory.manager.addItem = addItem;
-        }
-        timingSetup.timingObject.startTiming(timingSetup.client, timingSetup.room, timingSetup.playerSchema);
+        let settleAdd = addItem || timingSetup.playerSchema.inventory.manager.addItem;
+        timingSetup.addTimingStates = [];
+        timingSetup.playerSchema.inventory.manager.addItem = async (item) => {
+            timingSetup.addTimingStates.push([
+                timingSetup.timingObject.isActive,
+                timingSetup.timingObject.timingPlayer === timingSetup.playerSchema,
+                timingSetup.playerSchema.getPrivate(this.activeTimingKey)
+            ]);
+            return await settleAdd(item);
+        };
+        await this.startCapturedTiming(timingSetup);
         return timingSetup;
     }
 
@@ -175,8 +217,8 @@ class TimingObjectBuilder
      */
     async runRewardTiming(addItem = false)
     {
-        let timingSetup = this.startRewardTiming(addItem);
-        await timersPromises.setTimeout(this.checksWaitMs);
+        let timingSetup = await this.startRewardTiming(addItem);
+        await this.endTiming(timingSetup);
         return timingSetup;
     }
 

@@ -8,15 +8,15 @@
  * member; the owner keeps the team in the new room and the member still sees it as the leader; the owner invite
  * accepted by a third player in the new room gives the owner the accepted line on its new client; the owner disband
  * closes the box of a member in another scene and gives that member the disbanded line; and a member that changed the
- * scene and then left a team of three is not added to it again on its next scene change; and a member whose team the
- * owner disbands and forms again with another player while the member join to the forest is held never joins that new
- * team of the same owner (its scene change record names the ended membership); and a member whose client disconnects
- * while its join to the forest is held joins its team again on its next login (the record keeps the membership the
- * team still holds); and a late leave of an older membership of a member whose join is held (sent by the TeamsProbe
- * fake server C) never drops its scene change record, so it joins its team (ISSUE #553), while a leave of its current
- * membership removes it and its join closes its team box (ISSUE #554). The cases that end with a
- * team of three disband it before the pages close, so the reset never meets the crash of a member of a team of three
- * leaving by a disconnection (ISSUE #140).
+ * scene and then left a team of three is not added to it again on its next scene change (read once the server ran its
+ * join and its new scene rooms answered a ping); and a member whose team the owner disbands and forms again with
+ * another player while the member join to the forest is held never joins that new team of the same owner (its scene
+ * change record names the ended membership); and a member whose client disconnects while its join to the forest is
+ * held joins its team again on its next login (the record keeps the membership the team still holds); and a late leave
+ * of an older membership of a member whose join is held (sent by the TeamsProbe fake server C) never drops its scene
+ * change record, so it joins its team (ISSUE #553), while a leave of its current membership removes it and its join
+ * closes its team box (ISSUE #554). The cases that end with a team of three disband it before the pages close, so the
+ * reset never meets the crash of a member of a team of three leaving by a disconnection (ISSUE #140).
  *
  */
 
@@ -40,7 +40,6 @@ class TestTeamsSceneChange
 {
 
     static GROUP_NAME = 'team';
-    static SETTLE_MS = 1500;
     static OLDER_MEMBERSHIP_ID = 'e2eOlderMembershipOfTheMember';
 
     static async enter(context, playersCount, membersCount)
@@ -179,7 +178,7 @@ class TestTeamsSceneChange
         let remainingTeam = [[players[0].playerId, TeamSteps.sortedIds([players[0], players[2]])]];
         await TeamSteps.expectTeams(context.gameConfig, remainingTeam, 'The member left the team');
         await TeamSteps.changeScene(context, member, Login.FOREST_ROOM_NAME, Login.TOWN_ROOM_NAME);
-        await member.page.waitForTimeout(TestTeamsSceneChange.SETTLE_MS);
+        await ChatSteps.pingRooms([member.page]);
         await TeamSteps.expectTeams(context.gameConfig, remainingTeam, 'The member is not added again');
         await expect(member.page.locator(players[0].teamBox), 'The member has no team box').toHaveCount(0);
     }

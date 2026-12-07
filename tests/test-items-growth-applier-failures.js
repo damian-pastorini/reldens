@@ -110,7 +110,7 @@ class TestItemsGrowthApplierFailures extends BaseTest
         await this.test('a failed level reached message still sends, equips and stores the grown item', async () => {
             let setup = await this.builder.createEquippedSwordSetup(this.builder.storedRows.nearLevelTwo);
             let sendError = new Error('Chat send failed.');
-            setup.chatClient.send = () => {
+            setup.chatClient.sendChatMessage = () => {
                 throw sendError;
             };
             this.assert.strictEqual(await setup.addPlayerExperience(10), 1);

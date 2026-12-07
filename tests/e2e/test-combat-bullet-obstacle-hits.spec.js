@@ -43,7 +43,6 @@ class TestCombatBulletObstacleHits
     static LINE_DIRECTION = [-1, 0];
     static RIGHT_LINE_DIRECTION = [1, 0];
     static UNLIMITED_RANGE = 0;
-    static QUIET_MS = 1500;
 
     static async prepareFireball(context, e2eGroup, properties)
     {
@@ -144,7 +143,7 @@ class TestCombatBulletObstacleHits
             {message: 'The target battle starts', timeout: enemies.context.timeout}
         ).toBe(1);
         await EnemyAggressionSteps.expectNoBattle(page, enemies.blockerContext, 'The hit enemy stays out of battle');
-        await CombatSkillCasting.expectNothingApplied(page, enemies.context, 0, 0, 'A hit on another body applies nothing');
+        await CombatSkillCasting.expectBulletsEnded(enemies.context, 0, 'A hit on another body applies nothing');
         expect(await CombatSkillCasting.fetchEnemyLife(enemies.blockerContext)).toBe(enemies.lives.blocker);
         expect(await CombatSkillCasting.fetchEnemyLife(enemies.context)).toBe(enemies.lives.target);
         await screenshots.capture(page, 'bullet-validated-target');
@@ -174,13 +173,8 @@ class TestCombatBulletObstacleHits
         let targetLife = await CombatSkillCasting.fetchEnemyLife(context);
         await RoomMessagesRecorder.start(page);
         await CombatSkillCasting.clickWhenReady(page, context, TestCombatBulletObstacleHits.FIREBALL);
-        await CombatSkillCasting.expectNothingApplied(
-            page,
-            context,
-            0,
-            TestCombatBulletObstacleHits.QUIET_MS,
-            'The bullet on the rock applies no damage'
-        );
+        await CombatSkillCasting.waitForEndStates(context, TestCombatBulletObstacleHits.FIREBALL, 1);
+        await CombatSkillCasting.expectBulletsEnded(context, 0, 'The bullet on the rock applies no damage');
         let rockAfter = (await RoomObjectsApi.fetchRoomObjects(gameConfig, context.roomName)).find(
             roomObject => rock.key === roomObject.key
         );
@@ -229,7 +223,7 @@ class TestCombatBulletObstacleHits
             )),
             'The bullet body ended on the wall is removed from the room state'
         ).toEqual([]);
-        await CombatSkillCasting.expectNothingApplied(page, context, 0, EnemyAggressionSteps.QUIET_MS, 'Ends on the wall');
+        await CombatSkillCasting.expectBulletsEnded(context, 0, 'Ends on the wall');
         let hitAct = fireball+ActionsConst.ACTIONS.SUFFIX.HIT;
         expect(await RoomMessagesRecorder.fetchMessages(page, hitAct), 'No hit').toEqual([]);
         expect((await GameplayE2eStateApi.fetchPlayer(gameConfig, context.roomName, targetName)).life).toBe(targetLife);

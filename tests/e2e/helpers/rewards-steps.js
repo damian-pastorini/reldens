@@ -3,7 +3,8 @@
  * Reldens - Rewards Steps
  *
  * The steps of the rewards events specs: the stored reward event of an action (dailyLogin or straightDaysLogin, read
- * from its event data), the rewards claimed like a client sends them, the stored claim state of a player (its JSON
+ * from its event data), the rewards claimed like a client sends them (also awaited until the server claim message
+ * actions finished every claim, MessageActionsSteps counting their calls), the stored claim state of a player (its JSON
  * parsed, compared on the expected keys only), the stored claim state of a player set for the group once its login
  * stored it, the event data or the columns of a reward event changed for the group
  * (restored by the group reset), the reward ids of the last rewards update a client received, a player action run
@@ -20,6 +21,7 @@ const { RoomMessagesRecorder } = require('./room-messages-recorder');
 const { E2eSeedAndRestoreApi } = require('./e2e-seed-and-restore-api');
 const { GameplayE2eStateApi } = require('./gameplay-e2e-state-api');
 const { TradeSteps } = require('./trade-steps');
+const { MessageActionsSteps } = require('./message-actions-steps');
 const { TimeConstants } = require('./time-constants');
 const { Selectors } = require('../selectors');
 const { RewardsConst } = require('../../../lib/rewards/constants');
@@ -34,6 +36,7 @@ class RewardsSteps
         'rewards/package/rewardsEvents/rewardsProvider'
     ];
     static PROVIDER_CACHES = ['activeRewardsEvents', 'activeRewardsEventsMappedData'];
+    static MESSAGE_ACTIONS_PATH = 'rewards/package/rewardsEvents';
     static DAILY_LOGIN = 'dailyLogin';
     static STRAIGHT_DAYS_LOGIN = 'straightDaysLogin';
     static UNKNOWN_REWARD_ID = 999999;
@@ -51,6 +54,25 @@ class RewardsSteps
         await RoomMessagesRecorder.sendMessages(
             player.page,
             rewardsIds.map(rewardId => ({act: RewardsConst.ACTIONS.ACCEPT_REWARD, id: rewardId}))
+        );
+    }
+
+    static async claimHandled(context, player, rewardsIds)
+    {
+        await MessageActionsSteps.countHandled(
+            context,
+            MessageActionsSteps.FEATURE,
+            RewardsSteps.MESSAGE_ACTIONS_PATH,
+            [player.sessionId],
+            [RewardsConst.ACTIONS.ACCEPT_REWARD]
+        );
+        await RewardsSteps.claim(player, rewardsIds);
+        await MessageActionsSteps.expectHandled(
+            context,
+            MessageActionsSteps.FEATURE,
+            RewardsSteps.MESSAGE_ACTIONS_PATH,
+            rewardsIds.length,
+            'The server handled the claims of '+player.playerName
         );
     }
 

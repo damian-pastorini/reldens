@@ -4,15 +4,17 @@
  *
  * Tests the inventory actions a client sends (TradeSteps: the inventory rows of the group players preserved, the extra
  * items seeded and the live items read from the server; ItemsSteps: the live player stats read from the server): an
- * equip adds the exact stored modifier and stores the item active, an unequip reverts it and stores it inactive; a
- * consumable heals by its value, is clamped at the max life, uses exactly one unit stored, and the last unit removes the
- * item, its row and its client box; unknown or wrong item actions change nothing; a stack trashed twice is removed once and stays gone after a new
- * login; two uses in the same tick use two units and heal twice; a second item of the same group replaces the equipped
- * one, items of two groups stay equipped; a trashed equipped item is removed live and stored, unequipped first with
- * its modifier reverted and its client box removed when client/players/inventory/unequipOnRemove is on, and removed as
- * it is with its modifier kept and its client box removed from the equipment panel when it is off (the value is read on
- * every inventory creation, so the group sets it before the login); coins received while owning coins merge; a used non stackable fish removes only that instance; and the actions of a player never change
- * the items, stats or client item boxes of another player.
+ * equip adds the exact stored modifier and stores the item active, an unequip reverts it and stores it inactive, each
+ * one saving and sending the player stats once ("reldens.savePlayerStatsUpdateClient", ISSUE #588); a consumable heals
+ * by its value, saves and sends the player stats once per use, is clamped at the max life, uses exactly one unit
+ * stored, and the last unit removes the item, its row and its client box; unknown or wrong item actions change
+ * nothing; a stack trashed twice is removed once and stays gone after a new login; two uses in the same tick use two
+ * units and heal twice; a second item of the same group replaces the equipped one, items of two groups stay equipped;
+ * a trashed equipped item is removed live and stored, unequipped first with its modifier reverted and its client box
+ * removed when client/players/inventory/unequipOnRemove is on, and removed as it is with its modifier kept and its
+ * client box removed from the equipment panel when it is off (the value is read on every inventory creation, so the
+ * group sets it before the login); coins received while owning coins merge; a used non stackable fish removes only
+ * that instance; and the actions of a player never change the items, stats or client item boxes of another player.
  *
  */
 
@@ -23,6 +25,7 @@ const { Login } = require('./helpers/login');
 const { RoomMessagesRecorder } = require('./helpers/room-messages-recorder');
 const { ParallelSpecGroups } = require('./helpers/parallel-spec-groups');
 const { SecurityApi } = require('./helpers/security-api');
+const { ServerEventsApi } = require('./helpers/server-events-api');
 const { Selectors } = require('./selectors');
 const { TimeConstants } = require('./helpers/time-constants');
 const { InventoryConst } = require('../../lib/inventory/constants');
@@ -55,12 +58,15 @@ class TestItemsActions
     {
         let [player] = await TestItemsActions.enter(context);
         let atk = await ItemsSteps.fetchAttackBonus(context, player, context.gameConfig.e2eEquipableItemId);
+        await ServerEventsApi.record(context, [ServerEventsApi.STATS_UPDATE_EVENT]);
         let axeId = await ItemsSteps.equipAxe(context, player);
         await ItemsSteps.expectStat(context, player, 'atk', atk.base + atk.bonus, 'The equip adds the stored modifier');
         await ItemsSteps.expectStoredActive(context, player, 1, 'The equipped axe is stored active');
+        await ItemsSteps.expectStatsUpdates(context, player, 1, 'The equip saves and sends the player stats once');
         await RoomMessagesRecorder.sendMessage(player.page, {act: InventoryConst.ACTIONS.EQUIP, 'idx': axeId});
         await ItemsSteps.expectStat(context, player, 'atk', atk.base, 'The unequip reverts the modifier');
         await ItemsSteps.expectStoredActive(context, player, 0, 'The unequipped axe is stored inactive');
+        await ItemsSteps.expectStatsUpdates(context, player, 2, 'The unequip saves and sends the player stats once');
     }
 
     static async runConsumableTest(context)
@@ -69,11 +75,13 @@ class TestItemsActions
         let potionKey = context.gameConfig.e2eConsumableItemId;
         let ownedQuantity = await TradeSteps.fetchQuantity(context, player, potionKey);
         let baseLife = await ItemsSteps.lowerStat(context, player, 'hp');
+        await ServerEventsApi.record(context, [ServerEventsApi.STATS_UPDATE_EVENT]);
         await TradeSteps.sendItemAction(context, player, InventoryConst.ACTIONS.USE, potionKey);
         let healedLife = baseLife - ItemsSteps.LOST_POINTS + TestItemsActions.POTION_VALUE;
         await ItemsSteps.expectStat(context, player, 'hp', healedLife, 'The potion heals its value');
         await TradeSteps.expectQuantity(context, player, potionKey, ownedQuantity - 1, 'Exactly one potion is used');
         await TradeSteps.expectStoredQuantity(context, player, potionKey, ownedQuantity - 1, 'The used potion is stored');
+        await ItemsSteps.expectStatsUpdates(context, player, 1, 'The potion use saves and sends the player stats once');
         for(let potionUse of [2, 3]){
             await TradeSteps.sendItemAction(context, player, InventoryConst.ACTIONS.USE, potionKey);
             await TradeSteps.expectQuantity(context, player, potionKey, ownedQuantity - potionUse, 'The potion '+potionUse+' is used');
@@ -106,15 +114,22 @@ class TestItemsActions
         let statsBefore = (await ItemsSteps.fetchPlayer(context, player)).stats;
         let branchId = await TradeSteps.fetchItemId(context, player, TestItemsActions.ITEM_KEYS.branch);
         let potionId = await TradeSteps.fetchItemId(context, player, context.gameConfig.e2eConsumableItemId);
-        await RoomMessagesRecorder.sendMessages(player.page, [
+        let rejectedMessages = [
             {act: InventoryConst.ACTIONS.USE, 'idx': TestItemsActions.MISSING_INDEX},
             {act: InventoryConst.ACTIONS.EQUIP, 'idx': TestItemsActions.MISSING_INDEX},
             {act: InventoryConst.ACTIONS.REMOVE, 'idx': TestItemsActions.MISSING_INDEX},
             {act: InventoryConst.ACTIONS.USE, 'idx': branchId},
             {act: InventoryConst.ACTIONS.EQUIP, 'idx': potionId},
             {act: TestItemsActions.UNKNOWN_ACT, 'idx': potionId}
-        ]);
-        await player.page.waitForTimeout(TradeSteps.SETTLE_MS);
+        ];
+        await TradeSteps.sendHandled(
+            context,
+            player,
+            async () => await RoomMessagesRecorder.sendMessages(player.page, rejectedMessages),
+            rejectedMessages.length,
+            [],
+            TradeSteps.HANDLED_ACTS.concat([TestItemsActions.UNKNOWN_ACT])
+        );
         expect((await TradeSteps.fetchState(context, player)).items, 'No item changes').toEqual(itemsBefore);
         expect((await ItemsSteps.fetchPlayer(context, player)).stats, 'No stat changes').toEqual(statsBefore);
     }
