@@ -76,15 +76,7 @@ class TestAdSkinsTickets
         let ticketUse = {act: InventoryConst.ACTIONS.USE, 'idx': ticketId};
         let providerLines = [];
         owner.page.on('console', (message) => providerLines.push(message.text()));
-        await owner.page.evaluate(() => {
-            let sdkAd = window.CrazyGames.SDK.ad;
-            let requestAd = sdkAd.requestAd;
-            window.e2eRequestAdCalls = 0;
-            sdkAd.requestAd = async (adType, callbacks) => {
-                window.e2eRequestAdCalls++;
-                return await requestAd(adType, callbacks);
-            };
-        });
+        await AdMessagesPlayer.countSdkAdRequests(owner.page);
         await RoomMessagesRecorder.sendMessages(owner.page, [ticketUse, ticketUse]);
         await expect.poll(
             async () => 0 < await owner.page.evaluate(() => window.e2eRequestAdCalls) ? 'requested' : sc.toJsonString(
