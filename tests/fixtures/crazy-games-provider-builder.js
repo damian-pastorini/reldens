@@ -7,7 +7,7 @@
  * the real ads plugin with its played ads (AdsPlugin, it holds the played ads wait), the audio manager and the room
  * events that send the ads messages) and an SDK stub, loaded in the window on demand, that answers the configured
  * environment and adblock result (or throws the configured adblock check error) and records every requested ad with
- * its callbacks. The provider is created the way the SdkHandler creates it: with the enabled ads of its provider id and
+ * its callbacks (or throws the configured ad request error). The provider is created the way the SdkHandler creates it: with the enabled ads of its provider id and
  * of its valid ads types (AdsProvider.fetchActiveAdsByProviderId) and the loaded SDK object. The timeouts are captured
  * (ScheduledTimeouts), so a test runs them on demand and awaits the calls they start.
  *
@@ -36,6 +36,7 @@ class CrazyGamesProviderBuilder
         this.environment = 'local';
         this.adblockDetected = false;
         this.adblockCheckError = false;
+        this.requestAdError = false;
         this.adsCollection = {};
         this.window = {};
     }
@@ -73,11 +74,19 @@ class CrazyGamesProviderBuilder
                 getEnvironment: async () => this.environment,
                 ad: {
                     hasAdblock: async () => this.answerAdblockCheck(),
-                    requestAd: async (adType, callbacks) => this.requestedAds.push({adType, callbacks})
+                    requestAd: async (adType, callbacks) => this.answerAdRequest(adType, callbacks)
                 }
             }
         };
         return this.window.CrazyGames.SDK;
+    }
+
+    answerAdRequest(adType, callbacks)
+    {
+        if(this.requestAdError){
+            throw this.requestAdError;
+        }
+        return this.requestedAds.push({adType, callbacks});
     }
 
     answerAdblockCheck()
@@ -123,6 +132,20 @@ class CrazyGamesProviderBuilder
             ),
             this.loadSdk()
         );
+    }
+
+    async activateProvider(ads)
+    {
+        let provider = this.createProvider(ads);
+        await provider.activate();
+        return provider;
+    }
+
+    async playAndEnd(requestIndex, endCallbackKey, endArgument)
+    {
+        await this.listeners[this.eventKey]();
+        await this.requestedAds[requestIndex].callbacks.adStarted();
+        await this.requestedAds[requestIndex].callbacks[endCallbackKey](endArgument);
     }
 
     async runScheduledTimeout(target, methodName)
