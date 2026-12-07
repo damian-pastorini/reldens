@@ -7,8 +7,10 @@
  * events arriving as the reldens.gameMonetizeSdkEvent the SDK options emit, the event videos played by the shared
  * EventVideoAdsPlayer: the SDK_READY event takes the SDK of the window, the ad event shows the banner of that SDK, the
  * CONTENT_PAUSE_REQUESTED event sends AD_STARTED for that ad and mutes and locks the audio, the SDK_GAME_START event
- * sends AD_ENDED and restores the audio; an ad event while the ad plays is ignored and the next one after its end
- * plays again; an SDK without showBanner logs the SDK not ready, plays nothing and keeps no requested ad; the SDK pause
+ * sends AD_ENDED and restores the audio; an ad event while the ad plays, or while the requested ad waits for the SDK
+ * pause, is ignored (the pause and start report the requested ad) and the next one after its end plays again; an SDK
+ * without showBanner logs the SDK not ready, plays nothing and keeps no requested ad, and a rejected showBanner is
+ * logged, keeps no requested ad and lets the next ad event show the banner; the SDK pause
  * and start of an ad nobody requested (an ad the SDK plays by itself) mute and restore the audio and block the ad events
  * while it plays, but send nothing and are logged; an ad event before the played
  * ads list arrived retries after the awaitAdsTime and plays once it arrived; without an active room the ad start and
@@ -159,6 +161,59 @@ class TestGameMonetizeProvider extends BaseTest
             await this.emitSdkEvent(setup, 'SDK_GAME_START');
             await setup.events.emit(this.adEventKey, {});
             this.assert.deepStrictEqual([bannersWhilePlaying, setup.shownBanners], [1, 2]);
+        });
+    }
+
+    async testAnAdEventWhileAnAdIsRequestedIsIgnored()
+    {
+        await this.test('an ad event while the requested ad waits for the SDK pause shows no banner and the SDK pause and start report the requested ad', async () => {
+            let otherAd = Object.assign({}, this.videoAd, {id: 2, eventKey: this.adEventKey+'Other'});
+            let setup = await this.activateProvider(true, {}, {[this.videoAd.id]: this.videoAd, [otherAd.id]: otherAd});
+            await setup.events.emit(this.adEventKey, {});
+            await setup.events.emit(otherAd.eventKey, {});
+            let bannersWhileRequested = setup.shownBanners;
+            await this.emitSdkEvent(setup, 'CONTENT_PAUSE_REQUESTED');
+            await this.emitSdkEvent(setup, 'SDK_GAME_START');
+            await setup.events.emit(otherAd.eventKey, {});
+            await this.emitSdkEvent(setup, 'CONTENT_PAUSE_REQUESTED');
+            this.assert.deepStrictEqual(
+                [bannersWhileRequested, setup.shownBanners, setup.sentMessages],
+                [
+                    1,
+                    2,
+                    [
+                        {act: AdsConst.ACTIONS.AD_STARTED, ads_id: this.videoAd.id},
+                        {act: AdsConst.ACTIONS.AD_ENDED, ads_id: this.videoAd.id},
+                        {act: AdsConst.ACTIONS.AD_STARTED, ads_id: otherAd.id}
+                    ]
+                ]
+            );
+        });
+    }
+
+    async testARejectedShowBannerIsLoggedAndReleasesThePlayer()
+    {
+        await this.test('a rejected showBanner is logged, keeps no requested ad, changes no audio and the next ad event shows the banner', async () => {
+            let setup = await this.activateProvider(true);
+            let showBanner = setup.window.sdk.showBanner;
+            setup.window.sdk.showBanner = () => Promise.reject(new Error('Mocked showBanner error.'));
+            let loggedText = await LoggerOutputCapture.capture(
+                Logger.logLevels.error,
+                async () => await setup.events.emit(this.adEventKey, {})
+            );
+            let requestedAdAfterRejection = setup.provider.eventVideoAdsPlayer.requestedAd;
+            setup.window.sdk.showBanner = showBanner;
+            await setup.events.emit(this.adEventKey, {});
+            this.assert.deepStrictEqual(
+                [
+                    loggedText.includes('GameMonetize - Video ad request failed.'),
+                    requestedAdAfterRejection,
+                    setup.muteStates,
+                    setup.sentMessages,
+                    setup.shownBanners
+                ],
+                [true, false, [], [], 1]
+            );
         });
     }
 
