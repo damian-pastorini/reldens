@@ -9,7 +9,8 @@
  * when the ad event fires: the mock shows an advertisement overlay for the provider video minimum duration and the
  * client provider sends the same start and end (or failed) messages the real SDK callbacks send. A spec that needs the
  * SDK loaded with the page, like the real game, also enables the mock in the initial client config (loadSdkWithPage). The played ad rows of
- * the player for that ad are preserved (restored by the group reset, so no play of one test reaches the next one).
+ * the player for that ad are preserved (restored by the group reset, so no play of one test reaches the next one). The
+ * SDK ad requests of a page can be counted from a given point (window.e2eRequestAdCalls).
  *
  */
 
@@ -76,6 +77,19 @@ class AdMessagesPlayer
             AdMessagesPlayer.MOCKED_PROVIDER_KEY,
             {timeout}
         );
+    }
+
+    static async countSdkAdRequests(page)
+    {
+        await page.evaluate(() => {
+            let sdkAd = window.CrazyGames.SDK.ad;
+            let requestAd = sdkAd.requestAd;
+            window.e2eRequestAdCalls = 0;
+            sdkAd.requestAd = async (adType, callbacks) => {
+                window.e2eRequestAdCalls++;
+                return await requestAd(adType, callbacks);
+            };
+        });
     }
 
     static async failNextAd(page, timeout)
