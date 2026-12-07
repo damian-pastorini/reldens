@@ -215,7 +215,15 @@ jobs:
           const fs = require('fs');
           const path = require('path');
           const testsDir = path.join(process.cwd(), 'reldens', 'tests');
-          const sourcePath = path.join(testsDir, 'config.json.dist');
+          const sourcePath = path.join(
+              process.cwd(),
+              'reldens',
+              'node_modules',
+              '@reldens',
+              'test-suite',
+              'tests',
+              'config.json.dist'
+          );
           const testConfig = JSON.parse(fs.readFileSync(sourcePath, 'utf8'));
           const testPort = Number(process.env.TEST_PORT);
           testConfig.baseUrl = 'http://localhost:'+testPort;
@@ -227,6 +235,7 @@ jobs:
           testConfig.dbUser = process.env.DB_USER;
           testConfig.dbPassword = process.env.DB_PASSWORD;
           testConfig.dbName = process.env.TESTS_DB_NAME;
+          fs.mkdirSync(testsDir, {recursive: true});
           fs.writeFileSync(path.join(testsDir, 'config.json'), JSON.stringify(testConfig, null, 4));
           NODE
 
