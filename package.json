@@ -41,17 +41,16 @@
         "reldens-import": "bin/import.js"
     },
     "scripts": {
-        "test": "node tests/manager.js",
-        "test:default": "node tests/default/run-default.js",
-        "test:unit": "node tests/default/run-default.js --unit",
-        "test:e2e": "node tests/e2e/run-tests.js",
-        "test:e2e:clean": "node tests/e2e/run-tests.js --clean-output",
-        "test:e2e:long": "node tests/e2e/run-tests.js --long",
-        "test:e2e:long:clean": "node tests/e2e/run-tests.js --long --clean-output"
+        "test": "node node_modules/@reldens/test-suite/tests/manager.js",
+        "test:default": "node node_modules/@reldens/test-suite/tests/default/run-default.js",
+        "test:unit": "node node_modules/@reldens/test-suite/tests/default/run-default.js --unit",
+        "test:e2e": "node node_modules/@reldens/test-suite/tests/e2e/run-tests.js",
+        "test:e2e:clean": "node node_modules/@reldens/test-suite/tests/e2e/run-tests.js --clean-output",
+        "test:e2e:long": "node node_modules/@reldens/test-suite/tests/e2e/run-tests.js --long",
+        "test:e2e:long:clean": "node node_modules/@reldens/test-suite/tests/e2e/run-tests.js --long --clean-output"
     },
     "devDependencies": {
-        "@colyseus/loadtest": "0.18.4",
-        "@playwright/test": "1.65.2"
+        "@reldens/test-suite": "^0.2.0"
     },
     "dependencies": {
         "@colyseus/core": "0.18.30",

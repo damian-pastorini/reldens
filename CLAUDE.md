@@ -164,7 +164,7 @@ The storage driver selector lists every driver with Knex selected by default. Kn
 
 See `.claude/installer-guide.md` for the storage drivers packages and manual setup options.
 
-**Sample data sync:** `migrations/development/reldens-test-sample-data-v4.0.0.sql` (unit and self-hosted tests) is a copy of `migrations/production/reldens-sample-data-v4.0.0.sql` (installer and e2e `--db-reset`) plus the test-only rows (ids 100+ and 1001+). Every sample data change, including the rows seeded by a new `migrations/development/*-sql-update.sql`, must be applied to BOTH files in the same change (see `.claude/e2e-testing-guide.md`, "Sample data files sync").
+**Sample data sync:** `migrations/reldens-test-sample-data-v4.0.0.sql` of `@reldens/test-suite` (unit and self-hosted tests) is a copy of `migrations/production/reldens-sample-data-v4.0.0.sql` (installer and e2e `--db-reset`) plus the test-only rows (ids 100+ and 1001+). Every sample data change, including the rows seeded by a new `migrations/development/*-sql-update.sql`, must be applied to BOTH files in the same change (see the `@reldens/test-suite` `.claude/e2e-testing-guide.md`, "Sample data files sync").
 
 ## Configuration
 
@@ -188,6 +188,8 @@ See `.claude/environment-variables.md` for the full list.
 
 ## Essential Commands
 
+Every test (unit, integration, e2e), the test sample data and the load test bot live in the `@reldens/test-suite` devDependency (`node_modules/@reldens/test-suite`, the `npm-packages/reldens-test-suite` folder); the `tests/...` paths in the `.claude` documents are paths of that package. The checkout only keeps its own `tests/config.json` (`npx reldens-test-suite createTestsConfig` creates it from the suite `tests/config.json.dist`), the tests run from the checkout folder and load `lib/`, `migrations/production/`, `theme/` and the project packages from it.
+
 **ALL TESTS (UNIT, INTEGRATION, E2E) MUST ALWAYS RUN IN THEIR OWN SELF-HOSTED ENVIRONMENT.** Never run `npm test` in a checkout: it targets an external server on the `tests/config.json` port that nothing starts, so every admin integration test fails with an empty `Error:` (connection refused). Every checkout uses its own `tests/config.json` test database and ports. The only exception is the unit-only mode (`npm run test:unit`): the unit tests need neither the database nor a server, so it skips the database reset, the server boot and every test class marked `isIntegration`, and it can run while another run uses the test database.
 
 ```bash
@@ -196,7 +198,8 @@ See `.claude/environment-variables.md` for the full list.
 npm run test:default
 # Unit tests only: no database reset, no server, the integration tests (isIntegration) are skipped
 npm run test:unit
-# E2E tests, self-hosted: the Playwright globalSetup boots its own server (see .claude/e2e-testing-guide.md)
+# E2E tests, self-hosted: the Playwright globalSetup boots its own server (see the @reldens/test-suite
+# .claude/e2e-testing-guide.md)
 npm run test:e2e -- --db-reset=<tests/config.json dbName>
 # Build styles and client
 npm exec -- reldens buildSkeleton
@@ -231,7 +234,7 @@ See `.claude/commands-reference.md` for the full command reference.
 
 - `.claude/commands-reference.md` - All CLI commands
 - `.claude/server-client-build-and-assets.md` - Theme vs dist copies, what the server and the browser read, client build and asset sync
-- `.claude/e2e-testing-guide.md` - E2E suite: commands, its own database, app bundle and browser requirements
+- `@reldens/test-suite` `.claude/e2e-testing-guide.md` - E2E suite: commands, its own database, app bundle and browser requirements
 - `.claude/environment-variables.md` - All `RELDENS_*` variables
 - `.claude/feature-modules.md` - All feature modules
 - `.claude/gameplay-features.md` - Auto recovery, teleport NPC, points per kill, item growth, death teleport, scores reset per period and ad skins
