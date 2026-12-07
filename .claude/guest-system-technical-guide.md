@@ -415,7 +415,7 @@ WHERE name = 'forest';
    guest email domain) and a random password, and `register()` creates the user with the guest role.
 3. `RoomGame.onJoin()` (`lib/rooms/server/game.js`) sends the generated username and password back as `userName` and
    `guestPassword` in the `START_GAME` message. The client keeps them only in memory (`GameManager.initEngine()`) and
-   uses them to join the scene and feature rooms; the load test bot (`theme/plugins/bot.js`) does the same, the
+   uses them to join the scene and feature rooms; the load test bot (`theme/plugins/bot.js` of `@reldens/test-suite`) does the same, the
    username it sends is always replaced by the generated one.
 4. Every later login of an existing guest goes through `GameLogin.isValidGuestLogin()`: it is only accepted while the
    guest is active in the game room. Once the guest leaves the game (tab closed, disconnection) nobody can log into that
