@@ -10,8 +10,8 @@
  * of a played non replay ad, requests nothing; an ad fired before the played ads list arrived is requested after the
  * wait; the audio is muted when the SDK starts the ad and restored when it ends or fails, with the AD_STARTED,
  * AD_ENDED and AD_FAILED messages sent to the room active when each one is sent (logged with the CrazyGames label when
- * there is none); an ad failed before its start still sends its failure and restores the audio, and a repeated SDK end
- * callback of an ad already ended sends no message, only restores the audio again and is logged.
+ * there is none); and an ad failed before its start still sends its failure and restores the audio. The ad requests
+ * reserving the player and the callbacks of an ended request are in test-crazy-games-ad-requests.
  *
  */
 
@@ -26,8 +26,7 @@ class TestCrazyGamesVideoAds extends BaseTest
 
     async createActiveProvider(builder, videoAds)
     {
-        let provider = builder.createProvider(videoAds);
-        await provider.activate();
+        let provider = await builder.activateProvider(videoAds);
         this.assert.deepStrictEqual(Object.keys(builder.listeners), videoAds.map(videoAd => videoAd.eventKey));
         return provider;
     }
@@ -40,13 +39,6 @@ class TestCrazyGamesVideoAds extends BaseTest
             [provider.environment, builder.listeners, builder.requestedAds],
             [expectedEnvironment, {}, []]
         );
-    }
-
-    async playAndEnd(builder, requestIndex, endCallbackKey, endArgument)
-    {
-        await builder.listeners[builder.eventKey]();
-        await builder.requestedAds[requestIndex].callbacks.adStarted();
-        await builder.requestedAds[requestIndex].callbacks[endCallbackKey](endArgument);
     }
 
     async testDisabledEnvironmentRequestsNoAd()
@@ -166,7 +158,7 @@ class TestCrazyGamesVideoAds extends BaseTest
             await builder.requestedAds[0].callbacks.adStarted();
             await builder.requestedAds[0].callbacks.adFinished();
             let isPlayingAfterEnd = provider.eventVideoAdsPlayer.isPlayingAd;
-            await this.playAndEnd(builder, 1, 'adError', 'Mocked error.');
+            await builder.playAndEnd(1, 'adError', 'Mocked error.');
             this.assert.deepStrictEqual(
                 [muteStatesBeforeStart, isPlayingAfterEnd, provider.eventVideoAdsPlayer.isPlayingAd, builder.muteStates],
                 [[], false, false, [[true, true], [false, false], [true, true], [false, false]]]
@@ -195,28 +187,6 @@ class TestCrazyGamesVideoAds extends BaseTest
         });
     }
 
-    async testARepeatedEndCallbackOfAnEndedAdOnlyRestoresTheAudio()
-    {
-        await this.test('a repeated SDK end callback of an ad already ended sends nothing, only restores the audio again and is logged', async () => {
-            let builder = new CrazyGamesProviderBuilder();
-            await this.createActiveProvider(builder, [builder.videoAd(5, builder.eventKey)]);
-            await this.playAndEnd(builder, 0, 'adFinished');
-            let messagesAfterEnd = [...builder.sentMessages];
-            let muteStatesAfterEnd = [...builder.muteStates];
-            let loggedText = await LoggerOutputCapture.capture(Logger.logLevels.info, async () => {
-                await builder.requestedAds[0].callbacks.adFinished();
-            });
-            this.assert.deepStrictEqual(
-                [
-                    builder.sentMessages,
-                    builder.muteStates,
-                    loggedText.includes('CrazyGames - Ad ended without a requested ad.')
-                ],
-                [messagesAfterEnd, [...muteStatesAfterEnd, [false, false]], true]
-            );
-        });
-    }
-
     async testAdMessagesWithoutAnActiveRoomAreLoggedAndTheAudioRestored()
     {
         await this.test('the ad messages without an active room send nothing, log CrazyGames and restore the audio', async () => {
@@ -224,8 +194,8 @@ class TestCrazyGamesVideoAds extends BaseTest
             let provider = await this.createActiveProvider(builder, [builder.videoAd(5, builder.eventKey)]);
             provider.eventVideoAdsPlayer.gameManager.activeRoomEvents = null;
             let loggedText = await LoggerOutputCapture.capture(Logger.logLevels.warning, async () => {
-                await this.playAndEnd(builder, 0, 'adFinished');
-                await this.playAndEnd(builder, 1, 'adError', 'Mocked error.');
+                await builder.playAndEnd(0, 'adFinished');
+                await builder.playAndEnd(1, 'adError', 'Mocked error.');
             });
             this.assert.deepStrictEqual(
                 [
@@ -267,7 +237,7 @@ class TestCrazyGamesVideoAds extends BaseTest
                 builder.videoAd(5, builder.eventKey),
                 builder.videoAd(6, rewardedEventKey, {rewardItemKey: 'coins'})
             ]);
-            await this.playAndEnd(builder, 0, 'adFinished');
+            await builder.playAndEnd(0, 'adFinished');
             await builder.listeners[rewardedEventKey]();
             this.assert.deepStrictEqual(builder.requestedAds.map(requestedAd => requestedAd.adType), ['midgame', 'rewarded']);
         });
