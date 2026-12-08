@@ -2,6 +2,7 @@ name: Tests
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
 permissions:
@@ -247,19 +248,19 @@ jobs:
         run: npm run test:default
 
       - name: Install the Playwright browser
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'e2e')
         working-directory: reldens
         run: npx playwright install --with-deps chromium
 
       - name: Run the e2e test suite
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'e2e')
         working-directory: reldens
         env:
           RELDENS_LOG_LEVEL: '9'
         run: npm run test:e2e -- --db-reset="$TESTS_DB_NAME"
 
       - name: Upload the e2e results
-        if: always() && github.event_name == 'workflow_dispatch'
+        if: always() && (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'e2e'))
         uses: actions/upload-artifact@v4
         with:
           name: e2e-results
