@@ -50,7 +50,7 @@
         "test:e2e:long:clean": "node node_modules/@reldens/test-suite/tests/e2e/run-tests.js --long --clean-output"
     },
     "devDependencies": {
-        "@reldens/test-suite": "^0.2.0"
+        "@reldens/test-suite": "^0.3.0"
     },
     "dependencies": {
         "@colyseus/core": "0.18.30",
