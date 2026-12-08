@@ -24,6 +24,10 @@ npm run test:unit
 npm run test:unit -- --filter="test-name"
 # E2E tests, boots its own server
 npm run test:e2e -- --db-reset=<tests/config.json dbName>
+# The tests are in the @reldens/test-suite devDependency: create the checkout tests/config.json from its dist file
+npx reldens-test-suite createTestsConfig
+# Copy the load test bot (theme/plugins/bot.js) into a game project
+npx reldens-test-suite copyLoadTestBot
 
 # Build commands (via reldens CLI)
 # Build theme styles

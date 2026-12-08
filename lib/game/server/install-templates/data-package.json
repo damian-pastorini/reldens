@@ -24,6 +24,6 @@
     },
     "devDependencies": {
         "@reldens/utils": "",
-        "@colyseus/loadtest": ""
+        "@reldens/test-suite": ""
     }
 }
