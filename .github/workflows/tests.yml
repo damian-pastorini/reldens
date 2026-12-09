@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -26,6 +26,7 @@ env:
 jobs:
   tests:
     name: tests
+    if: github.event.action != 'labeled' || github.event.label.name == 'e2e'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     services:
