@@ -21,7 +21,8 @@ enabled in the `features` table:
   `listenSkinsEvents()`
 - `objects`: the teleport NPC object type
 
-Every feature with a switch is disabled by default (the `enabled` rows are `0`), and the sample ads are disabled
+Every feature with a switch is disabled by default (the `enabled` rows are `0`) except the stats auto recovery of the
+players and the enemies (its `enabled` rows are `1`), and the sample ads are disabled
 (`ads.enabled = 0`). An ad is played and rewarded only when the ad and its provider (`ads_providers.enabled`) are
 enabled, see "Ads rewards rules" below. The sample items icons are in `theme/default/assets/custom/` and the sample
 rows (items, ads, the teleport NPC) are in the sample data files.
@@ -55,11 +56,11 @@ otherwise `itemsInventory` has no `customData` and the item growth can not load 
 ## Configuration
 
 - `server/autoRecovery/tickMs` (`5000`): recovery interval of every scene room, read once when the room is created
-- `server/autoRecovery/players/enabled` (`0`): players recovery switch
+- `server/autoRecovery/players/enabled` (`1`): players recovery switch, disabled when the row is missing
 - `server/autoRecovery/players/properties/hp` (`1`): amount recovered per tick, one row per stat key
 - `server/autoRecovery/players/persistEveryTicks` (`12`): save the stats in the storage every N recoveries
 - `server/autoRecovery/players/startDelayMs` (`10000`): time a lowered stat waits before it starts recovering
-- `server/autoRecovery/objects/enabled` (`0`): enemies recovery switch
+- `server/autoRecovery/objects/enabled` (`1`): enemies recovery switch, disabled when the row is missing
 - `server/autoRecovery/objects/onlyOutOfBattle` (`1`): skip the enemies in battle with a player
 - `server/autoRecovery/objects/properties/hp` (`1`): amount recovered per tick, one row per stat key
 - `server/autoRecovery/objects/startDelayMs` (`10000`): time a lowered stat waits before it starts recovering
