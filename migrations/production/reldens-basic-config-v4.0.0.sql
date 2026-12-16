@@ -134,7 +134,7 @@ REPLACE INTO `config` (`id`, `scope`, `path`, `value`, `type`) VALUES
 	(88, 'client', 'players/physicalBody/width', '25', 2),
 	(89, 'client', 'players/playedTime/label', 'Played time %playedTimeInHs hs', 1),
 	(90, 'client', 'players/playedTime/show', '2', 2),
-	(91, 'client', 'players/size/height', '71', 2),
+	(91, 'client', 'players/size/height', '72', 2),
 	(92, 'client', 'players/size/leftOffset', '0', 2),
 	(93, 'client', 'players/size/topOffset', '20', 2),
 	(94, 'client', 'players/size/width', '52', 2),
@@ -360,11 +360,11 @@ REPLACE INTO `config` (`id`, `scope`, `path`, `value`, `type`) VALUES
 	(314, 'server', 'admin/roleId', '99', 2),
 	(315, 'server', 'admin/stylesPath', '/css/reldens-admin-client.css', 1),
 	(316, 'server', 'ads/sdkCheckTimeout', '10000', 2),
-	(317, 'server', 'autoRecovery/objects/enabled', '0', 3),
+	(317, 'server', 'autoRecovery/objects/enabled', '1', 3),
 	(318, 'server', 'autoRecovery/objects/onlyOutOfBattle', '1', 3),
 	(319, 'server', 'autoRecovery/objects/properties/hp', '1', 2),
 	(320, 'server', 'autoRecovery/objects/startDelayMs', '10000', 2),
-	(321, 'server', 'autoRecovery/players/enabled', '0', 3),
+	(321, 'server', 'autoRecovery/players/enabled', '1', 3),
 	(322, 'server', 'autoRecovery/players/onlyOutOfBattle', '1', 3),
 	(323, 'server', 'autoRecovery/players/persistEveryTicks', '12', 2),
 	(324, 'server', 'autoRecovery/players/properties/hp', '1', 2),
@@ -478,7 +478,14 @@ REPLACE INTO `config` (`id`, `scope`, `path`, `value`, `type`) VALUES
 	(432, 'server', 'skins/adTicketItemKey', 'skin_ad_ticket', 1),
 	(433, 'server', 'players/exchanges/allowWhileDead', '0', 3),
 	(434, 'server', 'players/exchanges/reviveOptionCancels', '1', 3),
-	(435, 'server', 'players/drop/cancelsExchanges', '1', 3);
+	(435, 'server', 'players/drop/cancelsExchanges', '1', 3),
+	(436, 'client', 'ui/loading/show', '1', 3),
+	(437, 'client', 'ui/loading/backgroundImage', '', 1),
+	(438, 'client', 'ui/loading/barBackgroundColor', '#222222', 1),
+	(439, 'client', 'ui/loading/barColor', '#ffffff', 1),
+	(440, 'client', 'ui/loading/barHeight', '50', 2),
+	(441, 'client', 'ui/loading/barWidthPercent', '50', 2),
+	(442, 'client', 'ui/lifeBar/playersFillStyle', '0x00ff00', 1);
 
 REPLACE INTO `features` (`id`, `code`, `title`, `is_enabled`) VALUES
 	(1, 'chat', 'Chat', 1),
