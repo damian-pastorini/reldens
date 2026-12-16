@@ -12,7 +12,7 @@ Controls the spritesheet frame dimensions used when loading the player sprite.
 **Scope**: `client`
 
 - `client/players/size/width` - frame width in pixels (default: `52`)
-- `client/players/size/height` - frame height in pixels (default: `71`)
+- `client/players/size/height` - frame height in pixels (default: `72`)
 
 These are read in:
 - `lib/game/client/scene-preloader.js` `ScenePreloader` constructor, which only builds the spritesheet frame size used by Phaser `load.spritesheet()` (the fallback player sprite and the class paths sprites loaded through `uiScene.playerSpriteSize`):
@@ -20,7 +20,7 @@ These are read in:
 ```js
 this.playerSpriteSize = {
     frameWidth: this.gameManager.config.get('client/players/size/width', 52),
-    frameHeight: this.gameManager.config.get('client/players/size/height', 71)
+    frameHeight: this.gameManager.config.get('client/players/size/height', 72)
 };
 ```
 
