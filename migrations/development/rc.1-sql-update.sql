@@ -334,6 +334,23 @@ INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
 INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
 	('server', 'players/drop/cancelsExchanges', '1', 3);
 
+-- Loading screen of the rooms: show turns it off, backgroundImage is the URL of an image shown behind the loading bar
+-- and its texts (empty for none), the bar width is a percent of the game width and its height is in pixels
+INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
+	('client', 'ui/loading/show', '1', 3),
+	('client', 'ui/loading/backgroundImage', '', 1),
+	('client', 'ui/loading/barBackgroundColor', '#222222', 1),
+	('client', 'ui/loading/barColor', '#ffffff', 1),
+	('client', 'ui/loading/barHeight', '50', 2),
+	('client', 'ui/loading/barWidthPercent', '50', 2);
+
+-- Players life bars color (green), the enemies keep the ui/lifeBar/fillStyle color (red)
+INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
+	('client', 'ui/lifeBar/playersFillStyle', '0x00ff00', 1);
+
+-- Players frames are 52x72 pixels, the default sprites were resized (only when the default value was not changed)
+UPDATE `config` SET `value` = '72' WHERE `scope` = 'client' AND `path` = 'players/size/height' AND `value` = '71';
+
 -- Allow the default administration role to send global chat messages (only when the default value was not changed)
 UPDATE `config` SET `value` = '1,99,9000' WHERE `scope` = 'server' AND `path` = 'chat/messages/global_allowed_roles' AND `value` = '1,9000';
 
@@ -384,15 +401,15 @@ INSERT IGNORE INTO `features` (`code`, `title`, `is_enabled`) VALUES
 REPLACE INTO `objects_types` (`id`, `key`) VALUES
 	(9, 'teleport');
 
--- Gameplay features configuration, every feature is disabled by default
+-- Gameplay features configuration, every feature is disabled by default except the stats auto recovery
 INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
 	('client', 'players/skins/keys', 'warlock', 5),
 	('server', 'actions/pve/chaseTimeOut', '0', 2),
-	('server', 'autoRecovery/objects/enabled', '0', 3),
+	('server', 'autoRecovery/objects/enabled', '1', 3),
 	('server', 'autoRecovery/objects/onlyOutOfBattle', '1', 3),
 	('server', 'autoRecovery/objects/properties/hp', '1', 2),
 	('server', 'autoRecovery/objects/startDelayMs', '10000', 2),
-	('server', 'autoRecovery/players/enabled', '0', 3),
+	('server', 'autoRecovery/players/enabled', '1', 3),
 	('server', 'autoRecovery/players/onlyOutOfBattle', '1', 3),
 	('server', 'autoRecovery/players/persistEveryTicks', '12', 2),
 	('server', 'autoRecovery/players/properties/hp', '1', 2),
