@@ -247,6 +247,7 @@ See `.claude/commands-reference.md` for the full command reference.
 - `.claude/server-health-monitor.md` - Server usage limits, rooms availability between servers, every overload case, admin usage block
 - `.claude/multi-server/overview.md` - Multiple servers: how the servers find each other, the required settings, the routes between servers and the links to the signed requests, login and server change, names check, teams and clans sync, chat and rooms sync, counts and periods docs
 - `.claude/player-animations-configuration.md` - Sprite size, frame ranges, class-path overrides
+- `.claude/loading-screen-configuration.md` - Rooms loading screen: background image, bar, texts and colors
 - `.claude/tileset-to-map-generator-technical.md` - Data contract between the tileset and map generator packages
 - `.claude/tile-ids-and-annotations-pipeline.md` - Tile id spaces, the tileset-ref parking invariant, adding a tile option
 

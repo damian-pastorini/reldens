@@ -11,6 +11,8 @@ Core game engine
 - Client UI dialogs: a server UI message (`RoomEvents.initUi()`, `lib/game/client/room-events.js`) that shows a hidden
   dialog emits `reldens.initUiShown` (`uiBox`, `dialogContainer`, `props`, `uiScene`); a content update of an open
   dialog or a `keepCurrentDisplay` dialog kept hidden emits nothing
+- Rooms loading screen (`lib/game/client/scene-preloader.js`): its background image, bar, texts and colors, see
+  `.claude/loading-screen-configuration.md`
 - Data server configuration
 - Entities loader
 - Maps loader
