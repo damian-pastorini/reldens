@@ -109,7 +109,7 @@
         "@parcel/transformer-worklet": "2.16.4",
         "@parcel/transformer-xml": "2.16.4",
         "@parcel/transformer-yaml": "2.16.4",
-        "@reldens/cms": "^0.117.0",
+        "@reldens/cms": "^0.118.0",
         "@reldens/game-data-generator": "^0.46.0",
         "@reldens/items-system": "^0.68.0",
         "@reldens/modifiers": "^0.44.0",
