@@ -527,7 +527,7 @@ events, the items display data sent only with the add and update messages), `tes
 `test-items-factory.js` (the modifiers isolation) and `test-message-actions-guards.js` (the equip and use checks), run
 self-hosted with `RELDENS_TESTS_CONFIRMED=1 npm run test:default`.
 
-E2E specs (see "Gameplay features specs" in `node_modules/@reldens/test-suite/.claude/e2e-testing-guide.md`): `test-auto-recovery.spec.js`,
+E2E specs (see "Gameplay features specs" in the `@reldens/test-suite` `.claude/e2e-testing-guide.md`): `test-auto-recovery.spec.js`,
 `test-kill-score.spec.js`, `test-item-growth.spec.js`, `test-ad-skins.spec.js`, `test-teleport-npc.spec.js`,
 `test-death-teleport.spec.js` and `test-scores-reset.spec.js`, run self-hosted with
 `npm run test:e2e -- --db-reset=<tests/config.json dbName>`.
