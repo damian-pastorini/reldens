@@ -344,6 +344,8 @@ After successful installation:
    with `reldens resetPassword --user=root --pass=...`, or create a new admin with
    `reldens createAdmin --user=... --pass=... --email=...` (see `.claude/commands-reference.md`). The admin secret key
    (`RELDENS_ADMIN_SECRET`) is not a login credential, it signs the administration panel session
+7. Run the SQL scripts of the game project by hand, when it has its own: the installer only runs the three scripts of
+   the `reldens` package (see "Game SQL Scripts" in `.claude/game-content-setup-guide.md`)
 
 ## Re-installation
 
