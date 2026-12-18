@@ -348,6 +348,12 @@ INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
 INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
 	('client', 'ui/lifeBar/playersFillStyle', '0x00ff00', 1);
 
+-- Change points on the minimap: show turns their markers on, the color is a web color and the radius is in minimap pixels
+INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
+	('client', 'ui/minimap/changePointsColor', '#ffcc00', 1),
+	('client', 'ui/minimap/changePointsRadius', '3', 2),
+	('client', 'ui/minimap/showChangePoints', '1', 3);
+
 -- Players frames are 52x72 pixels, the default sprites were resized (only when the default value was not changed)
 UPDATE `config` SET `value` = '72' WHERE `scope` = 'client' AND `path` = 'players/size/height' AND `value` = '71';
 
