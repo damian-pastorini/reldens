@@ -198,8 +198,8 @@ Every test (unit, integration, e2e), the test sample data and the load test bot 
 npm run test:default
 # Unit tests only: no database reset, no server, the integration tests (isIntegration) are skipped
 npm run test:unit
-# E2E tests, self-hosted: the Playwright globalSetup boots its own server (see the @reldens/test-suite
-# .claude/e2e-testing-guide.md)
+# E2E tests, self-hosted: the Playwright globalSetup boots its own server (see
+# node_modules/@reldens/test-suite/.claude/e2e-testing-guide.md)
 npm run test:e2e -- --db-reset=<tests/config.json dbName>
 # Build styles and client
 npm exec -- reldens buildSkeleton
@@ -234,7 +234,7 @@ See `.claude/commands-reference.md` for the full command reference.
 
 - `.claude/commands-reference.md` - All CLI commands
 - `.claude/server-client-build-and-assets.md` - Theme vs dist copies, what the server and the browser read, client build and asset sync
-- `@reldens/test-suite` `.claude/e2e-testing-guide.md` - E2E suite: commands, its own database, app bundle and browser requirements
+- `node_modules/@reldens/test-suite/.claude/e2e-testing-guide.md` - E2E suite: commands, running the whole suite, isolated instances, adding specs to a parallel group, its own database, app bundle and browser requirements (the test game is `serverPath`, a project made only for the tests: the suite writes in it and cannot run from the folder of a game, it reads `lib/`, `migrations/production/` and `theme/` from the checkout)
 - `.claude/environment-variables.md` - All `RELDENS_*` variables
 - `.claude/feature-modules.md` - All feature modules
 - `.claude/gameplay-features.md` - Auto recovery, teleport NPC, points per kill, item growth, death teleport, scores reset per period and ad skins
