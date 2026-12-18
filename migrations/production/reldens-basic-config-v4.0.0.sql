@@ -485,7 +485,10 @@ REPLACE INTO `config` (`id`, `scope`, `path`, `value`, `type`) VALUES
 	(439, 'client', 'ui/loading/barColor', '#ffffff', 1),
 	(440, 'client', 'ui/loading/barHeight', '50', 2),
 	(441, 'client', 'ui/loading/barWidthPercent', '50', 2),
-	(442, 'client', 'ui/lifeBar/playersFillStyle', '0x00ff00', 1);
+	(442, 'client', 'ui/lifeBar/playersFillStyle', '0x00ff00', 1),
+	(443, 'client', 'ui/minimap/changePointsColor', '#ffcc00', 1),
+	(444, 'client', 'ui/minimap/changePointsRadius', '3', 2),
+	(445, 'client', 'ui/minimap/showChangePoints', '1', 3);
 
 REPLACE INTO `features` (`id`, `code`, `title`, `is_enabled`) VALUES
 	(1, 'chat', 'Chat', 1),
