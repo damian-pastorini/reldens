@@ -238,6 +238,8 @@ See `.claude/commands-reference.md` for the full command reference.
 - `.claude/environment-variables.md` - All `RELDENS_*` variables
 - `.claude/feature-modules.md` - All feature modules
 - `.claude/gameplay-features.md` - Auto recovery, teleport NPC, points per kill, item growth, death teleport, scores reset per period and ad skins
+- `.claude/game-content-setup-guide.md` - Adding rooms, monsters, attacks, teleports and players stats with SQL or the importers, what each one does not create
+- `.claude/enemy-respawn-flow.md` - Respawning objects: every database record, the map spawn layer, server and client flow
 - `.claude/storage-architecture.md` - Entity management deep dive
 - `.claude/entities-reference.md` - All 79 entity types
 - `.claude/entities-generation-guide.md` - Generated entities output and the Prisma steps
