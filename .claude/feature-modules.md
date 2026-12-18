@@ -323,6 +323,7 @@ Data import utilities
   and with `update` it updates each existent animation by its own row
   (`tests/test-skills-importer.js`)
 - Tile and map image extruders, published map merger
+- See `.claude/game-content-setup-guide.md` for the files format and what each importer does not create
 
 ### Objects (`lib/objects/`)
 Game objects (NPCs, interactables, respawn areas)
