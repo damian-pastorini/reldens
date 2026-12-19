@@ -43,12 +43,12 @@ jobs:
           --health-retries=10
     steps:
       - name: Checkout the engine
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: reldens
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
 
@@ -262,7 +262,7 @@ jobs:
 
       - name: Upload the e2e results
         if: always() && (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'e2e'))
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-results
           path: reldens/test-results
