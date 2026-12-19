@@ -142,7 +142,7 @@ See `.claude/multi-server/overview.md` and the documents it links.
 
 The admin panel is mounted by `lib/admin/server/plugin.js` during server startup. It uses `@reldens/cms` to expose entity editors over HTTP at `/reldens-admin`.
 
-Entity changes go through the same `dataServer.getEntity()` pattern. Hot plug is enabled by default (`RELDENS_HOT_PLUG` unset or `1`): config changes are applied to the running server without restart. With `RELDENS_HOT_PLUG=0`, a restart is required for changes to take effect.
+Entity changes go through the same `dataServer.getEntity()` pattern. Hot plug is enabled by default (`RELDENS_HOT_PLUG` unset or `1`), but the feature is NOT fully implemented: most changes have to be applied manually, and in some cases a server reboot is required.
 
 See `.claude/admin-panel-guide.md` for which entities are managed through admin vs SQL.
 
