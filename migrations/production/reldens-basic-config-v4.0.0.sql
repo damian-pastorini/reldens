@@ -494,7 +494,9 @@ REPLACE INTO `config` (`id`, `scope`, `path`, `value`, `type`) VALUES
 	(448, 'client', 'general/engine/interpolationMaxDistance', '128', 2),
 	(449, 'client', 'general/engine/interpolationTime', '100', 2),
 	(450, 'server', 'rooms/world/stepTimeCorrection', '1', 3),
-	(451, 'server', 'rooms/world/stopOnWallSurface', '1', 3);
+	(451, 'server', 'rooms/world/stopOnWallSurface', '1', 3),
+	(452, 'client', 'gameEngine/fps/smoothStep', '0', 3),
+	(453, 'server', 'rooms/world/worldPositionPrecision', '2', 2);
 
 REPLACE INTO `features` (`id`, `code`, `title`, `is_enabled`) VALUES
 	(1, 'chat', 'Chat', 1),
