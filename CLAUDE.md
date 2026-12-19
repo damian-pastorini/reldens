@@ -248,7 +248,7 @@ See `.claude/commands-reference.md` for the full command reference.
 - `.claude/ip-lists-and-login-blocks.md` - Address allow and deny lists, the stored login blocks and the login limiters
 - `.claude/server-health-monitor.md` - Server usage limits, rooms availability between servers, every overload case, admin usage block
 - `.claude/multi-server/overview.md` - Multiple servers: how the servers find each other, the required settings, the routes between servers and the links to the signed requests, login and server change, names check, teams and clans sync, chat and rooms sync, counts and periods docs
-- `.claude/movement-smoothness.md` - Players movement from the physics steps to the sprite: steps time, state patches, walls contact, client interpolation and their options
+- `.claude/movement-smoothness.md` - Players movement from the pressed key to the drawn map: steps time, state patches, walls contact, client interpolation, walk animations, camera, their options and what prevents the jitter
 - `.claude/player-animations-configuration.md` - Sprite size, frame ranges, class-path overrides
 - `.claude/loading-screen-configuration.md` - Rooms loading screen: background image, bar, texts and colors
 - `.claude/tileset-to-map-generator-technical.md` - Data contract between the tileset and map generator packages
