@@ -13,6 +13,12 @@ Core game engine
   dialog or a `keepCurrentDisplay` dialog kept hidden emits nothing
 - Rooms loading screen (`lib/game/client/scene-preloader.js`): its background image, bar, texts and colors, see
   `.claude/loading-screen-configuration.md`
+- Minimap (`lib/game/client/minimap.js`): the `client/ui/minimap` options, with the room change points shown as markers
+  below the player marker. `showChangePoints` turns them on, `changePointsColor` is a web color (`#ffcc00`) and
+  `changePointsRadius` is in minimap pixels. Each option is read from the room `customData` first
+  (`{"minimap":{"showChangePoints":true,"changePointsColor":"#ff0000","changePointsRadius":4}}`), then from the
+  `client/ui/minimap` config, then from `GameConst.MINIMAP.DEFAULTS` (hidden). The other minimap options are only read
+  from the config
 - Data server configuration
 - Entities loader
 - Maps loader
@@ -323,6 +329,7 @@ Data import utilities
   and with `update` it updates each existent animation by its own row
   (`tests/test-skills-importer.js`)
 - Tile and map image extruders, published map merger
+- See `.claude/game-content-setup-guide.md` for the files format and what each importer does not create
 
 ### Objects (`lib/objects/`)
 Game objects (NPCs, interactables, respawn areas)

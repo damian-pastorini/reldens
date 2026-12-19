@@ -485,7 +485,16 @@ REPLACE INTO `config` (`id`, `scope`, `path`, `value`, `type`) VALUES
 	(439, 'client', 'ui/loading/barColor', '#ffffff', 1),
 	(440, 'client', 'ui/loading/barHeight', '50', 2),
 	(441, 'client', 'ui/loading/barWidthPercent', '50', 2),
-	(442, 'client', 'ui/lifeBar/playersFillStyle', '0x00ff00', 1);
+	(442, 'client', 'ui/lifeBar/playersFillStyle', '0x00ff00', 1),
+	(443, 'client', 'ui/minimap/changePointsColor', '#ffcc00', 1),
+	(444, 'client', 'ui/minimap/changePointsRadius', '3', 2),
+	(445, 'client', 'ui/minimap/showChangePoints', '1', 3),
+	(446, 'server', 'rooms/world/patchOnWorldStep', '1', 3),
+	(447, 'server', 'rooms/world/patchRate', '50', 2),
+	(448, 'client', 'general/engine/interpolationMaxDistance', '128', 2),
+	(449, 'client', 'general/engine/interpolationTime', '100', 2),
+	(450, 'server', 'rooms/world/stepTimeCorrection', '1', 3),
+	(451, 'server', 'rooms/world/stopOnWallSurface', '1', 3);
 
 REPLACE INTO `features` (`id`, `code`, `title`, `is_enabled`) VALUES
 	(1, 'chat', 'Chat', 1),

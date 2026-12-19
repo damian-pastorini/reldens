@@ -234,10 +234,12 @@ See `.claude/commands-reference.md` for the full command reference.
 
 - `.claude/commands-reference.md` - All CLI commands
 - `.claude/server-client-build-and-assets.md` - Theme vs dist copies, what the server and the browser read, client build and asset sync
-- `@reldens/test-suite` `.claude/e2e-testing-guide.md` - E2E suite: commands, its own database, app bundle and browser requirements
+- `@reldens/test-suite` `.claude/e2e-testing-guide.md` - E2E suite: commands, running the whole suite, isolated instances, adding specs to a parallel group, its own database, app bundle and browser requirements (the test game is `serverPath`, a project made only for the tests: the suite writes in it and cannot run from the folder of a game, it reads `lib/`, `migrations/production/` and `theme/` from the checkout)
 - `.claude/environment-variables.md` - All `RELDENS_*` variables
 - `.claude/feature-modules.md` - All feature modules
 - `.claude/gameplay-features.md` - Auto recovery, teleport NPC, points per kill, item growth, death teleport, scores reset per period and ad skins
+- `.claude/game-content-setup-guide.md` - Adding rooms, monsters, attacks, teleports and players stats with SQL or the importers, what each one does not create
+- `.claude/enemy-respawn-flow.md` - Respawning objects: every database record, the map spawn layer, server and client flow
 - `.claude/storage-architecture.md` - Entity management deep dive
 - `.claude/entities-reference.md` - All 79 entity types
 - `.claude/entities-generation-guide.md` - Generated entities output and the Prisma steps
@@ -246,6 +248,7 @@ See `.claude/commands-reference.md` for the full command reference.
 - `.claude/ip-lists-and-login-blocks.md` - Address allow and deny lists, the stored login blocks and the login limiters
 - `.claude/server-health-monitor.md` - Server usage limits, rooms availability between servers, every overload case, admin usage block
 - `.claude/multi-server/overview.md` - Multiple servers: how the servers find each other, the required settings, the routes between servers and the links to the signed requests, login and server change, names check, teams and clans sync, chat and rooms sync, counts and periods docs
+- `.claude/movement-smoothness.md` - Players movement from the physics steps to the sprite: steps time, state patches, walls contact, client interpolation and their options
 - `.claude/player-animations-configuration.md` - Sprite size, frame ranges, class-path overrides
 - `.claude/loading-screen-configuration.md` - Rooms loading screen: background image, bar, texts and colors
 - `.claude/tileset-to-map-generator-technical.md` - Data contract between the tileset and map generator packages

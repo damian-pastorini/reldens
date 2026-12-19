@@ -348,6 +348,31 @@ INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
 INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
 	('client', 'ui/lifeBar/playersFillStyle', '0x00ff00', 1);
 
+-- Change points on the minimap: show turns their markers on, the color is a web color and the radius is in minimap pixels
+INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
+	('client', 'ui/minimap/changePointsColor', '#ffcc00', 1),
+	('client', 'ui/minimap/changePointsRadius', '3', 2),
+	('client', 'ui/minimap/showChangePoints', '1', 3);
+
+-- State patches sent right after the world steps, the patch rate is the time in milliseconds between two patches
+INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
+	('server', 'rooms/world/patchOnWorldStep', '1', 3),
+	('server', 'rooms/world/patchRate', '50', 2);
+
+-- Players and objects movement on the client: the time in milliseconds a sprite takes to reach each received position (0
+-- uses the interpolationSpeed share per frame) and the distance in pixels from which the sprite is placed directly
+INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
+	('client', 'general/engine/interpolationMaxDistance', '128', 2),
+	('client', 'general/engine/interpolationTime', '100', 2);
+
+-- World steps kept at the configured time step: on the late timers are recovered, off every delay slows the world down
+INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
+	('server', 'rooms/world/stepTimeCorrection', '1', 3);
+
+-- Players walking by keys stop on the surface of the walls: off the step enters the wall and the player is pushed back
+INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
+	('server', 'rooms/world/stopOnWallSurface', '1', 3);
+
 -- Players frames are 52x72 pixels, the default sprites were resized (only when the default value was not changed)
 UPDATE `config` SET `value` = '72' WHERE `scope` = 'client' AND `path` = 'players/size/height' AND `value` = '71';
 

@@ -490,6 +490,26 @@ The `EntitiesLoader` (`lib/game/server/entities-loader.js`) discovers all `entit
 3. Admin menu structure (`lib/admin/server/entities-config-override.js`)
 4. Generated base entity configuration
 
+**Project overrides**: a project passes its own ones in the `customClasses` of its `ServerManager` config (`index.js`),
+they are read once, when the server starts:
+```javascript
+let appServer = new ServerManager({
+    projectRoot: __dirname,
+    customClasses: {
+        entitiesConfig: {users: MyUsersEntityOverride},
+        entitiesConfigOverride: {skillsSkill: {parentItemLabel: 'My Skills'}},
+        modelsOverrides: {users: MyUsersModel}
+    }
+});
+```
+- `entitiesConfig`: an override class by entity key, with the same static `propertiesConfig(extraProps, props)` as the
+  plugin ones. It replaces the plugin class, so extend that class to keep its changes
+- `entitiesConfigOverride`: values by entity key, merged with the admin menu structure and passed to the override class
+  as `extraProps`. Use it for the single values, like `parentItemLabel`: the values the override class sets itself (most
+  of them set `navigationPosition`) stay, and a `properties` object here replaces the whole one of an entity with an
+  override class
+- `modelsOverrides`: a model class of the active storage driver by entity key
+
 ### Model Overrides
 
 `EntitiesLoader` also supports replacing a generated database model per plugin and per driver:

@@ -143,6 +143,23 @@ every use, except its interval.
   the `"invalidDestinationMessage"` private param (default `I can not take you there.`)
 - otherwise the dialog closes and `PlayerRelocator` moves the player
 
+What the NPC needs in the database (the sample one is the object `43`, "Portia"):
+
+- `objects.layer_name` and `objects.tile_index`: the tile where it stands, `row * map width + column` in any layer of the
+  map (the samples use `ground`). Choose one without collisions, next to the arrival point of the room
+- `private_params`: `"runOnAction": true`, `"playerVisible": true`, `"hasState": true`, `"collisionType": 4` and the
+  `"destinations"`
+- `client_params`: `"content"` (the dialog text), `"options"` (`{"1": {"label": "Forest", "value": 1}}`), `"ui": true`,
+  `"autoStart": true` and `"animations"`, with the frames per direction keyed as `<client_key>_<direction>`
+  (`{"teleport_master_1_down": {"start": 0, "end": 2}}`)
+- one `objects_assets` row with its spritesheet
+- every destination without `x` and `y` needs a default return point in that room (`rooms_return_points`, `is_default`
+  `1`), see "Rooms And Arrival Points" in `.claude/game-content-setup-guide.md`
+- one more NPC in every destination to come back: the options are the only way out of a room without change points
+
+The player has to be within `server/objects/actions/interactionsDistance` (`140` in the basic config) to open the dialog
+and to choose an option.
+
 `PlayerRelocator` (`lib/rooms/server/player-relocator.js`) moves a player without a change point. The same room places
 the body on the new position and saves the state; another room runs the change point flow (`isNextRoomAvailable()`, the
 state save, the `CHANGING_SCENE` broadcast, `broadcastSceneChange()`). A failed state save restores the previous state
@@ -510,7 +527,7 @@ events, the items display data sent only with the add and update messages), `tes
 `test-items-factory.js` (the modifiers isolation) and `test-message-actions-guards.js` (the equip and use checks), run
 self-hosted with `RELDENS_TESTS_CONFIRMED=1 npm run test:default`.
 
-E2E specs (see "Gameplay features specs" in `.claude/e2e-testing-guide.md`): `test-auto-recovery.spec.js`,
+E2E specs (see "Gameplay features specs" in the `@reldens/test-suite` `.claude/e2e-testing-guide.md`): `test-auto-recovery.spec.js`,
 `test-kill-score.spec.js`, `test-item-growth.spec.js`, `test-ad-skins.spec.js`, `test-teleport-npc.spec.js`,
 `test-death-teleport.spec.js` and `test-scores-reset.spec.js`, run self-hosted with
 `npm run test:e2e -- --db-reset=<tests/config.json dbName>`.

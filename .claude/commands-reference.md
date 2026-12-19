@@ -194,6 +194,14 @@ reldens-generate maps [map-data-file.json] [loader-name]
 reldens-import [data-type] [theme-name] [data-file.json]
 ```
 
+- Run `reldens-generate maps` inside `generate-data`, the output goes to the `generated` folder of the current one. Run
+  `reldens-import` in the project root, it reads the `.env`.
+- `MultipleWithAssociationsByLoaderGenerator` needs `mapsInformation` in the config and `MultipleByLoaderGenerator`
+  needs `mapNames`.
+- `reldens-import` always ends with `Done.`, failed imports included: read the log above it.
+- The files format, what each import does not create and the order to run them are in
+  `.claude/game-content-setup-guide.md`.
+
 ## User Management Commands
 
 ```bash
