@@ -7,7 +7,7 @@
         "start": "node ."
     },
     "engines": {
-        "node": ">=22.15.0",
+        "node": ">=24.12.0",
         "npm": ">=8.0.0"
     },
     "browserslist": [
@@ -24,6 +24,6 @@
     },
     "devDependencies": {
         "@reldens/utils": "",
-        "@colyseus/loadtest": ""
+        "@reldens/test-suite": ""
     }
 }

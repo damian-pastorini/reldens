@@ -438,6 +438,10 @@ form {
                 width: auto;
                 margin-top: 1rem;
             }
+
+            &.hidden {
+                display: none;
+            }
         }
 
         label {
@@ -511,6 +515,10 @@ form {
 
     #target-container {
         width: 100%;
+
+        .target-life {
+            margin: 4px 0 0;
+        }
     }
 }
 

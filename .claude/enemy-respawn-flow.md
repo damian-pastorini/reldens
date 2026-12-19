@@ -52,6 +52,45 @@ One row per asset for the object. The primary key column is `object_asset_id`.
 - `asset_file` - filename under `assets/custom/sprites/` (e.g. `'monster-treant.png'`).
 - `extra_params` - JSON: `{"frameWidth": N, "frameHeight": N}`.
 
+The three records above are enough for a rock or a chest. An enemy that walks, fights and gives experience needs the next four too.
+
+### 4. `objects_animations` table - walk frames per direction
+
+One row per direction (`down`, `left`, `right`, `up`).
+
+- `object_id` - FK to `objects.id`.
+- `animationKey` - MUST be `<layer_name>_<objects.id>_<direction>` (e.g. `'merge-respawn-area-monsters_6_down'`), the key the client looks for when the enemy moves. It carries the object id, so it can only be written after the `objects` row exists.
+- `animationData` - JSON: `{"start": N, "end": N}`, the frames of that direction in the spritesheet. With 5 frames per row and the rows down, left, right, up: `0-4`, `5-9`, `10-14`, `15-19`. Optional: `frameRate`, `repeat`, `hideOnComplete`, `asset_key`.
+
+### 5. `objects_stats` table - the enemy stats
+
+One row per stat.
+
+- `object_id` - FK to `objects.id`.
+- `stat_id` - FK to `stats.id`.
+- `base_value` and `value` - the same number in both.
+
+Without any row the enemy uses the `server/enemies/initialStats/*` config (50 in every stat in the basic config). With rows, ONLY those stats exist on the enemy: a skill reading another one does not find it, see "Attack and defense properties" in `.claude/game-content-setup-guide.md`.
+
+### 6. `objects_skills` table - the enemy attacks
+
+One row per skill. The skill itself needs its `skills_skill` row, its `skills_skill_attack` row and, for the physical ones, its `skills_skill_physical_data` row.
+
+- `object_id` - FK to `objects.id`.
+- `skill_id` - FK to `skills_skill.id`.
+- `target_id` - FK to `target_options.id` (`1` object, `2` player), `2` for an enemy that attacks players.
+
+Every enemy also tries to add the `server/enemies/default/skillKey` skill (`attackShort` in the basic config), unless its `private_params` set another `defaultSkillKey`. When the database has other skills but not that one, it is skipped without any log.
+
+**A room with enemies crashes when `skills_skill` has no rows at all**: `SkillsGenerator.dataFromSkillsModelsWithClasses()` returns an empty object, `config.skills.skillsList` is undefined and `EnemyObject.addSkillByKey()` fails with `Cannot read properties of undefined (reading 'attackShort')`. Create the skills before the enemies, one skill of any kind is enough to avoid it.
+
+### 7. `rewards` table - the experience
+
+- `object_id` - FK to `objects.id`.
+- `experience` - the experience given by the kill.
+- `drop_rate` and `drop_quantity` - required columns, `100` and `1` for an experience only reward.
+- `item_id`, `modifier_id`, `is_unique`, `has_drop_body` - only for items or modifiers.
+
 ### SQL Template
 
 ```sql
@@ -71,7 +110,30 @@ INSERT INTO `objects_assets` (`object_id`, `asset_type`, `asset_key`, `asset_fil
     (<object_id>, 'spritesheet', 'your_asset_key', 'your-sprite.png', '{"frameWidth":32,"frameHeight":32}');
 ```
 
-All three records can also be created through the admin panel at `/reldens-admin` - use **Objects** for the `objects` table, **Objects Assets** for `objects_assets`, and **Respawn** for the `respawn` table.
+For an enemy use `'{"shouldRespawn":true,"childObjectType":4,"isAggressive":true,"interactionRadio":120}'` as `private_params`, and add:
+
+```sql
+-- objects_animations table, the key is <layer_name>_<object_id>_<direction>
+INSERT INTO `objects_animations` (`object_id`, `animationKey`, `animationData`) VALUES
+    (<object_id>, 'respawn-area-your-layer_<object_id>_down', '{"start":0,"end":4}'),
+    (<object_id>, 'respawn-area-your-layer_<object_id>_left', '{"start":5,"end":9}'),
+    (<object_id>, 'respawn-area-your-layer_<object_id>_right', '{"start":10,"end":14}'),
+    (<object_id>, 'respawn-area-your-layer_<object_id>_up', '{"start":15,"end":19}');
+
+-- objects_stats table, one row per stat
+INSERT INTO `objects_stats` (`object_id`, `stat_id`, `base_value`, `value`)
+SELECT <object_id>, `id`, 100, 100 FROM `stats` WHERE `key` IN ('hp', 'atk', 'def');
+
+-- objects_skills table, the skill has to exist already
+INSERT INTO `objects_skills` (`object_id`, `skill_id`, `target_id`)
+SELECT <object_id>, `id`, 2 FROM `skills_skill` WHERE `key` = 'your_skill_key';
+
+-- rewards table
+INSERT INTO `rewards` (`object_id`, `experience`, `drop_rate`, `drop_quantity`) VALUES
+    (<object_id>, 10, 100, 1);
+```
+
+The **Objects Import** of the admin panel and `reldens-import objects` create all of them except the skills, see `.claude/game-content-setup-guide.md`. Every record can also be created by hand through the admin panel at `/reldens-admin` - use **Objects** for the `objects` table, **Objects Assets** for `objects_assets`, and **Respawn** for the `respawn` table.
 
 ---
 
@@ -82,6 +144,11 @@ In the room's Tiled JSON map:
 - Add a layer whose name contains `'respawn-area'` (e.g. `'merge-respawn-area-monsters'`).
 - Paint non-zero tile values on any tiles where instances should be allowed to spawn. The respawn system picks random non-zero tiles from this layer for positioning.
 - The layer name must exactly match `objects.layer_name` and `respawn.layer`.
+- **Nothing creates this layer for you.** It is part of the map JSON, not of the database: neither a SQL script nor the objects importer adds it, and when it is missing nothing spawns and no warning is logged. A generated map only has it when a `groundSpots` entry of its generator config sets a `layerName` with `respawn-area` (read the final layer name in the generated JSON), otherwise add it to the map JSON.
+- Paint it only on free tiles the player can reach: the respawn system does not check the collisions, so a tile under a tree or inside a closed spot is a valid one for it.
+- The layer is drawn like any other. To keep the map looking the same put it right after `ground` and repeat the ground tile values.
+- The layer needs MORE tiles than the sum of the `instances_limit` of every object on it. `RoomRespawn.getRandomTile()` calls itself until it finds an unused tile, so without a free one the room fails with `Maximum call stack size exceeded`, on the room creation or on a respawn.
+- The theme map (`theme/<theme>/assets/maps/`) and its `dist/assets/maps/` copy both need the layer.
 
 ---
 
