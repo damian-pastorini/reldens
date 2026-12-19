@@ -365,6 +365,15 @@ INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
 	('client', 'general/engine/interpolationMaxDistance', '128', 2),
 	('client', 'general/engine/interpolationTime', '100', 2);
 
+-- Game engine frames time: off the camera and the animations use the real time of every frame, on they use the average of
+-- the last frames and the map jitters when the frames are late
+INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
+	('client', 'gameEngine/fps/smoothStep', '0', 3);
+
+-- Decimals of the positions sent while a body walks: with 0 every step is rounded to a pixel and the speed looks uneven
+INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
+	('server', 'rooms/world/worldPositionPrecision', '2', 2);
+
 -- World steps kept at the configured time step: on the late timers are recovered, off every delay slows the world down
 INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
 	('server', 'rooms/world/stepTimeCorrection', '1', 3);

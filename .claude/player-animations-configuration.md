@@ -4,6 +4,7 @@
 
 Player sprite animations and size are configured via the `config` table (database-driven).
 There is no dedicated entity for animations - all values are stored as config rows.
+When each walk animation is played and stopped, and how the sprite moves, is described in `.claude/movement-smoothness.md`.
 
 ## Player Size
 
