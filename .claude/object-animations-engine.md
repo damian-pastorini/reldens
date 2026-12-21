@@ -65,13 +65,142 @@ Values shown are from the door example above.
 - `asset_key`: texture to draw, shared across objects; falls back to `client_key`. Door: `door_house_3`.
 - `frameStart` / `frameEnd`: first/last spritesheet frame; `0..3` = 4 frames. Door: `0` / `3`.
 - `repeat`: loop count; `0` = play once, `-1` = loop forever. `AnimationEngine` falls back to `-1` when the value is not a number, but `AnimationObject` already defaults it to `0` server side, so a DB animation object plays once unless you set it. Door: `0`.
-- `autoStart`: play immediately on creation (needs more than 1 frame). Door: `false`.
+- `autoStart`: `true`, `"dyn"` or an animation key, see "The animations an object plays". With any of them the base
+  animation is played on creation (needs more than 1 frame). Door: `false`.
 - `hideOnComplete`: Phaser hides the sprite when the animation finishes. Door: `false`.
+- `destroyOnComplete`: the sprite and its animation are removed when it finishes. Never with `repeat` `-1`, an endless
+  animation never finishes.
 - `restartTime`: milliseconds after finishing to reset to the first frame and pause. Door: `2000`.
 - `positionFix` `{x,y}`: shift ONLY the rendered sprite, not the collision body. Door: `{y:-18}`.
 - `enabled`: if false, no sprite is created (logs `Animation disabled`); default true. Door: inherits true.
+- `animations`: more animations for the same sprite, see "The animations an object plays".
+- `classKey`: the client class of the object, `client/customClasses/objects/<classKey>`, the `client_key` by default.
+  Without a registered class the object uses `AnimationEngine`.
+- `assetPath`: folder of the sheet when it is loaded after the preload, `/assets/custom/sprites/` by default.
+- `isInteractive`: the sprite can be clicked. `highlightOnOver` and `highlightColor` tint it under the pointer, by
+  default the `client/ui/animations/highlightOnOver` (on) and `client/ui/animations/highlightColor` (`0x00ff00`) config.
 
 Note: `hideOnComplete` (hide) is different from `destroyOnComplete` (remove entirely).
+
+`frameRate` in `client_params` is NOT used: `ObjectAnimationFactory.createAnimationFromAnimData()` replaces it with
+`client/general/animations/frameRate`. Only the entries of `animations` can have their own `frameRate`.
+
+## The animations an object plays
+
+Every object (an NPC, an enemy, a chest) has a base animation and any number of extra ones.
+
+- **Base**: `frameStart` to `frameEnd` of `client_params`, its key is the `client_key`.
+- **Extra**: one entry per animation, `"<animation key>": {"start": 5, "end": 9}`. Optional properties: `frameRate`,
+  `repeat`, `hideOnComplete` (the base values by default) and `asset_key`, the frames of another loaded sheet.
+
+### Where the extra animations are stored
+
+- A single object (an NPC, a door, a chest): the `animations` object of its `client_params`. Its `objects_animations`
+  rows are loaded in the server and never reach the client.
+- A respawned object (class type 7, the enemies): the `objects_animations` table, one row per animation with its
+  `animationKey` and `animationData`. `RoomRespawn` writes them in `clientParams.animations` of every instance and they
+  replace the `animations` of `client_params`.
+- Every `objects_assets` row of the object is loaded, so an extra animation can be in its own file: add the row and use its
+  `asset_key` in the animation. The base animation of a respawned object uses the first row.
+
+### Walk animations
+
+`ObjectAnimationFactory.updateObjectsAnimations()` runs on every position change and plays the first key that exists:
+
+1. `<client_key>_<direction>`, for a single object
+2. `<layer_name>_<objects.id>_<direction>`, for a respawned one (every instance has its own key, the id is shared)
+3. the base animation
+
+The directions are `down`, `left`, `right` and `up`.
+
+### Idle animation
+
+When the body stops, the walk animation stops and `autoStart` says what is played:
+
+- `true`: the base animation. With the idle frames in `frameStart` and `frameEnd` the object has an idle, only with data.
+  With `frameStart` and `frameEnd` in the same frame it stays on that still frame.
+- `"dyn"` (`ObjectsConst.DYNAMIC_ANIMATION`): the walk animation of the last direction, it walks in the same place.
+- Any other text: the extra animation with that key.
+- Not set or `false`: the sprite stays on the last walk frame.
+
+On creation the base animation is always the one played, whatever the `autoStart` value.
+
+That is one idle for every direction. For an idle per direction add one extra animation for each (`..._idle_down`) and
+change the `autoStart` of the object while it moves, from a client plugin:
+
+```js
+this.events.on('reldens.objectBodyChanged', ({body, key}) => {
+    let movedObject = this.gameManager.getActiveScene().objectsAnimations[key];
+    movedObject.autoStart = movedObject.layerName+'_'+movedObject.id+'_idle_'+body.dir;
+});
+```
+
+Only for the objects that have those animations: check the key first in the `anims.anims.entries` of the scene.
+
+The `client_params` of an NPC with the `client_key` `guard_1` and idle, walk and attack in one sheet:
+
+```json
+{
+    "asset_key": "guard_1",
+    "autoStart": true,
+    "frameStart": 20,
+    "frameEnd": 24,
+    "repeat": -1,
+    "animations": {
+        "guard_1_down": {"start": 0, "end": 4},
+        "guard_1_left": {"start": 5, "end": 9},
+        "guard_1_right": {"start": 10, "end": 14},
+        "guard_1_up": {"start": 15, "end": 19},
+        "guard_1_attack": {"start": 25, "end": 29, "frameRate": 12, "repeat": 0}
+    }
+}
+```
+
+`repeat` `-1` is required here: the server default is `0`, the idle would play once. A respawned enemy uses the same
+`autoStart`, `frameStart`, `frameEnd` and `repeat` in its `client_params`, and the walk and attack in `objects_animations`.
+
+### Attack animation, or any other one
+
+The frames are only data, as any extra animation. The engine plays by itself the base, walk and idle ones, so the moment
+of the others comes from a client plugin or from the client class of the object:
+
+```js
+this.events.on('reldens.playerAttack', (message) => {
+    let attacker = this.gameManager.getActiveScene().objectsAnimations[message.owner];
+    if(!attacker?.sceneSprite){
+        return;
+    }
+    let attackKey = attacker.layerName+'_'+attacker.id+'_attack';
+    attacker.sceneSprite.once('animationcomplete-'+attackKey, () => {
+        attacker.sceneSprite.anims.play(attacker.key, true);
+    });
+    attacker.sceneSprite.anims.play(attackKey, true);
+});
+```
+
+- `<layer_name>_<objects.id>_attack` is the `animationKey` of the `objects_animations` row of a respawned enemy. For a
+  single object use the key written in its `client_params`.
+- `reldens.playerAttack` `(message, room)` is emitted for the attacks of the enemies too: `message.owner` is the key of the
+  enemy in `objectsAnimations`. It covers the attack and effect skills (types 2 and 3), the shot of a physical one is the
+  `rski.Ac` message, see "Play the attack" in `.claude/player-animations-configuration.md`.
+- An enemy that moves during its attack plays its walk again on the next position change.
+- A class registered with `classKey` can play an animation in any other moment. Samples: `TreasureChestClient`
+  (`theme/plugins/objects/client/treasure-chest.js`) plays the extra animation `chest_forest_1_open`, and
+  `TimingToolAnimation` (`timing-tool-animation.js`) draws a tool over the player while a timing object runs.
+
+### Created once per session
+
+An animation is created the first time its key appears and kept in `gameManager.createdAnimations` for the whole client
+session. The same key with other frames in a later room, or an admin change, is not seen until the page is reloaded.
+
+### Events
+
+- `reldens.createDynamicAnimationsBefore` `(animationFactory, sceneDynamic)`: before all the objects of the room, the data
+  of `sceneDynamic.objectsAnimationsData` can still be changed
+- `reldens.createDynamicAnimation_<client_key>` `(animationFactory, animProps)`: before one object
+- `reldens.createAnimationAfter` `{animationEngine}`: the sprite exists
+- `reldens.objectBodyChange` `{body, key, changes}`: a property of the body changed, before it is applied
+- `reldens.objectBodyChanged` `{body, key}`: the sprite was moved, BEFORE the walk or idle animation is played
 
 ## Object position
 
@@ -124,6 +253,8 @@ Examples on a 32px tile:
    - if `autoStart`, play now.
 4. On hit, the server broadcasts the animation message; the client finds the sprite by
    `client_key` and calls `runAnimation()` to play it. `restartTime` resets it after.
+5. When the body moves, the walk and idle animations are played as described in "The animations an object plays".
+   An object whose body is not active (a dead enemy waiting for its respawn) is hidden, not animated.
 
 ## Code map (for maintainers)
 
