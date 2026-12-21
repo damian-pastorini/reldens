@@ -249,7 +249,9 @@ See `.claude/commands-reference.md` for the full command reference.
 - `.claude/server-health-monitor.md` - Server usage limits, rooms availability between servers, every overload case, admin usage block
 - `.claude/multi-server/overview.md` - Multiple servers: how the servers find each other, the required settings, the routes between servers and the links to the signed requests, login and server change, names check, teams and clans sync, chat and rooms sync, counts and periods docs
 - `.claude/movement-smoothness.md` - Players movement from the pressed key to the drawn map: steps time, state patches, walls contact, client interpolation, walk animations, camera, their options and what prevents the jitter
-- `.claude/player-animations-configuration.md` - Sprite size, frame ranges, class-path overrides
+- `.claude/player-animations-configuration.md` - Players sprites: size, walk frames, class path and skins overrides, how to add idle, attack or any other animation
+- `.claude/object-animations-engine.md` - NPCs, enemies and any other object: sheets, walk, idle and extra animations, position, events
+- `.claude/skills-items-and-drops-animations.md` - Attack, effect, hit, bullet, cast, death, revive, level up, used items and drops animations
 - `.claude/loading-screen-configuration.md` - Rooms loading screen: background image, bar, texts and colors
 - `.claude/tileset-to-map-generator-technical.md` - Data contract between the tileset and map generator packages
 - `.claude/tile-ids-and-annotations-pipeline.md` - Tile id spaces, the tileset-ref parking invariant, adding a tile option
