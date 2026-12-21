@@ -173,6 +173,10 @@ the admin panel, which shows a sample):
 Without the physical data a physical skill logs `Missing magnitude property.` and never runs. The position properties
 are `rangePropertyX` `state/x` and `rangePropertyY` `state/y`.
 
+The pictures of the attacks (the hit, the bullet, the cast, the death) are in
+`.claude/skills-items-and-drops-animations.md`. The attack and idle animations of the characters are in
+`.claude/player-animations-configuration.md` and `.claude/object-animations-engine.md`.
+
 ### Attack and defense properties
 
 `attackProperties`, `defenseProperties`, `aimProperties` and `dodgeProperties` are lists of stats separated by commas
