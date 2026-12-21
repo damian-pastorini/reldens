@@ -28,9 +28,9 @@ This is the parent container. It defines the respawn area and resolves the child
 - `client_params` - JSON. Merged into `clientParams` on both template and child instances. Key fields:
   - `"classKey": "rock_forest_1"` - tells the client which custom class to use (`customClasses.objects[classKey]`). Without this the client falls back to base `AnimationEngine` (sprite still shows but custom client features won't run).
   - `"ui": false` - set to false for non-dialog objects (enemies, rocks, chests). Omitting this causes the NPC dialog UI to be created for the object.
-  - `"autoStart": true` - used for enemies to auto-play the walk animation.
+  - `"autoStart": true` - plays the base animation (`frameStart` to `frameEnd`) on creation and every time the object stops: the idle of the enemy. `"dyn"` plays the walk of the last direction instead.
   - `"timingDuration": 5000` - used by `TimingObject` children for the action timer (ms).
-  - `"frameStart": 0, "frameEnd": 0` - animation frame range.
+  - `"frameStart": 0, "frameEnd": 0` - frames of the base animation, with `"repeat": -1` to play it forever. See "The animations an object plays" in `.claude/object-animations-engine.md`.
 - `enabled` - set to `1`. Setting to `0` causes the respawn system to skip this object with a warning.
 
 ### 2. `respawn` table - defines spawn rules
@@ -61,6 +61,8 @@ One row per direction (`down`, `left`, `right`, `up`).
 - `object_id` - FK to `objects.id`.
 - `animationKey` - MUST be `<layer_name>_<objects.id>_<direction>` (e.g. `'merge-respawn-area-monsters_6_down'`), the key the client looks for when the enemy moves. It carries the object id, so it can only be written after the `objects` row exists.
 - `animationData` - JSON: `{"start": N, "end": N}`, the frames of that direction in the spritesheet. With 5 frames per row and the rows down, left, right, up: `0-4`, `5-9`, `10-14`, `15-19`. Optional: `frameRate`, `repeat`, `hideOnComplete`, `asset_key`.
+
+Any other animation of the enemy (an attack, a hurt) is one more row with its own key, for example `<layer_name>_<objects.id>_attack`. The engine does not play it by itself, a client plugin does: see "Attack animation, or any other one" in `.claude/object-animations-engine.md`.
 
 ### 5. `objects_stats` table - the enemy stats
 
