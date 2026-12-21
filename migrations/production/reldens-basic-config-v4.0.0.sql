@@ -496,7 +496,9 @@ REPLACE INTO `config` (`id`, `scope`, `path`, `value`, `type`) VALUES
 	(450, 'server', 'rooms/world/stepTimeCorrection', '1', 3),
 	(451, 'server', 'rooms/world/stopOnWallSurface', '1', 3),
 	(452, 'client', 'gameEngine/fps/smoothStep', '0', 3),
-	(453, 'server', 'rooms/world/worldPositionPrecision', '2', 2);
+	(453, 'server', 'rooms/world/worldPositionPrecision', '2', 2),
+	(454, 'client', 'general/animations/walkInterruptsCharacterAnimations', '0', 3),
+	(455, 'client', 'objects/animations/changeBodyVisibilityOnInactiveState', '1', 3);
 
 REPLACE INTO `features` (`id`, `code`, `title`, `is_enabled`) VALUES
 	(1, 'chat', 'Chat', 1),

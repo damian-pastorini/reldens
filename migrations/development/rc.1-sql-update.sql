@@ -382,6 +382,14 @@ INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
 INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
 	('server', 'rooms/world/stopOnWallSurface', '1', 3);
 
+-- Characters animations of every skill state (cast, attack, hit): off they play to the end while the character walks
+INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
+	('client', 'general/animations/walkInterruptsCharacterAnimations', '0', 3);
+
+-- Objects dead or inactive are hidden in the client: off they stay visible until they are back in the room
+INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
+	('client', 'objects/animations/changeBodyVisibilityOnInactiveState', '1', 3);
+
 -- Players frames are 52x72 pixels, the default sprites were resized (only when the default value was not changed)
 UPDATE `config` SET `value` = '72' WHERE `scope` = 'client' AND `path` = 'players/size/height' AND `value` = '71';
 

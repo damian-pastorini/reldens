@@ -70,11 +70,18 @@ If no per-class-path config row exists, the `defaultFrames` value is used as fal
 
 **Resolution logic** (`lib/game/client/scene-preloader.js` `ScenePreloader.createPlayerAnimations()`):
 ```javascript
+let defaultFrames = this.gameManager.config.get('client/players/animations/defaultFrames');
 let avatarFrames = this.gameManager.config.getWithoutLogs(
     'client/players/animations/'+avatarKey+'Frames',
-    this.gameManager.config.get('client/players/animations/defaultFrames')
+    defaultFrames
 );
+let walkFrames = Object.assign({}, defaultFrames, avatarFrames);
 ```
+
+A walk direction missing in `{avatarKey}Frames` uses the one of `defaultFrames`.
+Every value is read as `walkFrames.left.start || 3`, so a configured `0` is taken as missing and gets the value of the
+3 frames sheet: `3` to `5` for left, `6` to `8` for right, `9` to `11` for up and `0` to `2` for down. Only the down row can
+start in the frame `0`, and no row can end in it.
 
 ### How avatarKey is assigned
 
@@ -103,4 +110,41 @@ player.currentClassPathKey = player.avatarKey = classPath.related_skills_class_p
 3. After load, `PreloaderHandler.createAvatarsAnimations()` calls `createPlayerAnimations(avatarKey)` which reads the per-class-path
    or default frame config and registers Phaser animations keyed as `{avatarKey}_{direction}`
    (e.g. `mage_left`, `mage_right`, `mage_up`, `mage_down`)
-4. If the sprite file is not found in loaded assets, it falls back to `GameConst.IMAGE_PLAYER`
+4. `ScenePreloader.preloadPlayerDefaultSprite()` loads the `fallbackImage` with the key `GameConst.IMAGE_PLAYER`
+   (`player`). A class path without its sprite file uses the `player` image and animations
+   (`gameManager.mappedAvatars[<class key>]` is `player`)
+5. The configured skins that are not class paths are loaded by `SkinsSpritesPreloader`
+   (`lib/users/client/skins-sprites-preloader.js`) and go through the same `createPlayerAnimations(skinKey)`, so they use
+   the same size, the same frames config (`client/players/animations/{skinKey}Frames`) and the same events.
+   `PlayersSkinSwitcher` changes the texture and the `avatarKey` of the sprite when the player skin changes
+
+## Idle, attack and any other animation
+
+Every key of `{avatarKey}Frames` (or of `defaultFrames` for an avatar without its own frames) besides the four walk
+directions is one more animation of that avatar, created with the key `{avatarKey}_{config key}`
+(`AvatarExtraAnimations`, `lib/users/client/avatar-extra-animations.js`): `idle`, `idle_left`, `fireball_cast_left`,
+`default_atk` or any other. It is stored like the walk frames, one row per value
+(`client/players/animations/mageFrames/idle_down/start`):
+
+- `start` and `end`: the frames
+- `frameRate`: `client/general/animations/frameRate` by default
+- `repeat`: `0` by default, it plays once, and `-1` for the keys that start with `idle`
+- `destroyTime`: milliseconds until the animation ends
+- `asset_key`: the frames of another image, `/assets/custom/sprites/<asset_key>.png`, loaded with the players size or the
+  `frameWidth` and `frameHeight` of the animation
+
+A wrong value or a missing image only discards that animation, with an error in the log. Every sheet played on the same
+sprite should have the same frame size: the sprite position is the center of the frame.
+
+The engine plays them by itself: the idle (`idle_<direction>`, or `idle`) while the player stands still, and the cast,
+attack, effect, bullet, hit, death, revive, level up and used item states, see "Character Own Animations" in
+`.claude/skills-items-and-drops-animations.md`.
+
+For anything the config does not cover, a client plugin can still use the events: `reldens.createPlayerAnimations`
+`(scenePreloader, avatarKey)` after the animations of every class path and skin (`scenePreloader.createAnimationWith()`,
+always with `hide` `false` for a player sprite), `reldens.runPlayerAnimation` `(playerEngine, playerId, playerState,
+playerSprite)` after every walk update and `reldens.playerAttack` `(message, room)` for every attack and effect. An
+animation played by a plugin on the sprite releases the state that was playing.
+
+The pictures drawn OVER the characters (the attack, hit, bullet, cast, death, revive and level up effects) are not
+animations of the player sprite, see `.claude/skills-items-and-drops-animations.md`.

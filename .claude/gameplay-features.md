@@ -151,7 +151,8 @@ What the NPC needs in the database (the sample one is the object `43`, "Portia")
   `"destinations"`
 - `client_params`: `"content"` (the dialog text), `"options"` (`{"1": {"label": "Forest", "value": 1}}`), `"ui": true`,
   `"autoStart": true` and `"animations"`, with the frames per direction keyed as `<client_key>_<direction>`
-  (`{"teleport_master_1_down": {"start": 0, "end": 2}}`)
+  (`{"teleport_master_1_down": {"start": 0, "end": 2}}`). Its idle is `frameStart`, `frameEnd` and `"repeat": -1`, see
+  `.claude/object-animations-engine.md`
 - one `objects_assets` row with its spritesheet
 - every destination without `x` and `y` needs a default return point in that room (`rooms_return_points`, `is_default`
   `1`), see "Rooms And Arrival Points" in `.claude/game-content-setup-guide.md`
