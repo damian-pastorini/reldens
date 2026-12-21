@@ -82,8 +82,8 @@ Values shown are from the door example above.
 
 Note: `hideOnComplete` (hide) is different from `destroyOnComplete` (remove entirely).
 
-`frameRate` in `client_params` is NOT used: `ObjectAnimationFactory.createAnimationFromAnimData()` replaces it with
-`client/general/animations/frameRate`. Only the entries of `animations` can have their own `frameRate`.
+`frameRate` in `client_params` is the frame rate of the base animation, `client/general/animations/frameRate` by default.
+The entries of `animations` use their own `frameRate` or this one.
 
 ## The animations an object plays
 
@@ -91,7 +91,8 @@ Every object (an NPC, an enemy, a chest) has a base animation and any number of 
 
 - **Base**: `frameStart` to `frameEnd` of `client_params`, its key is the `client_key`.
 - **Extra**: one entry per animation, `"<animation key>": {"start": 5, "end": 9}`. Optional properties: `frameRate`,
-  `repeat`, `hideOnComplete` (the base values by default) and `asset_key`, the frames of another loaded sheet.
+  `repeat`, `hideOnComplete` (the base values by default), `destroyTime` and `asset_key`, the frames of another loaded
+  sheet.
 
 ### Where the extra animations are stored
 
@@ -115,7 +116,9 @@ The directions are `down`, `left`, `right` and `up`.
 
 ### Idle animation
 
-When the body stops, the walk animation stops and `autoStart` says what is played:
+When the body stops, the walk animation stops and the object plays its idle, the first extra animation that exists of
+`<client_key>_idle_<direction>`, `<client_key>_idle`, `<layer_name>_<objects.id>_idle_<direction>` and
+`<layer_name>_<objects.id>_idle`. Without an idle, `autoStart` says what is played:
 
 - `true`: the base animation. With the idle frames in `frameStart` and `frameEnd` the object has an idle, only with data.
   With `frameStart` and `frameEnd` in the same frame it stays on that still frame.
@@ -123,19 +126,7 @@ When the body stops, the walk animation stops and `autoStart` says what is playe
 - Any other text: the extra animation with that key.
 - Not set or `false`: the sprite stays on the last walk frame.
 
-On creation the base animation is always the one played, whatever the `autoStart` value.
-
-That is one idle for every direction. For an idle per direction add one extra animation for each (`..._idle_down`) and
-change the `autoStart` of the object while it moves, from a client plugin:
-
-```js
-this.events.on('reldens.objectBodyChanged', ({body, key}) => {
-    let movedObject = this.gameManager.getActiveScene().objectsAnimations[key];
-    movedObject.autoStart = movedObject.layerName+'_'+movedObject.id+'_idle_'+body.dir;
-});
-```
-
-Only for the objects that have those animations: check the key first in the `anims.anims.entries` of the scene.
+On creation the idle is played, or without it the base animation with any `autoStart` value.
 
 The `client_params` of an NPC with the `client_key` `guard_1` and idle, walk and attack in one sheet:
 
@@ -151,7 +142,7 @@ The `client_params` of an NPC with the `client_key` `guard_1` and idle, walk and
         "guard_1_left": {"start": 5, "end": 9},
         "guard_1_right": {"start": 10, "end": 14},
         "guard_1_up": {"start": 15, "end": 19},
-        "guard_1_attack": {"start": 25, "end": 29, "frameRate": 12, "repeat": 0}
+        "guard_1_default_atk": {"start": 25, "end": 29, "frameRate": 12, "repeat": 0}
     }
 }
 ```
@@ -161,29 +152,12 @@ The `client_params` of an NPC with the `client_key` `guard_1` and idle, walk and
 
 ### Attack animation, or any other one
 
-The frames are only data, as any extra animation. The engine plays by itself the base, walk and idle ones, so the moment
-of the others comes from a client plugin or from the client class of the object:
+The engine plays by itself the animations of every skill state (cast, attack, effect, bullet, hit and death) of the object,
+with the keys in "Character Own Animations" of `.claude/skills-items-and-drops-animations.md`: `guard_1_default_atk` above,
+or `<layer_name>_<objects.id>_<skill key>_atk` as the `animationKey` of an `objects_animations` row of a respawned enemy.
 
-```js
-this.events.on('reldens.playerAttack', (message) => {
-    let attacker = this.gameManager.getActiveScene().objectsAnimations[message.owner];
-    if(!attacker?.sceneSprite){
-        return;
-    }
-    let attackKey = attacker.layerName+'_'+attacker.id+'_attack';
-    attacker.sceneSprite.once('animationcomplete-'+attackKey, () => {
-        attacker.sceneSprite.anims.play(attacker.key, true);
-    });
-    attacker.sceneSprite.anims.play(attackKey, true);
-});
-```
-
-- `<layer_name>_<objects.id>_attack` is the `animationKey` of the `objects_animations` row of a respawned enemy. For a
-  single object use the key written in its `client_params`.
 - `reldens.playerAttack` `(message, room)` is emitted for the attacks of the enemies too: `message.owner` is the key of the
-  enemy in `objectsAnimations`. It covers the attack and effect skills (types 2 and 3), the shot of a physical one is the
-  `rski.Ac` message, see "Play the attack" in `.claude/player-animations-configuration.md`.
-- An enemy that moves during its attack plays its walk again on the next position change.
+  enemy in `objectsAnimations`.
 - A class registered with `classKey` can play an animation in any other moment. Samples: `TreasureChestClient`
   (`theme/plugins/objects/client/treasure-chest.js`) plays the extra animation `chest_forest_1_open`, and
   `TimingToolAnimation` (`timing-tool-animation.js`) draws a tool over the player while a timing object runs.
@@ -254,7 +228,8 @@ Examples on a 32px tile:
 4. On hit, the server broadcasts the animation message; the client finds the sprite by
    `client_key` and calls `runAnimation()` to play it. `restartTime` resets it after.
 5. When the body moves, the walk and idle animations are played as described in "The animations an object plays".
-   An object whose body is not active (a dead enemy waiting for its respawn) is hidden, not animated.
+   An object whose body is not active (a dead enemy waiting for its respawn) is hidden, not animated: after its own death
+   if it has one, and never with `client/objects/animations/changeBodyVisibilityOnInactiveState` set to `0`.
 
 ## Code map (for maintainers)
 
