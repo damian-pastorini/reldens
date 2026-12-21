@@ -71,7 +71,7 @@ Plugin-like modular system
 ### Actions (`lib/actions/`)
 Combat system (PvP/PvE), skills, battle mechanics
 - Server handles authoritative battle calculations
-- Client receives battle states and renders animations
+- Client receives battle states and renders animations, see `.claude/skills-items-and-drops-animations.md`
 - `server/battle.js` - Main battle system
 - `server/pve.js` - PvE combat logic
 - `server/pvp.js` - PvP combat logic
