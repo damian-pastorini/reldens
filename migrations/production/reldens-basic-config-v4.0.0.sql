@@ -498,7 +498,10 @@ REPLACE INTO `config` (`id`, `scope`, `path`, `value`, `type`) VALUES
 	(452, 'client', 'gameEngine/fps/smoothStep', '0', 3),
 	(453, 'server', 'rooms/world/worldPositionPrecision', '2', 2),
 	(454, 'client', 'general/animations/walkInterruptsCharacterAnimations', '0', 3),
-	(455, 'client', 'objects/animations/changeBodyVisibilityOnInactiveState', '1', 3);
+	(455, 'client', 'objects/animations/changeBodyVisibilityOnInactiveState', '1', 3),
+	(456, 'client', 'ui/minimap/npcsColor', '#33ccff', 1),
+	(457, 'client', 'ui/minimap/npcsRadius', '3', 2),
+	(458, 'client', 'ui/minimap/showNpcs', '0', 3);
 
 REPLACE INTO `features` (`id`, `code`, `title`, `is_enabled`) VALUES
 	(1, 'chat', 'Chat', 1),
