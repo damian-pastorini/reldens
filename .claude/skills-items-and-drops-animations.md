@@ -43,7 +43,8 @@ is added before the `img`.
 - `depthByPlayer`: `"above"` draws a hit, cast or level up over the player. Any other value draws it under the player
 - `dir`: one file per direction, `<img>_<direction>.png`. `0` none, `1` the four directions, `2` up and down, `3` left and
   right. The direction played is the one from the owner to the target, the longest distance wins with `1`, or the current
-  direction of the character when it has no target
+  direction of the character when it has no target. It compares the positions of both characters: a player sprite is
+  drawn at its position minus `client/players/size/leftOffset` and `topOffset`, and those offsets are added back first
 
 `PreloaderHandler` (`lib/actions/client/preloader-handler.js`) loads them on `reldens.preloadUiScene` and creates them on
 `reldens.createPreload`, once per client session.
@@ -59,7 +60,8 @@ is added before the `img`.
 - **Cast**: `<skill key>_cast`, or `default_cast`, only for a skill with `castTime` over `0`, of a player or an enemy. It
   follows the caster, unless the skill has `blockMovement`. `default_cast` is not enabled in the basic config.
 - **Death**: `<skill key of the last attack>_death`, or `default_death`, on the place of the death of a player or an enemy
-  (`ObjectBattleAnimation`). When the animation does not exist yet it is tried again every
+  (`ObjectBattleAnimation`), at the depth of the dead character (or of the death position plus the sprite height when
+  the character sprite is already gone). When the animation does not exist yet it is tried again every
   `client/general/animations/missingSpritesTimeOut` (200 milliseconds) up to
   `client/general/animations/missingSpritesMaxRetries` (5) times.
 - **Revive**: `default_revive`, on the revived player (`PlayerReviveDisplay`).

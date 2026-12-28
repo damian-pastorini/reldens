@@ -6,7 +6,7 @@ How a walking player goes from the pressed key to the sprite and the map drawn o
 
 With the default values:
 
-1. The client sends the direction once when the key is pressed (`PlayerEngine.left()`, `right()`, `up()`, `down()`) and a stop when it is released. With the pointer it sends the target tile and the server walks the path. The client never moves the sprite by itself, unless `client/general/engine/experimentalClientPrediction` is on.
+1. The client sends the direction once when the key is pressed (`PlayerEngine.left()`, `right()`, `up()`, `down()`) and a stop when it is released. A window that loses the focus never gets the release (Phaser resets its keys without a key up), so the UI scene releases the held keys, the held arrow button and the dragged joystick and sends the stop (`ScenePreloader.releaseHeldControls()`); a touch the browser cancels instead of ending it stops the arrow buttons and the joystick like the touch end. The joystick follows only the finger that touched its thumb (`Joystick.touchId`), so another finger lifted from a skill or menu button never stops it, and a touch end anywhere else sends no stop. With the pointer it sends the target tile and the server walks the path. The client never moves the sprite by itself, unless `client/general/engine/experimentalClientPrediction` is on.
 2. The server sets the speed and the direction of the player body (`PhysicalBody`), and the world moves it on every physics step: every 40 ms, 7.2 px at a speed of 180 px per second.
 3. `PhysicalBody.updateBodyState()` copies the body to the state the clients receive: the position (`x`, `y`), the direction (`dir`) and if it is moving (`mov`).
 4. The room sends the state patch right after the step, so every patch carries the same distance.
