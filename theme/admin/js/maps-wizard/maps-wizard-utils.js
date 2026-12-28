@@ -5,6 +5,7 @@ class MapsWizardUtils
         this.extraProperties = {};
         this.strategyStates = {};
         this.currentStrategy = '';
+        this.listProperties = ['autoMergeLayersByKeys', 'collisionLayersForPaths', 'mapNames'];
     }
 
     readGeneratorDataValue()
@@ -73,7 +74,7 @@ class MapsWizardUtils
                 return propertyValue;
             }
         }
-        if('collisionLayersForPaths' === propertyName || 'mapNames' === propertyName){
+        if(-1 !== this.listProperties.indexOf(propertyName)){
             if('string' === typeof propertyValue && '' !== propertyValue){
                 let trimmed = [];
                 for(let part of propertyValue.split(',')){
@@ -102,7 +103,7 @@ class MapsWizardUtils
             input.value = propertyValue;
             return;
         }
-        if(Array.isArray(propertyValue) && ('collisionLayersForPaths' === propertyName || 'mapNames' === propertyName)){
+        if(Array.isArray(propertyValue) && -1 !== this.listProperties.indexOf(propertyName)){
             input.value = propertyValue.join(',');
             return;
         }
