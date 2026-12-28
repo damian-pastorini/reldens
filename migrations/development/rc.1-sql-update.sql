@@ -354,6 +354,13 @@ INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
 	('client', 'ui/minimap/changePointsRadius', '3', 2),
 	('client', 'ui/minimap/showChangePoints', '1', 3);
 
+-- NPCs on the minimap (the enemies are never shown), off by default: show turns their markers on, the color is a web
+-- color and the radius is in minimap pixels
+INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
+	('client', 'ui/minimap/npcsColor', '#33ccff', 1),
+	('client', 'ui/minimap/npcsRadius', '3', 2),
+	('client', 'ui/minimap/showNpcs', '0', 3);
+
 -- State patches sent right after the world steps, the patch rate is the time in milliseconds between two patches
 INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
 	('server', 'rooms/world/patchOnWorldStep', '1', 3),
