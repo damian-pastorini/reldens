@@ -17,8 +17,14 @@ Core game engine
   below the player marker. `showChangePoints` turns them on, `changePointsColor` is a web color (`#ffcc00`) and
   `changePointsRadius` is in minimap pixels. Each option is read from the room `customData` first
   (`{"minimap":{"showChangePoints":true,"changePointsColor":"#ff0000","changePointsRadius":4}}`), then from the
-  `client/ui/minimap` config, then from `GameConst.MINIMAP.DEFAULTS` (hidden). The other minimap options are only read
-  from the config
+  `client/ui/minimap` config, then from `GameConst.MINIMAP.DEFAULTS` (hidden). The NPCs can be shown the same way
+  (`lib/game/client/minimap-npcs-markers.js`): `showNpcs` (off by default), `npcsColor` (`#33ccff`) and `npcsRadius`
+  (`3`), read in the same order; the objects with the `npc` or `trader` client type get a marker (the teleport and
+  timing objects are `npc` objects too, the enemies have the `enemy` client type and never get one), every marker
+  follows its object and its visibility, and the objects added later get theirs. An object `client_params`
+  `{"showOnMinimap":true}` shows that object (of any type) even with `showNpcs` off, so a map can show only some NPCs,
+  and `{"showOnMinimap":false}` hides it even with `showNpcs` on. The other minimap options are only read from the
+  config
 - Data server configuration
 - Entities loader
 - Maps loader
