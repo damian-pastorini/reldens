@@ -1,5 +1,7 @@
 # Collision Configuration Guide
 
+To see on the screen what is solid in a map, use the debug tool of the last section, "See the Collisions of a Map".
+
 ## How the Physics System Works
 
 Reldens uses the p2.js physics engine (server-authoritative). Every object that should physically exist in the world needs a physics body. Bodies fall into three types driven by the p2.js `Body.type` constant:
@@ -147,3 +149,57 @@ So setting `"collisionType":2` on the respawn parent row is sufficient, all spaw
 ## Constructor and DB Load Order
 
 `BaseObject` constructor calls `mapPrivateParams(props)` which does `Object.assign(this, privateParamsObject)`, promoting all `private_params` JSON fields to instance properties. `AnimationObject`, `NpcObject` and `EnemyObject` call `this.mapClientParams(props)` and `this.mapPrivateParams(props)` again at the end of their constructors, so the DB `private_params` values override the assignments those constructors make for the same property (for example the `interactionArea` that `NpcObject` reads from the config is replaced by the `"interactionArea":48` of the mining rock). Only the assignments that run after the last `mapPrivateParams` call take precedence over the DB values: the fields set by subclass constructors that do not map the params again (like the server `TimingObject` `isActive`, `timingTimer` and `timingCheckInterval`) and the class fields like `RockObject.respawnStateTime`, which are set when the parent constructors already returned. `collisionType` and `hasState` are left to `private_params` so the DB drives them.
+
+## See the Collisions of a Map (debug tool)
+
+The client can draw the solid parts of the current map. It builds the same `P2world` of the server in the browser, from the map layers whose name contains `collision` (`lib/world/client/debug-world-creator.js`), and draws one box for each wall body (`lib/world/client/renderer.js`). It reads the map file that the browser loaded: after a change in a map, restart the server and reload the page to see it.
+
+### Turn it on
+
+Two values are needed, both are off by default:
+
+1. The feature `world` (table `features`), in the administration panel: Features, "World", enabled.
+2. The setting with the scope `client` and the path `world/debug/enabled`, value `1`, in the administration panel: Config.
+
+```sql
+UPDATE `features` SET `is_enabled` = 1 WHERE `code` = 'world';
+UPDATE `config` SET `value` = '1' WHERE `scope` = 'client' AND `path` = 'world/debug/enabled';
+```
+
+Restart the server, both are read when it starts, and reload the game page. Use it only in a development copy: every player builds a second physics world in the browser while it is on, so turn both values off again at the end.
+
+### Draw the map
+
+Enter the room and run this in the browser console:
+
+```javascript
+reldens.getActiveScene().debugWorldRenderer.debugWorld();
+```
+
+The game is hidden and the page shows a canvas (`#physicsCanvas`) with the size of the whole map, one pixel of the canvas for each pixel of the map. The page of the game has its scroll closed, open it to move around the map:
+
+```javascript
+document.body.style.overflow = 'auto';
+```
+
+- A blue box is a solid body. With `server/rooms/world/groupWallsHorizontally` the solid tiles that are side by side in one row make a single long box, like in the server.
+- The text of each box is the index of its first tile, its width and the horizontal position of its center. The index is `row * map width + column`, the same one of the layers data of the map file.
+- What is not blue is free. A tile that looks solid in the picture of the map and has no blue box is in a layer without `collision` in its name.
+- The players, the objects and the change points are not drawn: `renderLoop()`, for the moving bodies, is not finished.
+
+Reload the page to go back to the game.
+
+### Put the boxes over a picture of the game
+
+The canvas can also be drawn without hiding the game, to compare the boxes with the drawings of the map, for example from an automated test:
+
+```javascript
+let scene = reldens.getActiveScene();
+let renderer = scene.debugWorldRenderer;
+renderer.createCanvas(scene.map.width * scene.map.tileWidth, scene.map.height * scene.map.tileHeight);
+renderer.renderP2World();
+renderer.canvasElement.remove();
+let area = scene.cameras.main.worldView;
+```
+
+`createCanvas()` adds the canvas at the end of the page, `remove()` takes it out and `renderer.canvasElement` still has the boxes of the whole map. `area` is the part of the map that the camera shows: cut that area from the canvas and draw it with some transparency over a capture of the game canvas.
