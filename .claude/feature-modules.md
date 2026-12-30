@@ -125,6 +125,10 @@ Player and NPC respawn system
 Loot and rewards system
 - Drop tables
 - Reward distribution
+- The experience of a kill is split between the team members in equal parts or by their levels
+  (`client/rewards/general/splitExperience`, `0` by default or `1`), each share is a whole number: rounded up, down or
+  to the nearest one (`client/rewards/general/splitExperienceRounding`, `0` by default, `1` or `2`), so rounded up a
+  small kill always gives at least 1 to every member
 - The accept of a reward event (`server/rewards-events-message-actions.js`) gives the items only of a `ready` and not
   `complete` state, the accepts of a player run one after the other, every given item is stored in the state
   `givenItems` as soon as it is given (`true` once all its units were given, or the number of units kept from a partly
