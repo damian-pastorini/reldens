@@ -166,7 +166,13 @@ UPDATE `features` SET `is_enabled` = 1 WHERE `code` = 'world';
 UPDATE `config` SET `value` = '1' WHERE `scope` = 'client' AND `path` = 'world/debug/enabled';
 ```
 
-Restart the server, both are read when it starts, and reload the game page. Use it only in a development copy: every player builds a second physics world in the browser while it is on, so turn both values off again at the end.
+To see where each tile starts and ends, turn on the tiles grid too, the setting with the scope `client` and the path `world/debug/showGrid` (off by default): a white line with a black border on every tile border of the map, over the blue boxes and under their texts.
+
+```sql
+UPDATE `config` SET `value` = '1' WHERE `scope` = 'client' AND `path` = 'world/debug/showGrid';
+```
+
+Restart the server, the values are read when it starts, and reload the game page. Use it only in a development copy: every player builds a second physics world in the browser while it is on, so turn them off again at the end.
 
 ### Draw the map
 
