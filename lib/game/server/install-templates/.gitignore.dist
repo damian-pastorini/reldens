@@ -2,6 +2,7 @@
 /.idea
 /node_modules
 /logs
+/generate-data/generated/backups
 /.parcel-cache
 .env
 knexfile.js
