@@ -45,6 +45,10 @@ Core multiplayer room system
   removes the old player (the old tab shows the session ended message) and the chat and lobby connections of the old
   tab are closed; every room leave removes only its own session from `ActivePlayers`, so closing the old tab never
   removes the sessions of the new one
+- Empty rooms: a room without players keeps working and closes after `server/rooms/disposeTimeout` milliseconds (default
+  `120000`). With `server/rooms/keepOpenWithDrops` (default `1`) a room that still has drops on the ground at that moment
+  stays open and closes with its last drop, picked up or removed by `server/objects/drops/disappearTime` (`0` never
+  removes them); with `0` the room closes on the timeout and its drops are lost
 - `server/player-relocator.js` (PlayerRelocator): moves a player to a room and position decided by the server, without
   a change point (used by the teleport NPC and the death teleport, see `.claude/gameplay-features.md`)
 - Rooms on several servers (the rooms `server_url`), the server change and the deleted rooms closed on every server:
