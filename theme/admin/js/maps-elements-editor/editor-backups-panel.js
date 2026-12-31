@@ -3,7 +3,7 @@ class EditorBackupsPanel
     constructor(editor)
     {
         this.editor = editor;
-        this.basePath = '/reldens-admin/maps-elements-editor/api';
+        this.basePath = editor.apiBasePath;
         this.backups = [];
         this.publishedTimestamp = '';
         this.jsonFetcher = new EditorJsonFetcher();
