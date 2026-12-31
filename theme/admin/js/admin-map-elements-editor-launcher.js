@@ -257,7 +257,7 @@ class AdminMapElementsEditorLauncher
         if(!mapName){
             return;
         }
-        let url = '/reldens-admin/maps-elements-editor/api/list-backups?mapName='+encodeURIComponent(mapName);
+        let url = document.body.dataset.adminPath+'/maps-elements-editor/api/list-backups?mapName='+encodeURIComponent(mapName);
         let response = await fetch(url, {cache: 'no-store'});
         if(!response.ok){
             return;
