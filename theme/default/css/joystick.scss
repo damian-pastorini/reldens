@@ -16,13 +16,6 @@
     opacity: 0.8;
 }
 
-.ui-box.ui-box-controls.ui-box-joystick {
-    @media (max-width: 725px) {
-        bottom: 38px;
-        left: 130px;
-    }
-}
-
 .game-container {
     .joystick-small-resolutions-only {
         #joystick {
