@@ -8,25 +8,14 @@
 
 .scores-dialog-box {
     min-width: 160px;
-    top: 260px;
-    right: 360px;
 
     .box-content {
         min-height: 160px;
     }
 }
 
-@media (max-height: 400px) {
-
-    .scores-dialog-box {
-        top: 50px;
-    }
-
-}
-
 .scores-open {
-    top: 370px;
-    right: 60px;
+    --place: calc(4 + var(--team-place));
 }
 
 .scores-content {
