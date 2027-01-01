@@ -35,7 +35,7 @@ class WeaponsMaster extends NpcObject
             client.send('*', {act: GameConst.UI, id: this.id, content: contentMessage});
             return false;
         }
-        let contentMessage = 'Do not forget to equip your new '+selectedOption.label+' before go to the battle.';
+        let contentMessage = 'Do not forget to equip your new '+selectedOption.label+' before going to the battle.';
         client.send('*', {act: GameConst.UI, id: this.id, content: contentMessage});
     }
 

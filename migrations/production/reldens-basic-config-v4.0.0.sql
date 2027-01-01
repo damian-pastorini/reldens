@@ -501,7 +501,8 @@ REPLACE INTO `config` (`id`, `scope`, `path`, `value`, `type`) VALUES
 	(455, 'client', 'objects/animations/changeBodyVisibilityOnInactiveState', '1', 3),
 	(456, 'client', 'ui/minimap/npcsColor', '#33ccff', 1),
 	(457, 'client', 'ui/minimap/npcsRadius', '3', 2),
-	(458, 'client', 'ui/minimap/showNpcs', '0', 3);
+	(458, 'client', 'ui/minimap/showNpcs', '0', 3),
+	(459, 'client', 'world/debug/showGrid', '0', 3);
 
 REPLACE INTO `features` (`id`, `code`, `title`, `is_enabled`) VALUES
 	(1, 'chat', 'Chat', 1),

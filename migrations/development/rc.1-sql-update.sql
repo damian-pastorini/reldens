@@ -361,6 +361,10 @@ INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
 	('client', 'ui/minimap/npcsRadius', '3', 2),
 	('client', 'ui/minimap/showNpcs', '0', 3);
 
+-- Collisions debug tool: on the tiles grid of the map is drawn over the solid boxes
+INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
+	('client', 'world/debug/showGrid', '0', 3);
+
 -- State patches sent right after the world steps, the patch rate is the time in milliseconds between two patches
 INSERT IGNORE INTO `config` (`scope`, `path`, `value`, `type`) VALUES
 	('server', 'rooms/world/patchOnWorldStep', '1', 3),

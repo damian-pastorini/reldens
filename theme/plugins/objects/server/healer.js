@@ -43,7 +43,7 @@ class Healer extends NpcObject
         playerSchema.stats.mp = playerSchema.statsBase.mp;
         room.savePlayerStats(playerSchema, client).then(() => {
             // update ui box:
-            let activationData = {act: GameConst.UI, id: this.id, content: 'Your MP points has been restored!'};
+            let activationData = {act: GameConst.UI, id: this.id, content: 'Your MP points have been restored!'};
             // update the target:
             client.send('*', activationData);
         }).catch((err) => {
@@ -58,7 +58,7 @@ class Healer extends NpcObject
         playerSchema.stats[affectedProperty] = playerSchema.statsBase[affectedProperty];
         room.savePlayerStats(playerSchema, client).then(() => {
             // update ui box:
-            let activationData = {act: GameConst.UI, id: this.id, content: 'Your HP points has been restored!'};
+            let activationData = {act: GameConst.UI, id: this.id, content: 'Your HP points have been restored!'};
             // update the target:
             client.send('*', activationData);
         }).catch((err) => {

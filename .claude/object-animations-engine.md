@@ -76,9 +76,10 @@ Values shown are from the door example above.
   animation never finishes.
 - `restartTime`: milliseconds after finishing to reset to the first frame and pause. Door: `2000`.
 - `positionFix` `{x,y}`: shift ONLY the rendered sprite, not the collision body, also while the object walks (the
-  skills sprites over it follow the sprite, the skills directions keep using the body). The depth comes from the drawn
-  sprite, `y + frameHeight` like the players `y - topOffset + height`, so an NPC moved up by the players `topOffset`
-  is drawn under a player standing in front of it. Door: `{y:-22}`.
+  skills sprites over it follow the sprite, the skills directions keep using the body). The depth comes from the bottom
+  of the body, `y + tileHeight / 2` like the players `y + physicalBody height / 2`, whatever the `positionFix` and the
+  empty rows of the sheet, so the character standing in front is drawn over the other one, and under the `over-player`
+  layers only when that point is on one of their tiles (`SceneDynamic.fetchCharacterDepth()`). Door: `{y:-22}`.
 - `enabled`: if false, no sprite is created (logs `Animation disabled`); default true. Door: inherits true.
 - `animations`: more animations for the same sprite, see "The animations an object plays".
 - `classKey`: the client class of the object, `client/customClasses/objects/<classKey>`, the `client_key` by default.
@@ -294,8 +295,8 @@ The sheet needs no drawing by hand and no video: it is the closed door with its 
 
 1. The doorway the sprite covers is exactly the frame size: 1 tile wide and 2 tiles tall for the 32x64 doors. A drawn
    doorway bigger than the closed frame is always visible around the door.
-2. The two doorway cells have no tile in any `collisions` or `over-player` layer: an `over-player` layer is drawn over the
-   door (its depth is `(layerIndex + 1) * mapHeight * tileHeight`, the sprite depth is its drawn `y + frameHeight`).
+2. The two doorway cells have no tile in any `collisions` or `over-player` layer: a door standing on an `over-player` tile
+   is drawn under it.
 3. The cells beside the doorway are collisions, so the lane is one tile wide: one 32 px body can't catch a player walking
    in a second lane.
 4. The door object and the change point are on the lower doorway tile, with `"collisionResponse":false`.
