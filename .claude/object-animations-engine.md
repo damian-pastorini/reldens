@@ -76,10 +76,10 @@ Values shown are from the door example above.
   animation never finishes.
 - `restartTime`: milliseconds after finishing to reset to the first frame and pause. Door: `2000`.
 - `positionFix` `{x,y}`: shift ONLY the rendered sprite, not the collision body, also while the object walks (the
-  skills sprites over it follow the sprite, the skills directions keep using the body). The depth comes from the bottom
+  skills sprites over it follow the sprite, the skills directions keep using the body). The depth is the bottom
   of the body, `y + tileHeight / 2` like the players `y + physicalBody height / 2`, whatever the `positionFix` and the
   empty rows of the sheet, so the character standing in front is drawn over the other one, and under the `over-player`
-  tiles only when their column ends below that point (`SceneDynamic.fetchCharacterDepth()`). Door: `{y:-22}`.
+  tiles only when their column ends below that point (`SceneDynamic.createTilesDepthLayers()`). Door: `{y:-22}`.
 - `enabled`: if false, no sprite is created (logs `Animation disabled`); default true. Door: inherits true.
 - `animations`: more animations for the same sprite, see "The animations an object plays".
 - `classKey`: the client class of the object, `client/customClasses/objects/<classKey>`, the `client_key` by default.
