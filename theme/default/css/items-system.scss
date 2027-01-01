@@ -7,13 +7,11 @@
 @use "variables" as *;
 
 #inventory-open {
-    top: 90px;
-    right: 60px;
+    --place: 1;
 }
 
 #equipment-open {
-    top: 160px;
-    right: 60px;
+    --place: 2;
 }
 
 #inventory-items,
@@ -37,32 +35,11 @@
 .inventory-ui,
 .equipment-ui {
     display: none;
-    float: left;
-    position: relative;
+    min-width: 160px;
     min-height: 100px;
     padding: 20px;
     background: $cBlack;
     color: $cWhite;
-}
-
-.inventory-ui {
-    min-width: 160px;
-    top: 80px;
-    right: 360px;
-}
-
-.equipment-ui {
-    min-width: 160px;
-    top: 100px;
-    right: 360px;
-}
-
-@media (max-height: 400px) {
-
-    .equipment-ui {
-        top: 80px;
-    }
-
 }
 
 .item-box,
@@ -323,7 +300,7 @@
         position: relative;
         float: left;
         display: block;
-        min-width: 300px;
+        min-width: min(300px, 100%);
 
         &.trade-items-boxes {
             min-height: 280px;
@@ -377,6 +354,10 @@
 
 .ui-dialog-box {
 
+    &.type-trade {
+        --dialog-share: 5;
+    }
+
     &.type-trade.trade-request {
 
         .opt-decline {
@@ -395,14 +376,16 @@
 
     &.type-trade.trade-in-progress,
     &.type-trader.trade-in-progress {
-        float: none;
-        min-width: fit-content;
-        max-width: 50rem;
-        max-height: 600px;
+        width: max-content;
+        max-width: min(50rem, var(--dialog-width));
+
+        @media (max-width: 599px) {
+            --dialog-width: calc(var(--game-width) - 0.5rem - var(--windows-right));
+            left: calc(0.5rem - var(--game-width) * var(--dialog-share) / 100);
+        }
 
         .box-content {
-            max-height: none;
-            overflow: visible;
+            max-height: min(600px, var(--dialog-content));
         }
 
         .trade-row.trade-items-boxes {
@@ -444,7 +427,7 @@
 
         .item-box.trade-item {
             display: flex;
-            flex-direction: row;
+            flex-flow: row wrap;
             align-items: center;
             width: 100%;
             height: auto;
@@ -490,12 +473,10 @@
 
                 .item-data-container {
                     display: block;
-                    position: absolute;
-                    top: 100%;
-                    left: 0;
-                    z-index: 10;
-                    min-width: 180px;
-                    max-width: 260px;
+                    position: static;
+                    order: 1;
+                    width: 0;
+                    min-width: 100%;
                     background: $cBlack;
                     border: 1px solid $cGreyBlue;
                     border-radius: 6px;
@@ -629,8 +610,12 @@
         }
 
         .trade-confirm-actions {
+            position: sticky;
+            bottom: 0;
+            z-index: 101;
             border-top: 1px solid $cGreyBlue;
             margin-top: 6px;
+            background-color: $cDarkBlue2;
 
             .confirm-action {
                 background: $cGreen;
@@ -667,7 +652,7 @@
     }
 
     &.type-trade.trade-in-progress {
-        max-width: 640px;
+        max-width: min(640px, var(--dialog-width));
 
         .trade-row.trade-items-boxes,
         .trade-row.trade-items-boxes-headers {
@@ -681,7 +666,7 @@
 
         .trade-player-col {
             flex: 1 1 0;
-            min-width: 128px;
+            min-width: min(128px, 30%);
             float: none;
             display: block;
             position: relative;
