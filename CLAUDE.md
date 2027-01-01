@@ -24,7 +24,7 @@ Server-only utilities:
 
 - **`FileHandler`**: the file I/O helper used by the server code: path resolution, read and write, existence checks and validation.
 - **`AppServerFactory`**: creates the Express app and HTTP/HTTPS server. Used in `ServerManager` to set up the web server before Colyseus attaches to it.
-- **Express 5** (server-utils 0.68.0): the framework instance is exposed as `appServerFactory.applicationFramework` and `adminManager.applicationFramework` (`Router()`, and `static()`, which sets `dotfiles: 'ignore'` by itself through the server-utils `createStaticMiddleware()` when the options do not set it); `req.body` is undefined when nothing was parsed, so it is read with `sc.get(req.body, ...)`; a catch-all route is `'/{*name}'` (a bare `*` throws at registration); the query keys like `filters[key]` arrive flat (`simple` query parser); rejected async handlers reach the error middleware registered by `appServerFactory.enableErrorResponse(app)`.
+- **Express 5**: the framework instance is exposed as `appServerFactory.applicationFramework` and `adminManager.applicationFramework` (`Router()`, and `static()`, which sets `dotfiles: 'ignore'` by itself through the server-utils `createStaticMiddleware()` when the options do not set it); `req.body` is undefined when nothing was parsed, so it is read with `sc.get(req.body, ...)`; a catch-all route is `'/{*name}'` (a bare `*` throws at registration); the query keys like `filters[key]` arrive flat (`simple` query parser); rejected async handlers reach the error middleware registered by `appServerFactory.enableErrorResponse(app)`.
 
 ### `@reldens/storage`
 
