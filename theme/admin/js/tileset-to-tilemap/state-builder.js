@@ -145,8 +145,10 @@ class TilesetStateBuilder
         let rowEl = tilesetFragment.querySelector('.tileset-row');
         rowEl.dataset.tilesetIndex = i;
         tilesetFragment.querySelector('.tileset-title').textContent = tilesetData.filename;
-        tilesetFragment.querySelector('.tileset-map-name').value = SharedUtils.filenameToMapName(tilesetData.filename);
-        tilesetFragment.querySelector('.tileset-map-title').value = SharedUtils.filenameToMapTitle(tilesetData.filename);
+        tilesetFragment.querySelector('.tileset-map-name').value = tilesetData.mapName
+            || SharedUtils.filenameToMapName(tilesetData.filename);
+        tilesetFragment.querySelector('.tileset-map-title').value = tilesetData.mapTitle
+            || SharedUtils.filenameToMapTitle(tilesetData.filename);
         let genType = tilesetData.generatorType ? tilesetData.generatorType : 'elements-composite-loader';
         this.appendFragmentAndBindRow(i, tilesetFragment, container, genType, tilesetData.associationsProperties);
     }

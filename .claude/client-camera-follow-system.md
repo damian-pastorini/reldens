@@ -129,6 +129,7 @@ this.events.on('reldens.afterSceneDynamicCreate', async () => {
 - `client/general/engine/cameraRoundPixels`: Boolean (not seeded, code fallback: false)
 - `client/general/engine/cameraInterpolationX`: Float (not seeded, code fallback: 0.02)
 - `client/general/engine/cameraInterpolationY`: Float (not seeded, code fallback: 0.02)
+- `client/gameEngine/fps/smoothStep`: Boolean (seeded: false, code fallback: false), the camera follow is scaled by the real time of every frame, see `.claude/movement-smoothness.md`
 - `client/players/animations/fadeDuration`: Integer milliseconds (seeded: 1000)
 - `client/general/gameEngine/updateGameSizeTimeOut`: Integer milliseconds (seeded: 500, code fallback: 0)
 
@@ -183,7 +184,7 @@ this.gameDom.getWindow().addEventListener('resize', () => {
 
 1. **Camera follow is configured in a single `startFollow()` call**, after the fade is started
 2. **Lerp values must be passed to `startFollow()` or set via `setLerp()`** for interpolation to work
-3. **Round pixels and lerp work together**: Round pixels prevents sub-pixel jitter, lerp provides smooth motion
+3. **Round pixels and lerp do not work together**: the lerp moves the camera a fraction of a pixel more or less on every frame, and drawn on whole pixels that is a map moving 2 px, then 3
 4. **Physics timestep affects camera smoothness**: Variable timestep can cause frame-to-frame variations
 5. **Responsive system maintains camera settings**: `updateGameSize()` ensures lerp persists through viewport changes
 

@@ -544,6 +544,8 @@ Logger.info('sceneData size: ' + this.sceneData.length + ' bytes');
 ### Verify Buffer Overflow Resolved
 
 ```bash
+# in a game project with @reldens/test-suite installed, the bot is copied from the suite
+npx reldens-test-suite copyLoadTestBot
 node theme/plugins/bot.js --numClients 50 --room reldens-bots-forest --endpoint http://localhost:8080
 ```
 

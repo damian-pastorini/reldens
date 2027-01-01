@@ -3,7 +3,7 @@ class EditorResetController
     constructor(editor)
     {
         this.editor = editor;
-        this.basePath = '/reldens-admin/maps-elements-editor/api';
+        this.basePath = editor.apiBasePath;
         this.lastLoadedMapJsonSnapshot = null;
         this.lastLoadedMapElementsSnapshot = null;
         this.lastLoadedMapSpotsSnapshot = null;

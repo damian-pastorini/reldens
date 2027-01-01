@@ -23,8 +23,8 @@ class MapsElementsEditor
         this.onContextMenuHandler = null;
         this.escapeListener = null;
         this.renderScheduled = false;
-        this.apiBasePath = '/reldens-admin/maps-elements-editor/api';
-        this.generatedBasePath = '/reldens-admin/generated/';
+        this.apiBasePath = document.body.dataset.adminPath+'/maps-elements-editor/api';
+        this.generatedBasePath = document.body.dataset.adminPath+'/generated/';
         this.jsonFetcher = new EditorJsonFetcher();
         this.mover = new ElementMover(this);
         this.duplicator = new ElementDuplicator(this);

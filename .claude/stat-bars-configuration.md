@@ -375,10 +375,17 @@ The life bar system displays health bars for the current player, other players, 
 
 ### Visual Appearance
 
-- **fillStyle** (type 1 - string): Hex color for the filled portion of the bar
+- **fillStyle** (type 1 - string): Hex color for the filled portion of the NPCs and enemies bars
   - Default: `0xff0000` (red)
   - Database: `client/ui/lifeBar/fillStyle`
   - Format: Hex color without `#` prefix (e.g., `0xff0000`)
+
+- **playersFillStyle** (type 1 - string): Hex color for the filled portion of the players bars (the current player and
+  the other players)
+  - Default: `0x00ff00` (green)
+  - Database: `client/ui/lifeBar/playersFillStyle`
+  - Format: Hex color without `#` prefix (e.g., `0x00ff00`)
+  - When the row is missing the players bars use `fillStyle`
 
 - **lineStyle** (type 1 - string): Hex color for the bar border
   - Default: `0xffffff` (white)
@@ -487,7 +494,10 @@ Seeded by `migrations/production/reldens-basic-config-v4.0.0.sql` (`scope`, `pat
 ('client', 'ui/lifeBar/width', '50', 2),
 ('client', 'ui/lifeBar/x', '5', 2),
 ('client', 'ui/lifeBar/y', '12', 2),
+('client', 'ui/lifeBar/playersFillStyle', '0x00ff00', 1),
 ```
+
+`ui/lifeBar/playersFillStyle` is added to the existing databases by `migrations/development/rc.1-sql-update.sql`.
 
 ## Configuration Examples
 
@@ -551,13 +561,14 @@ Other players and enemies will always show their lifebars without requiring clic
 ### Example 7: Custom Colors and Dimensions
 
 ```sql
-UPDATE `config` SET `value` = '0x00ff00' WHERE `scope` = 'client' AND `path` = 'ui/lifeBar/fillStyle';
+UPDATE `config` SET `value` = '0xffa500' WHERE `scope` = 'client' AND `path` = 'ui/lifeBar/fillStyle';
+UPDATE `config` SET `value` = '0x0000ff' WHERE `scope` = 'client' AND `path` = 'ui/lifeBar/playersFillStyle';
 UPDATE `config` SET `value` = '0x000000' WHERE `scope` = 'client' AND `path` = 'ui/lifeBar/lineStyle';
 UPDATE `config` SET `value` = '80' WHERE `scope` = 'client' AND `path` = 'ui/lifeBar/width';
 UPDATE `config` SET `value` = '8' WHERE `scope` = 'client' AND `path` = 'ui/lifeBar/height';
 ```
 
-Creates a green lifebar with black border, 80 pixels wide and 8 pixels tall.
+Creates orange enemies bars and blue players bars with a black border, 80 pixels wide and 8 pixels tall.
 
 ## Visibility Behavior
 
@@ -634,7 +645,8 @@ The current player's lifebar visibility is controlled by `showCurrentPlayer` con
 - `reldens.playersOnRemove`: Removes player lifebar on disconnect
 - `reldens.playerEngineAddPlayer`: Processes queued lifebar messages
 - `reldens.createAnimationAfter`: Draws object lifebars
-- `reldens.objectBodyChanged`: Updates object lifebar
+- `reldens.objectBodyChanged`: Updates object lifebar (object animation position update)
+- `reldens.bulletBodyPositionChanged`: Updates object lifebar (bullet position update, same callback)
 - `reldens.gameEngineShowTarget`: Shows target lifebar on click
 - `reldens.gameEngineClearTarget`: Hides previous target lifebar
 
