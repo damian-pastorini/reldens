@@ -115,6 +115,55 @@ body {
 
 .game-container {
     height: 100%;
+    container-type: size;
+}
+
+#reldens {
+    --team-place: 0;
+    --button-step: min(4rem, (100cqh - 1rem) / (10.875 + var(--team-place)));
+    --button-size: calc(var(--button-step) * 0.875);
+    --engine-top: 0px;
+    --game-width: min(1280px, 100cqw);
+    --game-height: min(1280px, 100cqh);
+    --hidden-edge: calc(max(0px, 360px - 100cqh) / 2);
+    --top-edge: calc(0.5rem + var(--hidden-edge));
+    --bottom-edge: calc(0.5rem - var(--hidden-edge));
+    --player-box-top: var(--top-edge);
+    --player-box-width: 16.25rem;
+    --player-box-height: 12.75rem;
+    --side-place: calc(var(--player-box-width) + 1rem);
+    --label-height: 4.25rem;
+    --controls-width: 10.5rem;
+    --windows-right: calc(var(--button-size) + 2rem);
+    --dialog-left: var(--side-place);
+    --dialog-top: calc(var(--top-edge) + var(--label-height) + 0.5rem);
+    --dialog-width: calc(var(--game-width) - var(--dialog-left) - var(--windows-right));
+    --dialog-content: calc(100cqh + var(--hidden-edge) - var(--dialog-top) - 7rem);
+
+    > div:first-child {
+        z-index: 200;
+    }
+
+    &:has(.teams-open) {
+        --team-place: 1;
+    }
+
+    @media #{$smallWindow} {
+        --player-box-width: 14.5rem;
+        --player-box-height: 6.5rem;
+        --label-height: 2.5rem;
+    }
+
+    @media #{$narrowWindow} {
+        --button-step: min(3rem, (100cqh - 1rem) / (10.875 + var(--team-place)));
+        --player-box-top: min(9.25rem, 50cqh - 9rem);
+        --dialog-left: 0.5rem;
+        --dialog-top: 0.5rem;
+    }
+
+    @media (max-width: 725px) {
+        --controls-width: 6.25rem;
+    }
 }
 
 body.game-engine-started {
@@ -134,6 +183,18 @@ body.game-engine-started {
 
         .footer {
             display: none;
+        }
+    }
+
+    @media #{$lowWindow} {
+        .wrapper {
+            .header {
+                display: none;
+            }
+
+            .content {
+                height: 100%;
+            }
         }
     }
 
@@ -227,21 +288,24 @@ input[type="submit"] {
     background-color: $cDarkBlue;
 
     .open-ui-button {
-        position: relative;
-        box-sizing: content-box;
-        max-width: 40px;
-        padding: 6px;
+        position: absolute;
+        top: calc(var(--top-edge) + var(--button-step) * var(--place) - var(--engine-top));
+        right: 0.5rem;
+        width: var(--button-size);
+        height: var(--button-size);
+        padding: calc(var(--button-size) * 0.1);
         border: 2px solid $cWhite;
         border-radius: 50%;
         background-color: $cBlack70;
         cursor: pointer;
 
         img {
-            max-width: 40px;
+            display: block;
+            width: 100%;
         }
 
         &:hover {
-            padding: 4px;
+            padding: calc(var(--button-size) * 0.1 - 2px);
             border: 4px solid $cReldens;
             background-color: $cGreyBlue50;
         }
@@ -400,10 +464,6 @@ h3.form-title {
     border-bottom: 1px solid #666;
 }
 
-#reldens > div:first-child {
-    z-index: 200;
-}
-
 form {
     &.hidden {
         display: none;
@@ -505,9 +565,11 @@ form {
 
 .box-target {
     display: none;
-    position: relative;
-    top: 276px;
-    left: 10px;
+    position: absolute;
+    top: calc(var(--player-box-top) + var(--player-box-height) + 0.75rem);
+    left: 0.5rem;
+    width: max-content;
+    max-width: var(--player-box-width);
     background-color: rgba(0, 0, 0, 0.5);
     padding: 10px;
     border: 2px solid #ffff;
@@ -520,6 +582,30 @@ form {
             margin: 4px 0 0;
         }
     }
+
+    @media #{$smallWindow} {
+        padding: 0.25rem 0.5rem;
+
+        #target-container {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.25rem 0.5rem;
+
+            &,
+            button {
+                font-size: 0.6875rem;
+            }
+
+            > * {
+                margin: 0;
+            }
+
+            button {
+                padding: 0.125rem 0.5rem;
+            }
+        }
+    }
 }
 
 .scene-label,
@@ -528,8 +614,29 @@ form {
 }
 
 .ui-box-scene-data {
-    top: 30px;
+    position: absolute;
+    top: var(--top-edge);
+    left: calc(var(--side-place) - var(--game-width) / 2);
+    width: max-content;
+    max-width: calc(var(--game-width) / 2 - var(--side-place) - 2.5rem);
     padding: 15px;
+
+    @media (max-width: 935px) {
+        left: 2.5rem;
+        max-width: calc(50cqw - var(--button-size) - 3.5rem);
+    }
+
+    @media #{$smallWindow} {
+        padding: 0.125rem 0.625rem;
+        font-size: 0.8125rem;
+    }
+
+    @media #{$narrowWindow} {
+        top: auto;
+        bottom: calc(0.25rem - var(--player-box-top));
+        left: calc(0.5rem - 50cqw);
+        max-width: calc(50cqw - 2.125rem);
+    }
 }
 
 .box-player-stats {
@@ -538,9 +645,9 @@ form {
 }
 
 .ui-box.ui-box-controls {
-    position: relative;
-    bottom: 66px;
-    left: 66px;
+    position: absolute;
+    bottom: var(--bottom-edge);
+    left: 0.5rem;
 
     img:active {
         opacity: 1;
@@ -581,24 +688,59 @@ form {
 }
 
 .ui-box-player {
-    width: 100%;
-    top: 66px;
-    left: 66px;
-    max-width: 240px;
+    position: absolute;
+    top: var(--player-box-top);
+    left: 0.5rem;
+    width: var(--player-box-width);
     padding: 14px;
     background-color: rgba(0, 0, 0, 0.5);
     text-align: left;
     word-break: break-all;
 
-    @media (max-width: 600px) {
-        max-width: 170px;
+    @media #{$smallWindow} {
+        padding: 0.25rem 0.5rem;
+
+        .player-name {
+            float: none;
+            width: auto;
+            padding: 0 3.5rem 0 0;
+            font-size: 0.75rem;
+            line-height: 1.25rem;
+        }
+
+        #logout {
+            position: absolute;
+            top: 0.25rem;
+            right: 0.5rem;
+            padding: 0 0.375rem;
+            font-size: 0.6875rem;
+            line-height: 1.125rem;
+        }
+
+        #ui-player-extras {
+            padding: 0;
+            margin: 0.125rem 0 0;
+        }
+
+        .class-path-container,
+        .level-container,
+        .experience-container {
+            font-size: 0.6875rem;
+        }
+
+        .stat-bar-container {
+            margin: 0.125rem 0 0;
+        }
     }
 }
 
 .ui-dialog-box {
+    --dialog-share: 10;
     display: none;
-    float: left;
-    width: 280px;
+    position: absolute;
+    top: calc(var(--dialog-top) - var(--game-height) * var(--dialog-share) / 100);
+    left: calc(var(--dialog-left) - var(--game-width) * var(--dialog-share) / 100);
+    width: min(280px, var(--dialog-width));
     min-height: 200px;
     padding: 15px;
     background: #000000;
@@ -663,23 +805,36 @@ span.stat-label {
 }
 
 #player-stats-open {
-    top: 20px;
-    right: 60px;
+    --place: 0;
 }
 
 #full-screen-btn {
-    top: 20px;
-    right: 134px;
+    --place: calc(7 + var(--team-place));
+}
+
+.inventory-ui,
+.equipment-ui,
+.player-stats-ui,
+.clan-dialog-box,
+.teams-dialog-box,
+.scores-dialog-box,
+.rewards-dialog-box,
+.chat-ui {
+    position: absolute;
+    top: var(--top-edge);
+    right: var(--windows-right);
+    left: auto;
+
+    @media (max-width: 413px), (max-height: 400px) {
+        transform: scale(0.85);
+        transform-origin: top right;
+    }
 }
 
 .player-stats-ui {
-    min-width: 100px;
-    top: 64px;
-    right: calc(100% + 72px);
+    width: max-content;
     font-size: 14px;
     display: none;
-    float: left;
-    position: relative;
     min-height: 100px;
     padding: 20px;
     background: #000000;
@@ -702,26 +857,26 @@ span.stat-label {
 
 #ui-player-extras {
     display: flex;
-    flex-direction: column;
-    padding: 10px 0 0 0;
-    margin: 10px 0;
-    color: #fff;
+    flex-flow: row wrap;
+    align-items: baseline;
+    gap: 0.125rem 0.25rem;
+    padding: 0.625rem 0 0;
+    margin: 0.625rem 0;
+    color: $cWhite;
 }
 
 .notification-balloon {
     position: absolute;
-    top: -10px;
-    left: -10px;
-    box-sizing: content-box;
-    padding: 5px;
-    line-height: 15px;
-    height: 15px;
-    width: 15px;
+    top: calc(var(--button-size) * -0.18);
+    left: calc(var(--button-size) * -0.18);
+    width: calc(var(--button-size) * 0.45);
+    height: calc(var(--button-size) * 0.45);
+    line-height: calc(var(--button-size) * 0.45);
     background-color: red;
     color: #ffffff;
     border-radius: 50%;
     text-align: center;
-    font-size: 14px;
+    font-size: calc(var(--button-size) * 0.25);
 
     &.critical {
         animation: reldens-critical-alert 0.7s steps(1, end) infinite;

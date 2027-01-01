@@ -7,10 +7,9 @@
 @use "variables" as *;
 
 .chat-ui {
-    float: left;
-    position: relative;
-    top: -270px;
-    left: -426px;
+    top: auto;
+    bottom: var(--bottom-edge);
+    transform-origin: bottom right;
     padding: 20px 20px 50px 20px;
     min-width: 300px;
     max-width: 300px;
@@ -112,7 +111,12 @@
 }
 
 #chat-open {
-    position: absolute;
-    top: -66px;
-    left: -66px;
+    --place: calc(10 + var(--team-place));
+    --engine-top: var(--game-height);
+}
+
+#reldens:has(.chat-ui:not(.hidden)) .ui-skills-controls {
+    @media (max-width: 599px) {
+        visibility: hidden;
+    }
 }

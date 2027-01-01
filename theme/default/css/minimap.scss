@@ -4,18 +4,38 @@
  *
  */
 
+@use "variables" as *;
+
+$mapSize: 206px;
+$mapCloseLeft: 188px;
+$mapCloseTop: 18px;
+$mapPlayerSpace: 28px;
+
 #minimap-open {
-    top: 0;
-    left: 0;
+    --place: calc(6 + var(--team-place));
+    --engine-top: calc(var(--game-height) * 0.024);
+    right: calc(0.5rem - var(--game-width) * 0.6);
 }
 
 .minimap-ui {
-    position: relative;
-    top: 26px;
-    left: 26px;
+    --map-top: var(--top-edge);
+    --map-left: min(
+        var(--game-width) / 2 + #{$mapPlayerSpace},
+        var(--game-width) - var(--button-size) - 1rem - #{$mapSize}
+    );
+    position: absolute;
+    top: calc(var(--map-top) + #{$mapCloseTop} - var(--game-height) * 0.024);
+    left: calc(var(--map-left) + #{$mapCloseLeft} - var(--game-width) * 0.4);
     display: block;
-    float: left;
     background: transparent;
+
+    @media (max-width: 935px) {
+        --map-top: calc(var(--top-edge) + var(--label-height) + 0.25rem);
+    }
+
+    @media #{$narrowWindow} {
+        --map-top: min(50cqh + 46px, 100cqh - #{$mapSize});
+    }
 
     &.hidden {
         display: none;

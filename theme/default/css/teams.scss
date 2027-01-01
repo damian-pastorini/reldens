@@ -8,17 +8,11 @@
 
 .teams-dialog-box {
     min-width: 160px;
-    top: 200px;
-    right: 360px;
 }
 
 .clan-dialog-box {
-    float: left;
-    position: relative;
     min-width: 160px;
     min-height: 100px;
-    top: 250px;
-    right: 360px;
     /* help for chrome issue with scale on phaser dom elements
     will-change: transform;
     transform: scale(1.009);
@@ -51,26 +45,12 @@
 
 }
 
-@media (max-height: 400px) {
-
-    .teams-dialog-box {
-        top: 50px;
-    }
-
-    .clan-dialog-box {
-        top: 80px;
-    }
-
-}
-
 .clan-open {
-    top: 230px;
-    right: 60px;
+    --place: 3;
 }
 
 .teams-open {
-    top: 300px;
-    right: 60px;
+    --place: 4;
 }
 
 .team-player,
