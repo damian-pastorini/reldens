@@ -27,32 +27,25 @@
 .class-path-container,
 .level-container,
 .experience-container {
-    display: block;
-    width: 100%;
-    margin: 6px auto 0;
+    font-size: 0.75rem;
 }
 
-.level-container,
-.experience-container {
-    font-size: 11px;
+.class-path-label::after {
+    content: ' -';
 }
 
 .experience-container {
-    div {
-        float: left;
-        margin: 0 8px 0 0;
-    }
+    display: flex;
+    gap: 0.25rem;
 
     .current-experience::after {
-        content: '/';
-        margin: 0 4px;
+        content: ' /';
     }
 
 }
 
 .ui-skills-controls.ui-box-controls {
-    bottom: 66px;
-    left: 202px;
+    left: calc(var(--controls-width) + 1.5rem);
 }
 
 .skills-container.action-buttons {
