@@ -60,7 +60,7 @@ is added before the `img`.
 - **Cast**: `<skill key>_cast`, or `default_cast`, only for a skill with `castTime` over `0`, of a player or an enemy. It
   follows the caster, unless the skill has `blockMovement`. `default_cast` is not enabled in the basic config.
 - **Death**: `<skill key of the last attack>_death`, or `default_death`, on the place of the death of a player or an enemy
-  (`ObjectBattleAnimation`), at the depth of the dead character (or the one of its position when
+  (`ObjectBattleAnimation`), at the depth of the dead character (or the bottom of its body when
   the character sprite is already gone). When the animation does not exist yet it is tried again every
   `client/general/animations/missingSpritesTimeOut` (200 milliseconds) up to
   `client/general/animations/missingSpritesMaxRetries` (5) times.
