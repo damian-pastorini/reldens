@@ -8,21 +8,10 @@
 
 .rewards-dialog-box {
     min-width: 160px;
-    top: 260px;
-    right: 360px;
-}
-
-@media (max-height: 400px) {
-
-    .rewards-dialog-box {
-        top: 50px;
-    }
-
 }
 
 .rewards-open {
-    top: 450px;
-    right: 60px;
+    --place: calc(5 + var(--team-place));
 }
 
 #box-rewards {
