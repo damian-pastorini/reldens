@@ -6,6 +6,10 @@
 
 @use "variables" as *;
 
+#player-stats-bars-wrapper {
+    width: 100%;
+}
+
 .stat-bar-container {
     margin: 5px 0;
 }
